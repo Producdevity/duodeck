@@ -1,6 +1,7 @@
 # Anbernic RG DS
 
-Measured on one unit running ROCKNIX 20261101 (kernel 7.2.11).
+Measured on one unit. Hardware facts come from ROCKNIX 20261101 (kernel 7.2.11) unless a section says
+otherwise.
 
 ## SoC and memory
 
@@ -52,3 +53,33 @@ ROCKNIX boots from the microSD card with its own U-Boot and `extlinux/extlinux.c
 a Rockchip loader (`RKNS`) at sector 64.
 
 ROCKNIX's RK3566 kernel config has user namespaces, kexec and `HID_STEAM` disabled.
+
+## DuoDeck image
+
+Checked on 2026-11-26 on the first boot from a 64 GB card (61.9 GB), built from commit `52c9b02`.
+
+### What it is made of
+
+- Kernel: kernel.org 7.2.11 as `7.2.11-duodeck`, with the patches, config, device tree and panel driver of
+  ROCKNIX commit `cefc143` (the 20261101 release) and [kernel.config](kernel.config) on top. No initramfs.
+  The built device tree is byte-identical to the one on the ROCKNIX 20261101 card. Arm's out-of-tree
+  `mali_kbase` module is not built.
+- Bootloader: sectors 64-32767 of ROCKNIX's `RK3566 Specific` 20261101 image, the U-Boot it uses when
+  `extlinux.conf` names a device tree.
+- Userspace: Arch Linux ARM with systemd 262.2, Mesa 26.3.1 (`vulkan-panfrost` included).
+- Card layout: GPT, 256 MiB FAT boot partition at 16 MiB, then the ext4 root.
+
+### Verified
+
+| | |
+|---|---|
+| Boot | `systemd-analyze`: 2.8 s kernel, 7.0 s userspace. No failed units. A login prompt showed on both screens. |
+| SSH | Over Wi-Fi (`rtw88_8821cs`, firmware 24.11.0), key login. No `rtw88` errors in the first two minutes. |
+| Kernel options | In `/proc/config.gz`: `USER_NS`, `HIDRAW`, `UHID`, `ZSWAP`, `DAMON`, `DAMON_RECLAIM`, `DAMON_LRU_SORT`, `ZRAM_TRACK_ENTRY_ACTIME` and Landlock built in; `HID_STEAM`, `USBIP_CORE`, `USBIP_VHCI_HCD`, `DRM_PANFROST` and `ZRAM` as modules; `KEXEC` off. |
+| GPU | `panfrost` 1.6.0 bound to `fde60000.gpu` (`mali-g52 id 0x7402`), `card1` and `renderD128`. devfreq offers 200-800 MHz. |
+| Displays | `rockchip-drm` on `card0`; `DSI-1` and `DSI-2` connected at 640x480. |
+| Memory | 179 MiB used about two minutes after boot; 1.5 GiB zstd zram swap. |
+| Storage | The root partition and filesystem grew to 57 GB on first boot. The card is `mmcblk1`, the eMMC `mmcblk0`. |
+| Devices | Both touchscreens, the stick, button, key, lid, power and vibrator input devices and the `rk817_ext` sound card are present. |
+
+Not tested: GPU rendering, touch and button input, audio output, suspend, a second boot.
