@@ -14,7 +14,9 @@ for name in gamescope gtk2; do
   [ -f "$file" ] || { echo "run packages/$name/build.sh first ($file is missing)"; exit 1; }
   cp "$file" "$packages/"
 done
-docker build --platform linux/arm64 --build-arg BASE="$base" --build-context packages="$packages" -t duodeck-rootfs rootfs
+[ -f out/fex-rootfs/fex-mesa.sqfs ] || { echo "run tools/build-fex-rootfs.sh first"; exit 1; }
+docker build --platform linux/arm64 --build-arg BASE="$base" --build-context packages="$packages" \
+  --build-context fexroot=out/fex-rootfs -t duodeck-rootfs rootfs
 rm -rf "$packages"
 id=$(docker create --platform linux/arm64 duodeck-rootfs /bin/true)
 trap 'docker rm -f "$id" >/dev/null' EXIT

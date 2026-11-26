@@ -4,8 +4,35 @@ What was tried on the RG DS with a signed-in Steam. Anything not listed here is 
 
 ## Windows games
 
-Valve's default for them, x86-64 Proton under FEX, has not worked here yet. Force **Proton 11.0 (ARM64)** in the
-game's properties under Compatibility.
+Force **Proton 11.0 (ARM64)** in the game's properties under Compatibility. The games here were run that way.
+Valve's default for them, x86-64 Proton under FEX, is untested with DuoDeck's x86 system.
+
+## Linux games (x86)
+
+Steam runs them under its FEX tool. The tool needs an x86 system, which DuoDeck builds from Arch Linux packages
+(`tools/build-fex-rootfs.sh`) and ships as a 303 MB compressed image.
+
+Hotline Miami's Linux version reaches its main menu this way, but its controller does not work, so use
+Proton 11.0 (ARM64) for it. At the main menu:
+
+| | Proton 11.0 ARM64 | Linux version under FEX |
+|---|---|---|
+| Frame rate | 60 fps | 39-41 fps |
+| Controller | works | no |
+| CPU, all four cores | 81 % | 49-51 % |
+| Memory of Steam and the game | 1637 MB | 1420-1469 MB |
+| Play to launcher window | 86-90 s (about 7 min the first time) | 46-56 s |
+
+The controller fails because the game opens the first joystick device, `/dev/input/js0`. On DuoDeck that is the
+handheld's own stick, which is hidden from games; Steam's controller is `js2`. Other games that open `js0` directly
+would be affected the same way. In a test with Steam's controller placed at `js0`, the game opened it but its menu
+still did not move.
+
+In both versions the game's own launcher ignores the buttons: tap **Start** on the top screen.
+
+FEX can also pass OpenGL calls to the handheld's native driver. Launch option
+`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns that on. In this menu it gained 1-3 fps, so DuoDeck leaves
+it off.
 
 ## LÖVE games (Balatro)
 

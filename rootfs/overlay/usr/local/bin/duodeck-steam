@@ -11,6 +11,12 @@ if [ ! -x "$root/steamrtarm64/steam" ]; then
   until curl -fsI --max-time 10 https://client-update.steamstatic.com/ -o /dev/null || [ $? = 22 ]; do sleep 5; done
   /usr/local/bin/duodeck-steam-install >>"$log" 2>&1 || exit 1
 fi
+# The arm64 client creates only sdkarm64. x86 Linux games load steamclient.so through these two links.
+mkdir -p "$HOME/.steam"
+for bits in 32 64; do
+  [ -L "$HOME/.steam/sdk$bits" ] || [ -e "$HOME/.steam/sdk$bits" ] ||
+    ln -s "$root/linux$bits" "$HOME/.steam/sdk$bits"
+done
 export STEAM_RUNTIME=1 STEAM_STEAMRT_RECURSION_GUARD=1
 export LD_LIBRARY_PATH=$root/steamrtarm64:$root/steamrtarm64/panorama
 export SDL_VIDEO_X11_DGAMOUSE=0

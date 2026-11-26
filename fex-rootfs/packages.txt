@@ -1,0 +1,17 @@
+# x86_64 and i386 (lib32-) packages in the root that Steam's FEX tool runs x86 programs in. Dependencies are
+# resolved by pacman; the full list of what ends up inside is written next to the built image.
+
+# the shell and loader that Steam Linux Runtime entry points need before any container exists
+filesystem glibc lib32-glibc libgcc libstdc++ libatomic libgomp lib32-gcc-libs bash coreutils grep sed gawk findutils
+
+# graphics: the same Mesa the host has, built for x86
+mesa lib32-mesa vulkan-panfrost lib32-vulkan-panfrost vulkan-icd-loader lib32-vulkan-icd-loader
+libglvnd lib32-libglvnd libdrm lib32-libdrm
+
+# what native games load from the system
+# Arch dropped lib32-openal and lib32-sdl2-compat from multilib between 2026-06-01 and 2026-09-01. Steam's
+# runtimes bring 32-bit SDL2 and OpenAL; a 32-bit x86 program run outside them finds neither here.
+sdl2-compat sdl3 lib32-sdl3 openal
+libpulse lib32-libpulse libpipewire lib32-libpipewire alsa-lib lib32-alsa-lib
+libx11 lib32-libx11 libxext lib32-libxext libxrandr lib32-libxrandr libxcursor lib32-libxcursor
+libxi lib32-libxi libxinerama lib32-libxinerama libxss lib32-libxss libxxf86vm lib32-libxxf86vm

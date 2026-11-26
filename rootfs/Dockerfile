@@ -33,9 +33,11 @@ RUN useradd -m -G video,input,render,audio steam && usermod -p '!' steam
 RUN sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && echo LANG=en_US.UTF-8 > /etc/locale.conf && ln -sf /usr/share/zoneinfo/UTC /etc/localtime
 COPY overlay/ /
+# x86 userspace for Steam's FEX tool, and the list of the Arch packages (with versions and licences) inside it
+COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
 RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd \
-      duodeck-wifi.service duodeck-bootlog.timer inputplumber.service \
+      duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
  && systemctl disable systemd-networkd-wait-online.service \
  && systemctl mask systemd-firstboot.service sleep.target suspend.target hibernate.target \
       hybrid-sleep.target suspend-then-hibernate.target \

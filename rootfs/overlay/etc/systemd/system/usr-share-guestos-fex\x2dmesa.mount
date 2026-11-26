@@ -1,0 +1,13 @@
+# The x86 root that Steam's FEX tool expects here (tools/build-fex-rootfs.sh); the package list sits next to it.
+[Unit]
+Description=x86 root for Steam's FEX tool
+ConditionPathExists=/usr/share/duodeck/fex-mesa.sqfs
+
+[Mount]
+What=/usr/share/duodeck/fex-mesa.sqfs
+Where=/usr/share/guestos/fex-mesa
+Type=squashfs
+Options=ro,loop,nodev,nosuid
+
+[Install]
+WantedBy=multi-user.target

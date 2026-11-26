@@ -22,6 +22,7 @@ Verified on an Apple Silicon Mac with Docker. The SD card is erased.
 ```bash
 tools/fetch.sh
 tools/build-kernel.sh
+tools/build-fex-rootfs.sh
 tools/build-rootfs.sh
 tools/build-image.sh
 tools/flash.sh disk5 61891149824
@@ -40,6 +41,7 @@ written a minute after boot, shows why.
 - `tools/`: download, build and flash scripts.
 - `kernel/`: the containers the kernel and image are built in.
 - `rootfs/`: the Arch Linux ARM userspace and the files added to it.
+- `fex-rootfs/`: the x86 userspace that Steam's FEX tool runs x86 games in, made from pinned Arch Linux packages.
 - `packages/`: packages DuoDeck builds itself.
 
 ## Credits
