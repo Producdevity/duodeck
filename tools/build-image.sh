@@ -76,11 +76,13 @@ root_mb=$((used_mb * 115 / 100 + 512))
 mke2fs -q -t ext4 -L duodeck-root -m 1 -d $work/root $work/root.img ${root_mb}M
 
 echo "== disk image"
+# The bootloader (sectors 64-32767) must lie outside the GPT's usable range: systemd-repart discards free
+# space it finds there when it grows the root partition on first boot.
 img=$work/disk.img
 truncate -s $((16 + boot_mb + root_mb + 1))M $img
 sfdisk -q $img <<TABLE
 label: gpt
-first-lba: 64
+first-lba: 32768
 start=16MiB, size=${boot_mb}MiB, type=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7, uuid=$BOOT_UUID, name=boot, attrs=LegacyBIOSBootable
 start=$((16 + boot_mb))MiB, size=${root_mb}MiB, type=$ROOT_TYPE, uuid=$ROOT_UUID, name=root
 TABLE
