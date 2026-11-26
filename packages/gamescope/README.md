@@ -1,6 +1,7 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with six patches, for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK).
+Arch's gamescope 3.17.0 with seven patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+the seventh drives its second screen.
 
 | Patch | Why |
 | --- | --- |
@@ -10,6 +11,7 @@ Arch's gamescope 3.17.0 with six patches, for the RG DS GPU (Bifrost v7, Mesa 26
 | `0004` allows uncached mappable memory | PanVK on this GPU has no memory type that is both coherent and cached. Without the patch, `gamescopectl screenshot` crashes gamescope. |
 | `0005` locks around closing the display device | At exit one thread closed the KMS device through libseat while another was reading the same seatd socket, so gamescope could abort or hang. |
 | `0006` turns the blank overlay layer off | In a DRM session gamescope keeps a transparent full-screen layer above the game so the Steam overlay appears without a stutter. The RK3568 display hardware cannot show that pair directly, so every frame was composited. `gamescopectl paint_blank_overlay 1` restores the layer. |
+| `0007` shows one window on a second display | The DRM backend drives one connector. `--secondary-output` gives the other panel to one window. See [Second screen](#second-screen). |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -79,8 +81,7 @@ Problems seen:
   Panfrost node reports syncobjs but no timeline syncobjs, which the Wayland protocol needs. Upstream Linux
   (7.4-rc4 source, read 2026-11-26) declares the same in both drivers, so a newer kernel alone does not add it.
 
-Not tested: games, buttons and sticks, video (NV12) layers, HDR, scaling filters, audio capture and the second
-screen.
+Not tested: games, buttons and sticks, video (NV12) layers, HDR, scaling filters and audio capture.
 
 ## Frame rate
 
@@ -124,11 +125,70 @@ Checked with package 3.17.0-1.4 by writing events into the two touch devices. No
 - In passthrough mode (`--default-touch-mode 4`), an XInput 2 client received correct coordinates, both in a
   fullscreen window and in a scaled 300x300 window. A client that only handles core X11 events received nothing
   unless `--xwayland-force-touch-pointer-emulation` was added. In left-click mode (1) it received clicks.
-- gamescope maps both touch panels to the one screen it drives, so touching the second panel acts on the main
-  screen. It has no option to assign a device to an output. A udev rule that sets `LIBINPUT_IGNORE_DEVICE=1` on
-  the second panel stops this.
+- Without `--secondary-touch`, gamescope maps both touch panels to the main screen. If the second screen is not
+  used, a udev rule that sets `LIBINPUT_IGNORE_DEVICE=1` on its panel stops this.
 - With `DSI-2` as the main screen, the second panel is `platform-fe5e0000.i2c`. This comes from ROCKNIX's touch
   mapping and has not been checked by finger on DuoDeck.
+
+## Second screen
+
+Both panels are on one display controller, and gamescope is its master. A dual-screen program opens both windows
+on gamescope's own X server, so gamescope has to put the second one on the second panel:
+
+| Option | Result (3.17.0 source) |
+| --- | --- |
+| Lease the second connector to another compositor or app | gamescope offers no DRM leases. The other program would also have to copy the window out of gamescope. |
+| A nested compositor or capture tool | Same copy, plus its own handling of touch. |
+| gamescope's own multiple outputs | The DRM backend drives one connector. Only the Wayland and OpenVR backends create one per window. |
+| Patch the DRM backend (`0007`) | Used. The window's buffer goes to the panel without a copy. |
+
+```bash
+gamescope --backend drm -O DSI-2 --secondary-output DSI-1 --secondary-touch fe5e0000.i2c -- <client>
+```
+
+| Option | Value |
+| --- | --- |
+| `--secondary-output` | Connector name. It must be connected and already have a CRTC. |
+| `--secondary-touch` | Part of the touch device's udev sysfs path. The `ID_PATH` form (`platform-…`) does not match. The device must not have `LIBINPUT_IGNORE_DEVICE`. |
+| `--secondary-title` | Case-insensitive regex. The default matches `Secondary`, `Sub`, `Bottom` or `Screen 2` as words, like ROCKNIX. |
+
+- The newest matching window is resized to the panel, shown there and left out of the main screen's focus. With no
+  match the panel is black.
+- Internally gamescope leases the connector, its CRTC and two planes to itself, so the main output's code never
+  uses them.
+- Both windows overlap on the same X screen. gamescope raises the touched one before it delivers a touch.
+
+### Display planes
+
+On the RK3568, `video_port0` drives `DSI-1` and `video_port1` drives `DSI-2`. Each has its own primary plane
+(`Smart0`, `Smart1`). The two `Cluster` planes take only compressed (AFBC) buffers, which is what the test
+clients delivered. The patch takes `Smart0` and `Cluster0` for `DSI-1`; the main screen keeps `Cluster1`.
+With both screens active, both windows stayed on direct scanout.
+
+### Tested
+
+Package 3.17.0-1.5 on the RG DS, DuoDeck, `DSI-2` as the main screen, GL clients through Xwayland and `vkcube`
+through gamescope's Vulkan layer. Plane use was read from the kernel's display state. Touches were written into
+the event devices.
+
+| Check | Result |
+| --- | --- |
+| Two 640x480 GL windows | both about 60 fps, both on a `Cluster` plane |
+| `vkcube` on the second screen, GL window on the main one | `vkcube` 900 frames in 15.0 s including startup, main window 60 fps |
+| gamescope CPU with two GL windows | about 10% of one core; 9% without the option |
+| Taps on each panel, and one finger on each at once | reached the right window at the sent coordinates, motion included |
+| Window renamed to `Secondary` while running | moved to the second panel |
+| Second window closed | panel went black; touches there were ignored |
+| Exit | clean; the console came back on both panels |
+| Connector name that does not exist | one error in the log, gamescope ran normally |
+
+Not tested: the picture by eye, a finger on either panel, the Steam session (`-e`, two Xwayland servers), games,
+a window smaller or shaped differently than the panel, a client buffer that only the primary plane can show,
+VT switching and suspend. Gamepad, keyboard and mouse input still go only to the main window. Clients that use
+core pointer events instead of XInput 2 touches were not tested on the second screen.
+
+Which panel is physically on top has not been checked. Swapping the screens means swapping `-O`,
+`--secondary-output` and the touch path together.
 
 ## Expected limits
 

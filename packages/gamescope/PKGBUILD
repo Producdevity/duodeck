@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.4
+pkgrel=1.5
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -80,6 +80,7 @@ source=(
   0004-rendervulkan-allow-uncached-mappable-memory.patch
   0005-drm-lock-wlserver-while-closing-kms-device.patch
   0006-steamcompmgr-make-the-blank-overlay-layer-optional.patch
+  0007-drm-show-one-window-on-a-second-display.patch
 )
 b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff03d0a73d75cbc76f15198ba19d8c0185e676aa27fa8b3dfba576ae0278'
         'SKIP'
@@ -94,7 +95,8 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         '887ed7ee8a73c0ae273da038ff91a3e26db5680864d8b6e503500973fed1ee1d7e06ebc42a648085190b002547e1ba6e3f50e149fc43bd9083b62ad3b5887203'
         '1a4582338ae9d6df305e25f8a9659e9e6afe9bb59aeb4fc131fd1b9144995d3d34e047deb265c6580f1667f263c27cdd688a132d22a7d36b953b5d2e3d345dd2'
         'be75ebf5a19be73617fc7ea5d9bc715e7dc70afbab1cd4ff117172afc46bac5bb638ce3f675339e2ed621f2b766ed295c291e3ae5b6dc95c7528bdb4ec7336c5'
-        'e70985e0c3ac6a13638cb9d6cdffa81e441d745a356414e761fb7c8b942e2ef9216be174f313ec6b600fdeb65d6b02c18fc56efa4163d32b07feb0e14ea740e3')
+        'e70985e0c3ac6a13638cb9d6cdffa81e441d745a356414e761fb7c8b942e2ef9216be174f313ec6b600fdeb65d6b02c18fc56efa4163d32b07feb0e14ea740e3'
+        '94344363fa596a74ab878da48165e5c584d4784d4347c643deebb3d5277c4a15e8ac1c907c699ffcd55b86983df150a34c150c6b65e024c9655df1f80efd57d7')
 
 prepare() {
   cd gamescope
@@ -105,6 +107,7 @@ prepare() {
   patch -Np1 -i ../0004-rendervulkan-allow-uncached-mappable-memory.patch
   patch -Np1 -i ../0005-drm-lock-wlserver-while-closing-kms-device.patch
   patch -Np1 -i ../0006-steamcompmgr-make-the-blank-overlay-layer-optional.patch
+  patch -Np1 -i ../0007-drm-show-one-window-on-a-second-display.patch
 
   meson subprojects download
 

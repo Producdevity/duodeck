@@ -1,0 +1,1082 @@
+Subject: [PATCH] drm: show one window on a second display
+
+--secondary-output leases a second connector, its CRTC, its own primary plane
+and one compressed-buffer plane to a private DRM fd. The main output no longer
+sees those objects. The newest window whose title matches --secondary-title is
+scanned out there without composition, is left out of focus selection, and gets
+the touches of the --secondary-touch touchscreen.
+
+Both windows share one X screen at the same position, so the touched window is
+restacked before a touch is delivered.
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 785d732..369af33 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1,6 +1,7 @@
+ // DRM output stuff
+ 
+ #include "Script/Script.h"
++#include "DRMSecondaryOutput.h"
+ 
+ #include <sys/types.h>
+ #include <sys/stat.h>
+@@ -872,6 +873,12 @@ void flip_handler_thread_run(void)
+ 	drm_log.debugf("page_flip_handler_thread exiting");
+ }
+ 
++uint32_t gamescope::SecondaryOutput::GetFbId( gamescope::IBackendFb *pBackendFb )
++{
++	gamescope::CDRMFb *pDrmFb = static_cast<gamescope::CDRMFb *>( pBackendFb->EnsureImported() );
++	return pDrmFb ? pDrmFb->GetFbId() : 0;
++}
++
+ static bool refresh_state( drm_t *drm )
+ {
+ 	drmModeRes *pResources = drmModeGetResources( drm->fd );
+@@ -886,6 +893,8 @@ static bool refresh_state( drm_t *drm )
+ 	for ( int i = 0; i < pResources->count_connectors; i++ )
+ 	{
+ 		uint32_t uConnectorId = pResources->connectors[i];
++		if ( gamescope::SecondaryOutput::Owns( uConnectorId ) )
++			continue;
+ 
+ 		drmModeConnector *pConnector = drmModeGetConnector( drm->fd, uConnectorId );
+ 		if ( !pConnector )
+@@ -966,6 +975,9 @@ static bool get_resources(struct drm_t *drm)
+ 
+ 		for ( int i = 0; i < pResources->count_crtcs; i++ )
+ 		{
++			if ( gamescope::SecondaryOutput::Owns( pResources->crtcs[ i ] ) )
++				continue;
++
+ 			drmModeCrtc *pCRTC = drmModeGetCrtc( drm->fd, pResources->crtcs[ i ] );
+ 			if ( pCRTC )
+ 				drm->crtcs.emplace_back( std::make_unique<gamescope::CDRMCRTC>( pCRTC, 1u << i ) );
+@@ -983,6 +995,9 @@ static bool get_resources(struct drm_t *drm)
+ 
+ 		for ( uint32_t i = 0; i < pPlaneResources->count_planes; i++ )
+ 		{
++			if ( gamescope::SecondaryOutput::Owns( pPlaneResources->planes[ i ] ) )
++				continue;
++
+ 			drmModePlane *pPlane = drmModeGetPlane( drm->fd, pPlaneResources->planes[ i ] );
+ 			if ( pPlane )
+ 				drm->planes.emplace_back( std::make_unique<gamescope::CDRMPlane>( pPlane ) );
+@@ -1588,6 +1603,14 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 		drm_log.errorf("Immediate flips disabled from environment");
+ 	}
+ 
++	if ( g_sSecondaryOutputName )
++	{
++		if ( parse_connector_priorities( g_sOutputName ).contains( g_sSecondaryOutputName ) )
++			drm_log.errorf( "%s is also listed in --prefer-output, leaving the second display unused", g_sSecondaryOutputName );
++		else
++			gamescope::SecondaryOutput::Init( drm->fd, g_sSecondaryOutputName );
++	}
++
+ 	if (!get_resources(drm)) {
+ 		return false;
+ 	}
+@@ -1595,8 +1618,12 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 	drm->lo_device = liftoff_device_create( drm->fd );
+ 	if ( drm->lo_device == nullptr )
+ 		return false;
+-	if ( liftoff_device_register_all_planes( drm->lo_device ) < 0 )
+-		return false;
++	// Only the planes in drm->planes: leased ones stay out of liftoff's reach.
++	for ( std::unique_ptr< gamescope::CDRMPlane > &pPlane : drm->planes )
++	{
++		if ( !liftoff_plane_create( drm->lo_device, pPlane->GetObjectId() ) )
++			return false;
++	}
+ 	
+ 	drm_log.infof("Connectors:");
+ 	for ( auto &iter : drm->connectors )
+@@ -1740,6 +1767,8 @@ void drm_sleep_screen( gamescope::GamescopeScreenType eType, bool bSleep )
+ 
+ void finish_drm(struct drm_t *drm)
+ {
++	gamescope::SecondaryOutput::Shutdown();
++
+ 	// Disable all connectors, CRTCs and planes. This is necessary to leave a
+ 	// clean KMS state behind. Some other KMS clients might not support all of
+ 	// the properties we use, e.g. "rotation" and Xorg don't play well
+diff --git a/src/Backends/DRMSecondaryOutput.cpp b/src/Backends/DRMSecondaryOutput.cpp
+new file mode 100644
+index 0000000..da81605
+--- /dev/null
++++ b/src/Backends/DRMSecondaryOutput.cpp
+@@ -0,0 +1,376 @@
++// A second display that shows one client buffer by itself, without composition.
++// Its connector, CRTC and planes are handed to a DRM lease, so its commits and
++// page flip events stay apart from the main output.
++
++#include "DRMSecondaryOutput.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++#include <fcntl.h>
++#include <poll.h>
++#include <string>
++#include <vector>
++
++#include <unistd.h>
++#include <xf86drm.h>
++#include <xf86drmMode.h>
++#include <drm_fourcc.h>
++
++#include "log.hpp"
++
++static LogScope s_Log{ "secondary" };
++
++namespace gamescope::SecondaryOutput
++{
++	struct Plane
++	{
++		uint32_t uId = 0;
++		uint32_t uFbId = 0, uCrtcId = 0;
++		uint32_t uSrcX = 0, uSrcY = 0, uSrcW = 0, uSrcH = 0;
++		uint32_t uCrtcX = 0, uCrtcY = 0, uCrtcW = 0, uCrtcH = 0;
++	};
++
++	static int s_nFd = -1;
++	static uint32_t s_uConnectorId, s_uCrtcId;
++	static uint32_t s_uConnectorCrtcProp, s_uModeProp, s_uActiveProp;
++	static Plane s_Primary, s_Overlay;
++	static std::vector<uint32_t> s_vecLeased;
++	static drmModeModeInfo s_Mode;
++	static uint32_t s_uModeBlob, s_uBlackFb;
++	static bool s_bModeSet, s_bFlipPending;
++
++	static uint32_t FindProp( int nFd, uint32_t uObject, uint32_t uType, const char *pName, uint64_t *pValue = nullptr )
++	{
++		uint32_t uId = 0;
++		drmModeObjectProperties *pProps = drmModeObjectGetProperties( nFd, uObject, uType );
++		for ( uint32_t i = 0; pProps && i < pProps->count_props && !uId; i++ )
++		{
++			drmModePropertyRes *pProp = drmModeGetProperty( nFd, pProps->props[i] );
++			if ( pProp && !strcmp( pProp->name, pName ) )
++			{
++				uId = pProp->prop_id;
++				if ( pValue )
++					*pValue = pProps->prop_values[i];
++			}
++			drmModeFreeProperty( pProp );
++		}
++		drmModeFreeObjectProperties( pProps );
++		return uId;
++	}
++
++	static Plane DescribePlane( int nFd, uint32_t uId )
++	{
++		auto prop = [&]( const char *pName ) { return FindProp( nFd, uId, DRM_MODE_OBJECT_PLANE, pName ); };
++		return Plane{ uId, prop( "FB_ID" ), prop( "CRTC_ID" ),
++			prop( "SRC_X" ), prop( "SRC_Y" ), prop( "SRC_W" ), prop( "SRC_H" ),
++			prop( "CRTC_X" ), prop( "CRTC_Y" ), prop( "CRTC_W" ), prop( "CRTC_H" ) };
++	}
++
++	static bool PlaneTakesCompressedBuffers( int nFd, uint32_t uId )
++	{
++		uint64_t ulBlob = 0;
++		if ( !FindProp( nFd, uId, DRM_MODE_OBJECT_PLANE, "IN_FORMATS", &ulBlob ) )
++			return false;
++
++		bool bCompressed = false;
++		drmModePropertyBlobRes *pBlob = drmModeGetPropertyBlob( nFd, ulBlob );
++		drmModeFormatModifierIterator iter{};
++		while ( pBlob && drmModeFormatModifierBlobIterNext( pBlob, &iter ) )
++			bCompressed |= iter.mod != DRM_FORMAT_MOD_LINEAR && iter.mod != DRM_FORMAT_MOD_INVALID;
++		drmModeFreePropertyBlob( pBlob );
++		return bCompressed;
++	}
++
++	static std::string ConnectorName( const drmModeConnector *pConnector )
++	{
++		const char *pType = drmModeGetConnectorTypeName( pConnector->connector_type );
++		return std::string( pType ? pType : "Unknown" ) + "-" + std::to_string( pConnector->connector_type_id );
++	}
++
++	static uint32_t CreateBlackFb( int nFd, uint32_t uWidth, uint32_t uHeight )
++	{
++		// Dumb buffers start out zeroed.
++		uint32_t uHandle = 0, uPitch = 0, uFb = 0;
++		uint64_t ulSize = 0;
++		if ( drmModeCreateDumbBuffer( nFd, uWidth, uHeight, 32, 0, &uHandle, &uPitch, &ulSize ) )
++			return 0;
++		uint32_t handles[4] = { uHandle }, pitches[4] = { uPitch }, offsets[4] = {};
++		if ( drmModeAddFB2( nFd, uWidth, uHeight, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &uFb, 0 ) )
++			return 0;
++		return uFb;
++	}
++
++	bool Init( int nDrmFd, const char *pName )
++	{
++		drmModeRes *pRes = drmModeGetResources( nDrmFd );
++		if ( !pRes )
++			return false;
++
++		drmModeConnector *pConnector = nullptr;
++		for ( int i = 0; i < pRes->count_connectors && !pConnector; i++ )
++		{
++			drmModeConnector *pCandidate = drmModeGetConnector( nDrmFd, pRes->connectors[i] );
++			if ( pCandidate && ConnectorName( pCandidate ) == pName )
++				pConnector = pCandidate;
++			else
++				drmModeFreeConnector( pCandidate );
++		}
++
++		int nCrtcIndex = -1;
++		if ( pConnector && pConnector->connection == DRM_MODE_CONNECTED && pConnector->count_modes )
++		{
++			s_uConnectorId = pConnector->connector_id;
++			s_Mode = pConnector->modes[0];
++			for ( int i = 0; i < pConnector->count_modes; i++ )
++				if ( pConnector->modes[i].type & DRM_MODE_TYPE_PREFERRED )
++				{
++					s_Mode = pConnector->modes[i];
++					break;
++				}
++
++			// Keep the CRTC the connector already uses.
++			drmModeEncoder *pEncoder = drmModeGetEncoder( nDrmFd, pConnector->encoder_id );
++			for ( int i = 0; pEncoder && i < pRes->count_crtcs; i++ )
++				if ( pRes->crtcs[i] == pEncoder->crtc_id )
++					nCrtcIndex = i;
++			drmModeFreeEncoder( pEncoder );
++			if ( nCrtcIndex >= 0 )
++				s_uCrtcId = pRes->crtcs[nCrtcIndex];
++		}
++		drmModeFreeConnector( pConnector );
++		drmModeFreeResources( pRes );
++
++		if ( nCrtcIndex < 0 )
++		{
++			s_Log.errorf( "%s is not a connected output with a CRTC", pName );
++			return false;
++		}
++
++		uint32_t uPrimary = 0, uOverlay = 0;
++		drmModePlaneRes *pPlanes = drmModeGetPlaneResources( nDrmFd );
++		for ( uint32_t i = 0; pPlanes && i < pPlanes->count_planes; i++ )
++		{
++			drmModePlane *pPlane = drmModeGetPlane( nDrmFd, pPlanes->planes[i] );
++			if ( pPlane && ( pPlane->possible_crtcs & ( 1u << nCrtcIndex ) ) )
++			{
++				uint64_t ulType = 0;
++				FindProp( nDrmFd, pPlane->plane_id, DRM_MODE_OBJECT_PLANE, "type", &ulType );
++				// A primary plane that only this CRTC can use costs the main output nothing.
++				if ( ulType == DRM_PLANE_TYPE_PRIMARY && pPlane->possible_crtcs == ( 1u << nCrtcIndex ) && !uPrimary )
++					uPrimary = pPlane->plane_id;
++				// One overlay for compressed client buffers; the others stay with the main output.
++				else if ( ulType == DRM_PLANE_TYPE_OVERLAY && !uOverlay && PlaneTakesCompressedBuffers( nDrmFd, pPlane->plane_id ) )
++					uOverlay = pPlane->plane_id;
++			}
++			drmModeFreePlane( pPlane );
++		}
++		drmModeFreePlaneResources( pPlanes );
++
++		if ( !uPrimary )
++		{
++			s_Log.errorf( "no primary plane is reserved for the CRTC of %s", pName );
++			return false;
++		}
++
++		s_vecLeased = { s_uConnectorId, s_uCrtcId, uPrimary };
++		if ( uOverlay )
++			s_vecLeased.push_back( uOverlay );
++
++		uint32_t uLessee = 0;
++		const int nFd = drmModeCreateLease( nDrmFd, s_vecLeased.data(), s_vecLeased.size(), O_CLOEXEC, &uLessee );
++		if ( nFd < 0 )
++		{
++			s_Log.errorf( "drmModeCreateLease failed: %s", strerror( -nFd ) );
++			s_vecLeased.clear();
++			return false;
++		}
++
++		if ( drmSetClientCap( nFd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 ) || drmSetClientCap( nFd, DRM_CLIENT_CAP_ATOMIC, 1 ) )
++		{
++			s_Log.errorf( "the leased device refused atomic modesetting" );
++			close( nFd );
++			s_vecLeased.clear();
++			return false;
++		}
++
++		s_uConnectorCrtcProp = FindProp( nFd, s_uConnectorId, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID" );
++		s_uModeProp = FindProp( nFd, s_uCrtcId, DRM_MODE_OBJECT_CRTC, "MODE_ID" );
++		s_uActiveProp = FindProp( nFd, s_uCrtcId, DRM_MODE_OBJECT_CRTC, "ACTIVE" );
++		s_Primary = DescribePlane( nFd, uPrimary );
++		s_Overlay = uOverlay ? DescribePlane( nFd, uOverlay ) : Plane{};
++		s_uBlackFb = CreateBlackFb( nFd, s_Mode.hdisplay, s_Mode.vdisplay );
++		if ( !s_uBlackFb || drmModeCreatePropertyBlob( nFd, &s_Mode, sizeof( s_Mode ), &s_uModeBlob ) )
++		{
++			s_Log.errorf( "could not prepare the mode for %s", pName );
++			close( nFd );
++			s_vecLeased.clear();
++			return false;
++		}
++
++		s_nFd = nFd;
++		s_Log.infof( "%s %ux%u leased: crtc %u, primary plane %u, compressed-buffer plane %u",
++			pName, s_Mode.hdisplay, s_Mode.vdisplay, s_uCrtcId, uPrimary, uOverlay );
++		return true;
++	}
++
++	bool IsActive() { return s_nFd >= 0; }
++	uint32_t Width() { return s_Mode.hdisplay; }
++	uint32_t Height() { return s_Mode.vdisplay; }
++
++	bool Owns( uint32_t uObjectId )
++	{
++		return std::find( s_vecLeased.begin(), s_vecLeased.end(), uObjectId ) != s_vecLeased.end();
++	}
++
++	static void OnPageFlip( int, unsigned int, unsigned int, unsigned int, unsigned int, void * )
++	{
++		s_bFlipPending = false;
++	}
++
++	bool IsReady()
++	{
++		if ( s_nFd < 0 )
++			return false;
++		pollfd pfd{ s_nFd, POLLIN, 0 };
++		while ( s_bFlipPending && poll( &pfd, 1, 0 ) > 0 && ( pfd.revents & POLLIN ) )
++		{
++			drmEventContext ctx{};
++			ctx.version = 3;
++			ctx.page_flip_handler2 = OnPageFlip;
++			if ( drmHandleEvent( s_nFd, &ctx ) )
++				break;
++		}
++		return !s_bFlipPending;
++	}
++
++	static void AddPlane( drmModeAtomicReq *pReq, const Plane &plane, uint32_t uFb, uint32_t uSrcW, uint32_t uSrcH,
++		int32_t nX, int32_t nY, uint32_t uW, uint32_t uH )
++	{
++		auto add = [&]( uint32_t uProp, uint64_t ulValue ) { drmModeAtomicAddProperty( pReq, plane.uId, uProp, ulValue ); };
++		add( plane.uFbId, uFb );
++		add( plane.uCrtcId, uFb ? s_uCrtcId : 0 );
++		add( plane.uSrcX, 0 );
++		add( plane.uSrcY, 0 );
++		add( plane.uSrcW, uint64_t( uSrcW ) << 16 );
++		add( plane.uSrcH, uint64_t( uSrcH ) << 16 );
++		add( plane.uCrtcX, nX );
++		add( plane.uCrtcY, nY );
++		add( plane.uCrtcW, uW );
++		add( plane.uCrtcH, uH );
++	}
++
++	// pPlane == nullptr shows black. Otherwise the buffer is scaled to fit, keeping its shape.
++	static int Commit( const Plane *pPlane, uint32_t uFb, uint32_t uBufferW, uint32_t uBufferH, uint32_t uFlags )
++	{
++		drmModeAtomicReq *pReq = drmModeAtomicAlloc();
++		if ( !s_bModeSet )
++		{
++			drmModeAtomicAddProperty( pReq, s_uConnectorId, s_uConnectorCrtcProp, s_uCrtcId );
++			drmModeAtomicAddProperty( pReq, s_uCrtcId, s_uModeProp, s_uModeBlob );
++			drmModeAtomicAddProperty( pReq, s_uCrtcId, s_uActiveProp, 1 );
++			uFlags |= DRM_MODE_ATOMIC_ALLOW_MODESET;
++		}
++
++		const uint32_t uModeW = s_Mode.hdisplay, uModeH = s_Mode.vdisplay;
++		uint32_t uFitW = uModeW, uFitH = uModeH;
++		if ( pPlane && uBufferW && uBufferH )
++		{
++			if ( uint64_t( uBufferW ) * uModeH > uint64_t( uBufferH ) * uModeW )
++				uFitH = uint64_t( uBufferH ) * uModeW / uBufferW;
++			else
++				uFitW = uint64_t( uBufferW ) * uModeH / uBufferH;
++		}
++
++		const bool bOnPrimary = pPlane == &s_Primary;
++		// The primary plane stays enabled: black behind the overlay, or the client buffer itself.
++		if ( bOnPrimary )
++			AddPlane( pReq, s_Primary, uFb, uBufferW, uBufferH, ( uModeW - uFitW ) / 2, ( uModeH - uFitH ) / 2, uFitW, uFitH );
++		else
++			AddPlane( pReq, s_Primary, s_uBlackFb, uModeW, uModeH, 0, 0, uModeW, uModeH );
++
++		if ( s_Overlay.uId )
++		{
++			if ( pPlane == &s_Overlay )
++				AddPlane( pReq, s_Overlay, uFb, uBufferW, uBufferH, ( uModeW - uFitW ) / 2, ( uModeH - uFitH ) / 2, uFitW, uFitH );
++			else
++				AddPlane( pReq, s_Overlay, 0, 0, 0, 0, 0, 0, 0 );
++		}
++
++		const int nRet = drmModeAtomicCommit( s_nFd, pReq, uFlags, nullptr );
++		drmModeAtomicFree( pReq );
++		return nRet;
++	}
++
++	bool Present( uint32_t uFb, uint32_t uBufferW, uint32_t uBufferH )
++	{
++		if ( !IsReady() )
++			return false;
++
++		const Plane *pPlane = nullptr;
++		if ( uFb )
++		{
++			for ( const Plane *pCandidate : { (const Plane *)&s_Overlay, (const Plane *)&s_Primary } )
++			{
++				if ( pCandidate->uId && !Commit( pCandidate, uFb, uBufferW, uBufferH, DRM_MODE_ATOMIC_TEST_ONLY ) )
++				{
++					pPlane = pCandidate;
++					break;
++				}
++			}
++
++			if ( !pPlane )
++			{
++				static uint32_t s_uLastRejected;
++				if ( s_uLastRejected != uFb )
++					s_Log.errorf( "no leased plane can show a %ux%u buffer (fb %u)", uBufferW, uBufferH, uFb );
++				s_uLastRejected = uFb;
++				return false;
++			}
++		}
++
++		const int nRet = Commit( pPlane, uFb, uBufferW, uBufferH, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT );
++		if ( nRet )
++		{
++			// EACCES while another VT holds the display.
++			if ( nRet != -EBUSY && nRet != -EACCES )
++				s_Log.errorf( "commit failed: %s", strerror( -nRet ) );
++			// Another DRM master may have changed the CRTC; set the mode again next time.
++			if ( nRet != -EBUSY )
++				s_bModeSet = false;
++			return false;
++		}
++
++		static const Plane *s_pLastPlane;
++		if ( pPlane != s_pLastPlane )
++			s_Log.infof( "showing %s", !pPlane ? "black" : pPlane == &s_Overlay ? "a client buffer on the compressed-buffer plane" : "a client buffer on the primary plane" );
++		s_pLastPlane = pPlane;
++
++		s_bModeSet = true;
++		s_bFlipPending = true;
++		return true;
++	}
++
++	void Shutdown()
++	{
++		if ( s_nFd < 0 )
++			return;
++		if ( s_bModeSet )
++		{
++			drmModeAtomicReq *pReq = drmModeAtomicAlloc();
++			for ( const Plane *pPlane : { (const Plane *)&s_Primary, (const Plane *)&s_Overlay } )
++				if ( pPlane->uId )
++					AddPlane( pReq, *pPlane, 0, 0, 0, 0, 0, 0, 0 );
++			drmModeAtomicAddProperty( pReq, s_uConnectorId, s_uConnectorCrtcProp, 0 );
++			drmModeAtomicAddProperty( pReq, s_uCrtcId, s_uActiveProp, 0 );
++			drmModeAtomicAddProperty( pReq, s_uCrtcId, s_uModeProp, 0 );
++			if ( drmModeAtomicCommit( s_nFd, pReq, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr ) )
++				s_Log.errorf_errno( "could not turn the display off" );
++			drmModeAtomicFree( pReq );
++		}
++		close( s_nFd );
++		s_nFd = -1;
++		s_bModeSet = s_bFlipPending = false;
++		s_vecLeased.clear();
++	}
++}
+diff --git a/src/Backends/DRMSecondaryOutput.h b/src/Backends/DRMSecondaryOutput.h
+new file mode 100644
+index 0000000..e98039e
+--- /dev/null
++++ b/src/Backends/DRMSecondaryOutput.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include <cstdint>
++
++namespace gamescope
++{
++	class IBackendFb;
++}
++
++namespace gamescope::SecondaryOutput
++{
++	// Leases the named connector with its CRTC and planes from the DRM master.
++	bool Init( int nDrmFd, const char *pConnectorName );
++	bool IsActive();
++	// True for objects the main output must leave alone.
++	bool Owns( uint32_t uObjectId );
++	uint32_t Width();
++	uint32_t Height();
++	// True once the previous flip has completed.
++	bool IsReady();
++	// The KMS framebuffer of a buffer imported by the DRM backend.
++	uint32_t GetFbId( gamescope::IBackendFb *pBackendFb );
++	// uFb == 0 shows black. The buffer must stay alive until the next flip completes.
++	bool Present( uint32_t uFb, uint32_t uBufferW, uint32_t uBufferH );
++	void Shutdown();
++}
+diff --git a/src/main.cpp b/src/main.cpp
+index 6a0fdb1..ce69497 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -91,6 +91,9 @@ const struct option *gamescope_options = (struct option[]){
+ 	{ "disable-layers", no_argument, nullptr, 0 },
+ 	{ "debug-layers", no_argument, nullptr, 0 },
+ 	{ "prefer-output", required_argument, nullptr, 'O' },
++	{ "secondary-output", required_argument, nullptr, 0 },
++	{ "secondary-title", required_argument, nullptr, 0 },
++	{ "secondary-touch", required_argument, nullptr, 0 },
+ 	{ "default-touch-mode", required_argument, nullptr, 0 },
+ 	{ "generate-drm-mode", required_argument, nullptr, 0 },
+ 	{ "immediate-flips", no_argument, nullptr, 0 },
+@@ -232,6 +235,9 @@ const char usage[] =
+ 	"\n"
+ 	"Embedded mode options:\n"
+ 	"  -O, --prefer-output            list of connectors in order of preference (ex: DP-1,DP-2,DP-3,HDMI-A-1)\n"
++	"  --secondary-output             connector that shows one window by itself (DRM backend, ex: DSI-1)\n"
++	"  --secondary-title              case-insensitive regex for that window's title\n"
++	"  --secondary-touch              part of the sysfs path of the touchscreen on that connector\n"
+ 	"  --default-touch-mode           0: hover, 1: left, 2: right, 3: middle, 4: passthrough\n"
+ 	"  --generate-drm-mode            DRM mode generation algorithm (cvt, fixed)\n"
+ 	"  --immediate-flips              Enable immediate flips, may result in tearing\n"
+@@ -701,6 +707,9 @@ int g_nPreferredOutputWidth = 0;
+ int g_nPreferredOutputHeight = 0;
+ bool g_bExposeWayland = false;
+ const char *g_sOutputName = nullptr;
++const char *g_sSecondaryOutputName = nullptr;
++const char *g_sSecondaryTitle = "(^|[^a-z])(secondary|sub|bottom|screen 2)([^a-z]|$)";
++const char *g_sSecondaryTouch = nullptr;
+ bool g_bDebugLayers = false;
+ bool g_bForceDisableColorMgmt = false;
+ bool g_bRt = false;
+@@ -809,6 +818,12 @@ int main(int argc, char **argv)
+ 					cv_composite_debug |= CompositeDebugFlag::PlaneBorders;
+ 				} else if (strcmp(opt_name, "hdr-debug-heatmap") == 0) {
+ 					cv_composite_debug |= CompositeDebugFlag::Heatmap;
++				} else if (strcmp(opt_name, "secondary-output") == 0) {
++					g_sSecondaryOutputName = optarg;
++				} else if (strcmp(opt_name, "secondary-title") == 0) {
++					g_sSecondaryTitle = optarg;
++				} else if (strcmp(opt_name, "secondary-touch") == 0) {
++					g_sSecondaryTouch = optarg;
+ 				} else if (strcmp(opt_name, "default-touch-mode") == 0) {
+ 					gamescope::cv_touch_click_mode = (gamescope::TouchClickMode) parse_integer( optarg, opt_name );
+ 				} else if (strcmp(opt_name, "generate-drm-mode") == 0) {
+diff --git a/src/main.hpp b/src/main.hpp
+index b2a169f..afc4d5e 100644
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -37,6 +37,11 @@ extern bool g_bGrabbed;
+ extern float g_mouseSensitivity;
+ extern const char *g_sOutputName;
+ 
++// A second connector that shows one window by itself.
++extern const char *g_sSecondaryOutputName;
++extern const char *g_sSecondaryTitle;
++extern const char *g_sSecondaryTouch;
++
+ enum class GamescopeUpscaleFilter : uint32_t
+ {
+     LINEAR = 0,
+diff --git a/src/meson.build b/src/meson.build
+index 498bca6..ff62a70 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -134,6 +134,7 @@ libinput_dep = dependency('libinput', required: true)
+ gamescope_cpp_args = []
+ if drm_dep.found()
+   src += 'Backends/DRMBackend.cpp'
++  src += 'Backends/DRMSecondaryOutput.cpp'
+   src += 'modegen.cpp'
+   required_wlroots_features += 'libinput_backend'
+   liftoff_dep = dependency(
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 305abbd..425c9d9 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -101,6 +101,10 @@
+ #include "Utils/Process.h"
+ #include "Utils/PresentTiming.h"
+ #include "Utils/CommitQueue.h"
++#if HAVE_DRM
++#include "Backends/DRMSecondaryOutput.h"
++#endif
++#include <regex>
+ 
+ #include "wlr_begin.hpp"
+ #include "wlr/types/wlr_pointer_constraints_v1.h"
+@@ -4572,12 +4576,21 @@ found:;
+ 	return localGameFocused;
+ }
+ 
++// The window shown on --secondary-output, by steamcompmgr_win_t::seq. 0 when there is none.
++static uint64_t s_ulSecondaryWinSeq = 0;
++
+  std::vector< steamcompmgr_win_t* > xwayland_ctx_t::GetPossibleFocusWindows()
+  {
+ 	std::vector<steamcompmgr_win_t*> vecPossibleFocusWindows;
+ 
+ 	for (steamcompmgr_win_t *w = this->list; w; w = w->xwayland().next)
+ 	{
++		// It has a display of its own.
++		if ( s_ulSecondaryWinSeq && w->seq == s_ulSecondaryWinSeq )
++		{
++			continue;
++		}
++
+ 		// Always skip system tray icons and overlays
+ 		if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay )
+ 		{
+@@ -5124,6 +5137,236 @@ DumpFocusInfo()
+ 	}
+ }
+ 
++static bool window_has_secondary_title( steamcompmgr_win_t *w )
++{
++	static const std::optional<std::regex> s_oTitle = []() -> std::optional<std::regex>
++	{
++		try
++		{
++			return std::regex( g_sSecondaryTitle, std::regex::ECMAScript | std::regex::icase );
++		}
++		catch ( const std::regex_error &error )
++		{
++			xwm_log.errorf( "invalid --secondary-title: %s", error.what() );
++			return std::nullopt;
++		}
++	}();
++
++	return s_oTitle && w->title && std::regex_search( *w->title, *s_oTitle );
++}
++
++static bool secondary_output_active()
++{
++#if HAVE_DRM
++	return gamescope::SecondaryOutput::IsActive();
++#else
++	return false;
++#endif
++}
++
++static steamcompmgr_win_t *find_secondary_window()
++{
++	if ( !s_ulSecondaryWinSeq )
++		return nullptr;
++
++	gamescope_xwayland_server_t *server = NULL;
++	for (size_t i = 0; (server = wlserver_get_xwayland_server(i)); i++)
++	{
++		for (steamcompmgr_win_t *w = server->ctx->list; w; w = w->xwayland().next)
++		{
++			if ( w->seq == s_ulSecondaryWinSeq )
++				return w;
++		}
++	}
++	return nullptr;
++}
++
++// The newest viewable window with a matching title goes to the second display.
++static void update_secondary_window()
++{
++	if ( !secondary_output_active() )
++		return;
++
++	steamcompmgr_win_t *pBest = nullptr;
++	gamescope_xwayland_server_t *server = NULL;
++	for (size_t i = 0; (server = wlserver_get_xwayland_server(i)); i++)
++	{
++		for (steamcompmgr_win_t *w = server->ctx->list; w; w = w->xwayland().next)
++		{
++			if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay || w->xwayland().a.override_redirect )
++				continue;
++			if ( w->xwayland().a.map_state != IsViewable || w->xwayland().a.c_class != InputOutput )
++				continue;
++			if ( window_has_secondary_title( w ) && ( !pBest || w->seq > pBest->seq ) )
++				pBest = w;
++		}
++	}
++
++	wlserver_set_secondary_window_present( pBest != nullptr );
++
++	const uint64_t ulSeq = pBest ? pBest->seq : 0;
++	const bool bChanged = ulSeq != s_ulSecondaryWinSeq;
++	s_ulSecondaryWinSeq = ulSeq;
++	if ( !pBest )
++		return;
++
++#if HAVE_DRM
++	const int nWidth = gamescope::SecondaryOutput::Width();
++	const int nHeight = gamescope::SecondaryOutput::Height();
++	if ( bChanged )
++	{
++		xwm_log.infof( "window 0x%lx '%s' goes to the second display", pBest->xwayland().id, pBest->title->c_str() );
++		XMoveResizeWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id, 0, 0, nWidth, nHeight );
++		// It shares the X screen with the main window, so keep it out of the way of main display input.
++		XLowerWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id );
++		XFlush( pBest->xwayland().ctx->dpy );
++	}
++#endif
++}
++
++static bool s_bSecondaryRaised = false;
++static std::unordered_set<int> s_SecondaryFingers;
++static uint64_t s_ulSecondaryFingersLifted = 0;
++
++static void lower_secondary_window()
++{
++	if ( steamcompmgr_win_t *w = find_secondary_window() )
++	{
++		XLowerWindow( w->xwayland().ctx->dpy, w->xwayland().id );
++		XSync( w->xwayland().ctx->dpy, False );
++	}
++	s_bSecondaryRaised = false;
++}
++
++static void dispatch_queued_touches()
++{
++	for ( const wlserver_queued_touch &event : wlserver_take_queued_touches() )
++	{
++		steamcompmgr_win_t *pSecondary = find_secondary_window();
++
++		if ( !event.bSecondary )
++		{
++			// Not only after a second display touch: clients can raise the window themselves.
++			if ( event.eType == wlserver_queued_touch::Down && pSecondary )
++				lower_secondary_window();
++
++			wlserver_lock();
++			if ( event.eType == wlserver_queued_touch::Down )
++				wlserver_touchdown( event.x, event.y, event.nTouchId, event.uTime, event.pConnector );
++			else if ( event.eType == wlserver_queued_touch::Motion )
++				wlserver_touchmotion( event.x, event.y, event.nTouchId, event.uTime, false, event.pConnector );
++			else
++				wlserver_touchup( event.nTouchId, event.uTime );
++			wlserver_unlock();
++			continue;
++		}
++
++		if ( event.eType == wlserver_queued_touch::Up )
++		{
++			if ( s_SecondaryFingers.erase( event.nTouchId ) && s_SecondaryFingers.empty() )
++				s_ulSecondaryFingersLifted = get_time_in_nanos();
++
++			wlserver_lock();
++			wlserver_secondary_touchup( event.nTouchId, event.uTime );
++			wlserver_unlock();
++			continue;
++		}
++
++#if HAVE_DRM
++		if ( !pSecondary )
++			continue;
++
++		if ( event.eType == wlserver_queued_touch::Down )
++		{
++			// X gives a new touch to the topmost window at its position.
++			XRaiseWindow( pSecondary->xwayland().ctx->dpy, pSecondary->xwayland().id );
++			XSync( pSecondary->xwayland().ctx->dpy, False );
++			s_bSecondaryRaised = true;
++			s_SecondaryFingers.insert( event.nTouchId );
++		}
++
++		// The picture is scaled to fit the display, keeping the buffer's shape.
++		const double flModeW = gamescope::SecondaryOutput::Width();
++		const double flModeH = gamescope::SecondaryOutput::Height();
++		double flBufferW = flModeW, flBufferH = flModeH;
++		if ( commit_t *pCommit = get_window_last_done_commit_peek( pSecondary ); pCommit && pCommit->vulkanTex )
++		{
++			flBufferW = pCommit->vulkanTex->width();
++			flBufferH = pCommit->vulkanTex->height();
++		}
++		const double flScale = std::min( flModeW / flBufferW, flModeH / flBufferH );
++		const double flFitW = flBufferW * flScale, flFitH = flBufferH * flScale;
++		const double u = std::clamp( ( event.x * flModeW - ( flModeW - flFitW ) / 2 ) / flFitW, 0.0, 1.0 );
++		const double v = std::clamp( ( event.y * flModeH - ( flModeH - flFitH ) / 2 ) / flFitH, 0.0, 1.0 );
++		const Rect geometry = pSecondary->GetGeometry();
++		const double sx = std::min( u * geometry.nWidth, geometry.nWidth - 0.1 );
++		const double sy = std::min( v * geometry.nHeight, geometry.nHeight - 0.1 );
++
++		wlserver_lock();
++		if ( struct wlr_surface *pSurface = pSecondary->main_surface() )
++		{
++			if ( event.eType == wlserver_queued_touch::Down )
++				wlserver_secondary_touchdown( pSurface, sx, sy, event.nTouchId, event.uTime );
++			else
++				wlserver_secondary_touchmotion( sx, sy, event.nTouchId, event.uTime );
++		}
++		wlserver_unlock();
++#endif
++	}
++
++	// Xwayland handles the events on its own time, so wait a little before restacking again.
++	if ( s_bSecondaryRaised && s_SecondaryFingers.empty() && get_time_in_nanos() - s_ulSecondaryFingersLifted > 100'000'000 )
++		lower_secondary_window();
++}
++
++#if HAVE_DRM
++// A commit stays referenced while the display scans it out, so the client cannot draw into it.
++static gamescope::Rc<commit_t> s_pSecondaryShown;
++static gamescope::Rc<commit_t> s_pSecondaryQueued;
++static bool s_bSecondaryFlipQueued = false;
++static bool s_bSecondaryHasShown = false;
++#endif
++
++static void present_secondary_window()
++{
++#if HAVE_DRM
++	if ( !gamescope::SecondaryOutput::IsReady() )
++		return;
++
++	if ( std::exchange( s_bSecondaryFlipQueued, false ) )
++		s_pSecondaryShown = std::move( s_pSecondaryQueued );
++
++	gamescope::Rc<commit_t> pCommit;
++	if ( steamcompmgr_win_t *w = find_secondary_window() )
++		get_window_last_done_commit( w, pCommit );
++
++	if ( s_bSecondaryHasShown && pCommit == s_pSecondaryShown )
++		return;
++
++	uint32_t uFbId = 0, uWidth = 0, uHeight = 0;
++	if ( pCommit && pCommit->vulkanTex && pCommit->vulkanTex->GetBackendFb() )
++	{
++		uFbId = gamescope::SecondaryOutput::GetFbId( pCommit->vulkanTex->GetBackendFb() );
++		uWidth = pCommit->vulkanTex->width();
++		uHeight = pCommit->vulkanTex->height();
++	}
++
++	if ( pCommit && !uFbId )
++	{
++		static uint64_t s_ulWarnedWindow = 0;
++		if ( std::exchange( s_ulWarnedWindow, s_ulSecondaryWinSeq ) != s_ulSecondaryWinSeq )
++			xwm_log.errorf( "the second display cannot scan out this window's buffer" );
++	}
++
++	if ( gamescope::SecondaryOutput::Present( uFbId, uWidth, uHeight ) )
++	{
++		s_pSecondaryQueued = std::move( pCommit );
++		s_bSecondaryFlipQueued = true;
++		s_bSecondaryHasShown = true;
++	}
++#endif
++}
++
+ static void
+ determine_and_apply_focus( global_focus_t *pFocus )
+ {
+@@ -5139,6 +5382,8 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 
+ 	focus_log.debugf( "Rerolling global focus..." );
+ 
++	update_secondary_window();
++
+ 	std::vector< unsigned long > focusable_appids;
+ 	std::vector< unsigned long > focusable_windows;
+ 
+@@ -7186,7 +7431,10 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 
+ 		if (w)
+ 		{
++			const bool bWasSecondary = secondary_output_active() && window_has_secondary_title( w );
+ 			get_win_title(ctx, w, ev->atom);
++			if ( secondary_output_active() && bWasSecondary != window_has_secondary_title( w ) )
++				MakeFocusDirty();
+ 
+ 			for ( auto &iter : g_VirtualConnectorFocuses )
+ 			{
+@@ -7789,6 +8037,13 @@ steamcompmgr_exit(void)
+ {
+ 	g_ImageWaiter.Shutdown();
+ 
++#if HAVE_DRM
++	// Turn the second display off before its buffers go away.
++	gamescope::SecondaryOutput::Shutdown();
++	s_pSecondaryShown = nullptr;
++	s_pSecondaryQueued = nullptr;
++#endif
++
+ 	// Clean up any commits.
+ 	{
+ 		gamescope_xwayland_server_t *server = NULL;
+@@ -10625,6 +10880,9 @@ steamcompmgr_main(int argc, char **argv)
+ 			}
+ 		}
+ 
++		dispatch_queued_touches();
++		present_secondary_window();
++
+ 		steamcompmgr_check_xdg(vblank, vblank_idx);
+ 
+ 		if ( s_oLowestFPSLimitScheduleVRR )
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 5852d73..13d5b00 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -468,12 +468,72 @@ static void wlserver_touch_associate_connector(struct wlserver_touch *touch)
+ 	}
+ }
+ 
++static std::mutex s_QueuedTouchMutex;
++static std::vector<wlserver_queued_touch> s_QueuedTouches;
++static bool s_bSecondaryWindowPresent = false;
++
++// Takes over a touch when the two displays need to be told apart.
++static bool wlserver_queue_touch( const wlserver_queued_touch &event )
++{
++	{
++		std::unique_lock lock( s_QueuedTouchMutex );
++		if ( !event.bSecondary && !s_bSecondaryWindowPresent && s_QueuedTouches.empty() )
++			return false;
++		s_QueuedTouches.push_back( event );
++	}
++	nudge_steamcompmgr();
++	return true;
++}
++
++std::vector<wlserver_queued_touch> wlserver_take_queued_touches()
++{
++	std::unique_lock lock( s_QueuedTouchMutex );
++	return std::exchange( s_QueuedTouches, {} );
++}
++
++void wlserver_set_secondary_window_present( bool bPresent )
++{
++	std::unique_lock lock( s_QueuedTouchMutex );
++	s_bSecondaryWindowPresent = bPresent;
++}
++
++// Both touchscreens number their fingers from zero.
++static constexpr int k_nSecondaryTouchIdBase = 0x1000;
++static std::set<int> s_SecondaryTouchIds;
++
++void wlserver_secondary_touchdown( struct wlr_surface *surface, double sx, double sy, int touch_id, uint32_t time )
++{
++	assert( wlserver_is_lock_held() );
++
++	wlr_seat_touch_notify_down( wlserver.wlr.seat, surface, time, k_nSecondaryTouchIdBase + touch_id, sx, sy );
++	s_SecondaryTouchIds.insert( touch_id );
++	bump_input_counter();
++}
++
++void wlserver_secondary_touchmotion( double sx, double sy, int touch_id, uint32_t time )
++{
++	assert( wlserver_is_lock_held() );
++
++	if ( s_SecondaryTouchIds.contains( touch_id ) )
++		wlr_seat_touch_notify_motion( wlserver.wlr.seat, time, k_nSecondaryTouchIdBase + touch_id, sx, sy );
++}
++
++void wlserver_secondary_touchup( int touch_id, uint32_t time )
++{
++	assert( wlserver_is_lock_held() );
++
++	if ( s_SecondaryTouchIds.erase( touch_id ) )
++		wlr_seat_touch_notify_up( wlserver.wlr.seat, time, k_nSecondaryTouchIdBase + touch_id );
++}
++
+ static void wlserver_handle_touch_down(struct wl_listener *listener, void *data)
+ {
+ 	struct wlserver_touch *touch = wl_container_of( listener, touch, down );
+ 	struct wlr_touch_down_event *event = (struct wlr_touch_down_event *) data;
+ 
+ 	wlserver_touch_associate_connector( touch );
++	if ( wlserver_queue_touch( { wlserver_queued_touch::Down, touch->secondary, event->x, event->y, event->touch_id, event->time_msec, touch->connector } ) )
++		return;
+ 	wlserver_touchdown( event->x, event->y, event->touch_id, event->time_msec, touch->connector );
+ }
+ 
+@@ -482,6 +542,8 @@ static void wlserver_handle_touch_up(struct wl_listener *listener, void *data)
+ 	struct wlserver_touch *touch = wl_container_of( listener, touch, up );
+ 	struct wlr_touch_up_event *event = (struct wlr_touch_up_event *) data;
+ 
++	if ( wlserver_queue_touch( { wlserver_queued_touch::Up, touch->secondary, 0.0, 0.0, event->touch_id, event->time_msec, touch->connector } ) )
++		return;
+ 	wlserver_touchup( event->touch_id, event->time_msec );
+ }
+ 
+@@ -491,6 +553,8 @@ static void wlserver_handle_touch_motion(struct wl_listener *listener, void *dat
+ 	struct wlr_touch_motion_event *event = (struct wlr_touch_motion_event *) data;
+ 
+ 	wlserver_touch_associate_connector( touch );
++	if ( wlserver_queue_touch( { wlserver_queued_touch::Motion, touch->secondary, event->x, event->y, event->touch_id, event->time_msec, touch->connector } ) )
++		return;
+ 	wlserver_touchmotion( event->x, event->y, event->touch_id, event->time_msec, false, touch->connector );
+ }
+ 
+@@ -536,6 +600,28 @@ static void wlserver_handle_touch_destroy(struct wl_listener *listener, void *da
+ 	free( touch );
+ }
+ 
++static bool wlserver_touch_is_secondary( struct wlr_input_device *device )
++{
++#if HAVE_DRM
++	if ( !g_sSecondaryOutputName || !g_sSecondaryTouch || !wlr_input_device_is_libinput( device ) )
++		return false;
++
++	struct libinput_device *lidev = wlr_libinput_get_device_handle( device );
++	struct udev_device *dev = libinput_device_get_udev_device( lidev );
++	if ( !dev )
++		return false;
++
++	const char *pPath = udev_device_get_syspath( dev );
++	const bool bSecondary = pPath && strstr( pPath, g_sSecondaryTouch );
++	if ( bSecondary )
++		wl_log.infof( "touch device %s belongs to the second display", libinput_device_get_name( lidev ) );
++	udev_device_unref( dev );
++	return bSecondary;
++#else
++	return false;
++#endif
++}
++
+ static void wlserver_new_input(struct wl_listener *listener, void *data)
+ {
+ 	struct wlr_input_device *device = (struct wlr_input_device *) data;
+@@ -600,6 +686,7 @@ static void wlserver_new_input(struct wl_listener *listener, void *data)
+ 			touch->destroy.notify = wlserver_handle_touch_destroy;
+ 			wl_signal_add( &device->events.destroy, &touch->destroy);
+ 
++			touch->secondary = wlserver_touch_is_secondary( device );
+ 			wlserver_touch_associate_connector( touch );
+ 		}
+ 		break;
+diff --git a/src/wlserver.hpp b/src/wlserver.hpp
+index 2817d97..9a669af 100644
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -247,6 +247,8 @@ struct wlserver_touch {
+ 	struct wl_listener destroy;
+ 
+     gamescope::IBackendConnector* connector;
++	// The touchscreen of --secondary-output.
++	bool secondary;
+ };
+ 
+ void xwayland_surface_commit(struct wlr_surface *wlr_surface);
+@@ -284,6 +286,25 @@ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool
+ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamescope::IBackendConnector* connector = nullptr );
+ void wlserver_touchup( int touch_id, uint32_t time );
+ 
++// A touch waiting for steamcompmgr to put the right X window on top.
++struct wlserver_queued_touch
++{
++	enum Type { Down, Motion, Up };
++
++	Type eType;
++	bool bSecondary;
++	double x, y;
++	int nTouchId;
++	uint32_t uTime;
++	gamescope::IBackendConnector* pConnector;
++};
++
++std::vector<wlserver_queued_touch> wlserver_take_queued_touches();
++void wlserver_set_secondary_window_present( bool bPresent );
++void wlserver_secondary_touchdown( struct wlr_surface *surface, double sx, double sy, int touch_id, uint32_t time );
++void wlserver_secondary_touchmotion( double sx, double sy, int touch_id, uint32_t time );
++void wlserver_secondary_touchup( int touch_id, uint32_t time );
++
+ void wlserver_send_frame_done( struct wlr_surface *surf, const struct timespec *when );
+ 
+ bool wlserver_surface_is_async( struct wlr_surface *surf );
