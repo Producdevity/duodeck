@@ -76,7 +76,8 @@ Problems seen:
   Ten `glxgears` kills passed; the reboot came during the `vkcube` round that followed. No kernel log of it
   survived, the cause is not known and the test was not repeated.
 - gamescope does not offer explicit sync. The display driver reports no syncobj support, and on this kernel the
-  Panfrost node reports syncobjs but no timeline syncobjs, which the Wayland protocol needs.
+  Panfrost node reports syncobjs but no timeline syncobjs, which the Wayland protocol needs. Upstream Linux
+  (7.4-rc4 source, read 2026-11-26) declares the same in both drivers, so a newer kernel alone does not add it.
 
 Not tested: games, buttons and sticks, video (NV12) layers, HDR, scaling filters, audio capture and the second
 screen.
