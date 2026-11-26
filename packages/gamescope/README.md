@@ -157,6 +157,9 @@ gamescope --backend drm -O DSI-2 --secondary-output DSI-1 --secondary-touch fe5e
 
 - The newest matching window is resized to the panel, shown there and left out of the main screen's focus. With no
   match the panel is black.
+- From 1.6, a window moves only if its process keeps another window for the main screen, so a game with a single
+  window stays there even if its title matches.
+- From 1.6, in a Steam session (`-e`) with two Xwayland servers, windows on the first one, Steam's own, never move.
 - Internally gamescope leases the connector, its CRTC and two planes to itself, so the main output's code never
   uses them.
 - Both windows overlap on the same X screen. gamescope raises the touched one before it delivers a touch.
@@ -185,13 +188,25 @@ the event devices.
 | Exit | clean; the console came back on both panels |
 | Connector name that does not exist | one error in the log, gamescope ran normally |
 
-In the Steam session (`-e`, two Xwayland servers), at Steam's sign-in screen, the same two-window client was
-started on `:1`, the server Steam gives to games:
+In the Steam session (`-e`, two Xwayland servers), at Steam's sign-in screen, with 1.5 the same two-window
+client on `:1`, the server Steam gives to games, put its `Secondary` window on the second panel while Steam kept
+the main screen, both on direct scanout at 59 to 60 fps. Second-panel taps and a drag arrived at the sent
+coordinates, and a main-panel tap reached Steam's page at the same position with and without the second window.
 
-- its `Secondary` window went to the second panel and Steam kept the main screen, both on direct scanout;
-- both windows ran at 59 to 60 fps, and gamescope's CPU use rose from 4% to 12% of one core;
-- second-panel taps and a drag reached the window at the sent coordinates;
-- a main-panel tap reached Steam's page at the same position with and without the second window.
+Which windows move, package 1.6. "Moved" was read from the planes on `DSI-1`:
+
+| Test windows | Where | Result |
+| --- | --- | --- |
+| Two of one process, one `Secondary` | Steam session, `:1` | moved; a second-panel tap reached it |
+| The second one renamed to `Secondary` after 3 s | Steam session, `:1` | moved |
+| One, titled `Secondary` | Steam session, `:1` | stayed; panel black |
+| Two of one process, one `Secondary` | Steam session, `:0` | stayed; panel black |
+| Two of one process, one `Secondary` | without Steam | moved, 60 fps |
+| One, titled `Secondary` | without Steam | stayed on the main screen, direct scanout, 60 fps |
+
+Steam's own windows at the sign-in screen (1.5): one visible top-level window, `Steam Big Picture Mode` on `:0`,
+and none on `:1`. No title matched and nothing moved. Tapping a text field focused it without showing a keyboard.
+Steam's keyboard, in-game overlay, menus and notifications after sign-in were not tested.
 
 Not tested: the picture by eye, a finger on either panel, a game launched by Steam,
 a window smaller or shaped differently than the panel, a client buffer that only the primary plane can show,

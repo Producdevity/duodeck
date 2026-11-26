@@ -6,6 +6,9 @@ sees those objects. The newest window whose title matches --secondary-title is
 scanned out there without composition, is left out of focus selection, and gets
 the touches of the --secondary-touch touchscreen.
 
+A window moves only if its process keeps another window on the main display. In
+a Steam session with separate game servers, windows on Steam's own never move.
+
 Both windows share one X screen at the same position, so the touched window is
 restacked before a touch is delivered.
 ---
@@ -592,7 +595,7 @@ index 498bca6..ff62a70 100644
    required_wlroots_features += 'libinput_backend'
    liftoff_dep = dependency(
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 305abbd..425c9d9 100644
+index 305abbd..8190b32 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -101,6 +101,10 @@
@@ -628,7 +631,7 @@ index 305abbd..425c9d9 100644
  		// Always skip system tray icons and overlays
  		if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay )
  		{
-@@ -5124,6 +5137,236 @@ DumpFocusInfo()
+@@ -5124,6 +5137,256 @@ DumpFocusInfo()
  	}
  }
  
@@ -676,23 +679,43 @@ index 305abbd..425c9d9 100644
 +	return nullptr;
 +}
 +
++static bool window_can_use_a_display( steamcompmgr_win_t *w )
++{
++	if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay || w->xwayland().a.override_redirect )
++		return false;
++	return w->xwayland().a.map_state == IsViewable && w->xwayland().a.c_class == InputOutput;
++}
++
++// Without this, a game with one window and a matching title would leave the main display.
++static bool window_leaves_one_on_the_main_display( steamcompmgr_win_t *pCandidate, steamcompmgr_win_t *pList )
++{
++	for (steamcompmgr_win_t *w = pList; w; w = w->xwayland().next)
++	{
++		if ( w != pCandidate && w->pid == pCandidate->pid && window_can_use_a_display( w ) &&
++			!win_is_useless( w ) && !window_has_secondary_title( w ) )
++			return true;
++	}
++	return false;
++}
++
 +// The newest viewable window with a matching title goes to the second display.
 +static void update_secondary_window()
 +{
 +	if ( !secondary_output_active() )
 +		return;
 +
++	// In a Steam session with separate game servers, the first one is Steam's own.
++	const size_t uFirstServer = steamMode && wlserver_get_xwayland_server( 1 ) ? 1 : 0;
++
 +	steamcompmgr_win_t *pBest = nullptr;
 +	gamescope_xwayland_server_t *server = NULL;
-+	for (size_t i = 0; (server = wlserver_get_xwayland_server(i)); i++)
++	for (size_t i = uFirstServer; (server = wlserver_get_xwayland_server(i)); i++)
 +	{
 +		for (steamcompmgr_win_t *w = server->ctx->list; w; w = w->xwayland().next)
 +		{
-+			if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay || w->xwayland().a.override_redirect )
++			if ( !window_can_use_a_display( w ) || !window_has_secondary_title( w ) || ( pBest && w->seq < pBest->seq ) )
 +				continue;
-+			if ( w->xwayland().a.map_state != IsViewable || w->xwayland().a.c_class != InputOutput )
-+				continue;
-+			if ( window_has_secondary_title( w ) && ( !pBest || w->seq > pBest->seq ) )
++			if ( window_leaves_one_on_the_main_display( w, server->ctx->list ) )
 +				pBest = w;
 +		}
 +	}
@@ -865,7 +888,7 @@ index 305abbd..425c9d9 100644
  static void
  determine_and_apply_focus( global_focus_t *pFocus )
  {
-@@ -5139,6 +5382,8 @@ determine_and_apply_focus( global_focus_t *pFocus )
+@@ -5139,6 +5402,8 @@ determine_and_apply_focus( global_focus_t *pFocus )
  
  	focus_log.debugf( "Rerolling global focus..." );
  
@@ -874,7 +897,7 @@ index 305abbd..425c9d9 100644
  	std::vector< unsigned long > focusable_appids;
  	std::vector< unsigned long > focusable_windows;
  
-@@ -7186,7 +7431,10 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+@@ -7186,7 +7451,10 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
  
  		if (w)
  		{
@@ -885,7 +908,7 @@ index 305abbd..425c9d9 100644
  
  			for ( auto &iter : g_VirtualConnectorFocuses )
  			{
-@@ -7789,6 +8037,13 @@ steamcompmgr_exit(void)
+@@ -7789,6 +8057,13 @@ steamcompmgr_exit(void)
  {
  	g_ImageWaiter.Shutdown();
  
@@ -899,7 +922,7 @@ index 305abbd..425c9d9 100644
  	// Clean up any commits.
  	{
  		gamescope_xwayland_server_t *server = NULL;
-@@ -10625,6 +10880,9 @@ steamcompmgr_main(int argc, char **argv)
+@@ -10625,6 +10900,9 @@ steamcompmgr_main(int argc, char **argv)
  			}
  		}
  

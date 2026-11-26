@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.5
+pkgrel=1.6
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -96,7 +96,7 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         '1a4582338ae9d6df305e25f8a9659e9e6afe9bb59aeb4fc131fd1b9144995d3d34e047deb265c6580f1667f263c27cdd688a132d22a7d36b953b5d2e3d345dd2'
         'be75ebf5a19be73617fc7ea5d9bc715e7dc70afbab1cd4ff117172afc46bac5bb638ce3f675339e2ed621f2b766ed295c291e3ae5b6dc95c7528bdb4ec7336c5'
         'e70985e0c3ac6a13638cb9d6cdffa81e441d745a356414e761fb7c8b942e2ef9216be174f313ec6b600fdeb65d6b02c18fc56efa4163d32b07feb0e14ea740e3'
-        '94344363fa596a74ab878da48165e5c584d4784d4347c643deebb3d5277c4a15e8ac1c907c699ffcd55b86983df150a34c150c6b65e024c9655df1f80efd57d7')
+        '67f5beeeb4098edb6b2287c6afb995e9fbab03fb57dfcb7ea9ec62fd82d8dfa5e158eeff37850c4aad9cb9e405454e6204b40fb41a23fd3a454e740945ab8646')
 
 prepare() {
   cd gamescope
