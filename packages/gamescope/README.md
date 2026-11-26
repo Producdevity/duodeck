@@ -206,7 +206,20 @@ Which windows move, package 1.6. "Moved" was read from the planes on `DSI-1`:
 
 Steam's own windows at the sign-in screen (1.5): one visible top-level window, `Steam Big Picture Mode` on `:0`,
 and none on `:1`. No title matched and nothing moved. Tapping a text field focused it without showing a keyboard.
-Steam's keyboard, in-game overlay, menus and notifications after sign-in were not tested.
+
+After sign-in, package 1.6, no game installed. Controller presses and touches were written into the event devices.
+In every state checked, `DSI-1`'s plane kept showing the same black framebuffer and `:1` had no visible window.
+
+| Steam screen | X windows on `:0` | Touch on the main panel |
+| --- | --- | --- |
+| Home, library | the 640x480 Big Picture window | a swipe scrolled the library |
+| Main menu | plus a 132x481 window inside it | a tap opened the library, and later Home |
+| Quick access menu | plus a 470x437 window inside it | a tap changed its tab |
+| Search with the on-screen keyboard | the Big Picture window only; the keyboard is drawn in it | a tap opened it; a letter and Backspace typed |
+
+A second-panel tap and swipe in the library, and a tap there on the keyboard's position of that letter, changed
+nothing. Notifications and the in-game overlay were not tested: nothing raised a notification, and no game was
+installed.
 
 ### CPU
 
