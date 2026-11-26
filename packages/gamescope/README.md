@@ -250,9 +250,19 @@ Where the time goes, measured on the same menu with Panfrost's per-process GPU c
   server. gamescope then composites without its shaper and 3D LUTs. Full captures with it on and off were
   identical in every pixel, because the LUTs are an identity on this SDR panel. Scanout never applies them here:
   the display planes have no colour properties. Steam did not set the property. The package does not set it yet.
-- The menu still has no hardware plane of its own, although `Esmart0` and `Esmart1` are free and take linear
-  ARGB. gamescope tests a layout once and caches a failure for the whole session, so the reason was not logged.
-  Starting gamescope with `GAMESCOPE_LIFTOFF_CACHE_DISABLE=1` and `log_liftoff` at `debug` would show it.
+- The menu gets no hardware plane of its own because both buffers are compressed. Steam's X server (`:0`)
+  allocates the menu's 640x480 buffer as AFBC, like the game's. On the RK3568 only the `Cluster` planes show
+  AFBC; `Esmart0`, `Esmart1` and the `Smart` planes take linear buffers only. `Cluster0` is leased to `DSI-1`, so
+  the main panel has a single AFBC plane. With `GAMESCOPE_LIFTOFF_CACHE_DISABLE=1` and `log_liftoff` at `debug`,
+  libliftoff put the menu on `Cluster1`, found no plane left for the game, and gamescope composited both. Neither
+  layer was ever placed on `Smart1`, `Esmart0` or `Esmart1`, while gamescope's own linear composite passed on
+  `Smart1` and `Esmart0`. With KMS debug on, the kernel logged no rejected test commit.
+- Uncompressed buffers for Steam alone do not get there with Mesa settings. `PAN_MESA_DEBUG=noafbc` on Steam's web
+  helper left the menu buffer AFBC (28.5 fps with the menu open, as before), because `:0` allocates it. The same
+  setting on the `:0` Xwayland, alone or together with the web helper, stopped Steam from signing in: Mesa logged
+  `xcb_dri3_pixmap_from_buffer failed` (X error 11) for buffers Steam still made compressed.
+- The VOP2 driver splits the six windows evenly over the video ports in use, so each panel can show at most three
+  planes. Game, menu and a cursor or notification would already fill the main panel.
 
 The quick access menu covers the game: the 450 px to its left are opaque black, not the game. That black is in
 Steam's overlay buffer. In a headless gamescope on the same device, a half-transparent test overlay blended
