@@ -19,7 +19,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       alsa-lib libpulse libcups at-spi2-core libusb sdl2-compat sdl3 fontconfig freetype2 ttf-dejavu ttf-liberation \
       libxcursor libxi libxinerama libxshmfence libxxf86vm curl dbus openal libva libibus libpipewire libxcb libnm \
       libsecret gdk-pixbuf2 pango cairo libpng libjpeg-turbo libvdpau libsm libice unzip zstd bubblewrap \
-      xorg-xwayland lsof which love \
+      xorg-xwayland xorg-xprop lsof which love \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # Our own builds: gamescope patched for PanVK on this GPU, and gtk2, which Steam needs. A repository update must
 # not replace the patched gamescope.
