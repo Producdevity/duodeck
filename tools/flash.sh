@@ -41,13 +41,27 @@ echo "writing $img"
 sudo dd if="$img" of="/dev/r$disk" bs=4m status=progress
 sync
 echo "verifying"
-bytes=$(stat -f %z "$img")
-[ "$(sudo head -c "$bytes" "/dev/r$disk" | shasum -a 256)" = "$(shasum -a 256 < "$img")" ] || die "read-back differs"
+# macOS mounts the FAT partition (16-272 MiB) as soon as dd closes the disk, which changes it. Everything around
+# it is compared byte for byte; its files are compared by checksum once mounted.
+image_mb=$(($(stat -f %z "$img") / 1048576))
+same() { # first-MiB count
+  [ "$(sudo dd if="/dev/r$disk" bs=1m skip="$1" count="$2" 2>/dev/null | shasum -a 256)" = \
+    "$(dd if="$img" bs=1m skip="$1" count="$2" 2>/dev/null | shasum -a 256)" ]
+}
+failed=
+same 0 16 || failed="bootloader area differs"
+same 272 $((image_mb - 272)) || failed="root partition differs"
 
 diskutil mountDisk "$disk" >/dev/null || true
-boot=/Volumes/DUODECK
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -d "$boot" ] && break; sleep 1; done
-[ -d "$boot" ] || die "image written, but $boot did not mount"
+boot=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  boot=$(diskutil info -plist "${disk}s1" | plutil -extract MountPoint raw -o - - 2>/dev/null) || boot=
+  [ -z "$boot" ] || break
+  sleep 1
+done
+[ -n "$boot" ] || die "image written, but the boot partition did not mount${failed:+; $failed}"
+sums=$PWD/out/$DEVICE_NAME/duodeck-$DEVICE_NAME.boot.sha256
+(cd "$boot" && shasum -a 256 -c "$sums") || failed="boot files differ"
 if [ -n "${WIFI_FILE:-}" ]; then
   cp "$WIFI_FILE" "$boot/wifi.txt"
 elif [ -n "$ssid" ]; then
@@ -56,4 +70,5 @@ else
   echo "no Wi-Fi set: create $boot/wifi.txt from wifi.txt.example before moving the card"
 fi
 diskutil eject "$disk"
+[ -z "$failed" ] || die "verification failed: $failed"
 echo "done: move the card to the device"

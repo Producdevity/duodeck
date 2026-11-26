@@ -59,9 +59,15 @@ LABEL DuoDeck
 CONF
 printf '# Copy to wifi.txt and fill in; it is imported and deleted on the next start.\nssid=\npsk=\n' \
   > $work/boot/wifi.txt.example
+# keep macOS from adding its index and event logs when it mounts the card
+mkdir $work/boot/.fseventsd
+touch $work/boot/.fseventsd/no_log $work/boot/.metadata_never_index
+# checksums tools/flash.sh verifies the boot files with
+(cd $work/boot && find . -type f | sort | xargs sha256sum) > "out/$DEVICE_NAME/duodeck-$DEVICE_NAME.boot.sha256"
 boot_mb=256
 truncate -s ${boot_mb}M $work/boot.img
 mkfs.vfat -F 32 -n DUODECK $work/boot.img >/dev/null
+shopt -s dotglob
 mcopy -s -i $work/boot.img $work/boot/* ::/
 
 echo "== root partition"
