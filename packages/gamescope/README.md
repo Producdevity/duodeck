@@ -182,7 +182,15 @@ the event devices.
 | Exit | clean; the console came back on both panels |
 | Connector name that does not exist | one error in the log, gamescope ran normally |
 
-Not tested: the picture by eye, a finger on either panel, the Steam session (`-e`, two Xwayland servers), games,
+In the Steam session (`-e`, two Xwayland servers), at Steam's sign-in screen, the same two-window client was
+started on `:1`, the server Steam gives to games:
+
+- its `Secondary` window went to the second panel and Steam kept the main screen, both on direct scanout;
+- both windows ran at 59 to 60 fps, and gamescope's CPU use rose from 4% to 12% of one core;
+- second-panel taps and a drag reached the window at the sent coordinates;
+- a main-panel tap reached Steam's page at the same position with and without the second window.
+
+Not tested: the picture by eye, a finger on either panel, a game launched by Steam,
 a window smaller or shaped differently than the panel, a client buffer that only the primary plane can show,
 VT switching and suspend. Gamepad, keyboard and mouse input still go only to the main window. Clients that use
 core pointer events instead of XInput 2 touches were not tested on the second screen.
