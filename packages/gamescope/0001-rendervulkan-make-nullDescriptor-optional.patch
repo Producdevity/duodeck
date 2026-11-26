@@ -1,0 +1,219 @@
+Subject: [PATCH] rendervulkan: make nullDescriptor optional
+
+PanVK only has VK_EXT_robustness2 on Mali arch 10 and newer. Request it only when
+supported, otherwise fill unbound descriptor slots with dummy images. composite.h
+detected an unbound shaper LUT with textureQueryLevels() == 0, which a dummy image
+does not satisfy, so it now checks the texel count.
+---
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 77134f2..8f024c0 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -452,6 +452,7 @@ bool CVulkanDevice::createDevice()
+ 	bool hasDrmProps = vulkan_has_drm_props();
+ 	bool supportsForeignQueue = false;
+ 	bool supportsHDRMetadata = false;
++	bool supportsRobustness2 = false;
+ 	for (const auto& ext : m_supportedExts) {
+ 		if ( strcmp(ext.extensionName, VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME) == 0 )
+ 			m_bSupportsModifiers = true;
+@@ -461,6 +462,9 @@ bool CVulkanDevice::createDevice()
+ 
+ 		if ( strcmp(ext.extensionName, VK_EXT_HDR_METADATA_EXTENSION_NAME) == 0 )
+ 			supportsHDRMetadata = true;
++
++		if ( strcmp(ext.extensionName, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) == 0 )
++			supportsRobustness2 = true;
+ 	}
+ 
+ 	vk_log.infof( "physical device %s DRM format modifiers", m_bSupportsModifiers ? "supports" : "does not support" );
+@@ -521,8 +525,12 @@ bool CVulkanDevice::createDevice()
+ 	}
+ 
+ 	{
++		VkPhysicalDeviceRobustness2FeaturesEXT supportedRobustness2 = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
++		};
+ 		VkPhysicalDeviceVulkan12Features vulkan12Features = {
+ 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
++			.pNext = supportsRobustness2 ? &supportedRobustness2 : nullptr,
+ 		};
+ 		VkPhysicalDeviceFeatures2 features2 = {
+ 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+@@ -531,8 +539,12 @@ bool CVulkanDevice::createDevice()
+ 		vk.GetPhysicalDeviceFeatures2( physDev(), &features2 );
+ 
+ 		m_bSupportsFp16 = vulkan12Features.shaderFloat16 && features2.features.shaderInt16;
++		m_bSupportsNullDescriptor = supportedRobustness2.nullDescriptor;
+ 	}
+ 
++	if ( !m_bSupportsNullDescriptor )
++		vk_log.infof( "physical device does not support nullDescriptor, binding dummy images instead" );
++
+ 	{
+ 		VkPhysicalDeviceProperties deviceProperties;
+ 		vk.GetPhysicalDeviceProperties( physDev(), &deviceProperties );
+@@ -591,7 +603,8 @@ bool CVulkanDevice::createDevice()
+ 
+ 	enabledExtensions.push_back( VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME );
+ 
+-	enabledExtensions.push_back( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
++	if ( m_bSupportsNullDescriptor )
++		enabledExtensions.push_back( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
+ #if 0
+ 	enabledExtensions.push_back( VK_KHR_MAINTENANCE_5_EXTENSION_NAME );
+ #endif
+@@ -681,9 +694,10 @@ bool CVulkanDevice::createDevice()
+ 
+ 	VkPhysicalDeviceRobustness2FeaturesEXT robustness2Features = {
+ 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
+-		.pNext = std::exchange(features2.pNext, &robustness2Features),
+ 		.nullDescriptor = VK_TRUE,
+ 	};
++	if ( m_bSupportsNullDescriptor )
++		robustness2Features.pNext = std::exchange(features2.pNext, &robustness2Features);
+ 
+ 	VkResult res = vk.CreateDevice(physDev(), &deviceCreateInfo, nullptr, &m_device);
+ 	if ( res == VK_ERROR_NOT_PERMITTED_KHR && gamescope::Process::HasCapSysNice() )
+@@ -1853,6 +1867,25 @@ void CVulkanCmdBuffer::dispatch(uint32_t x, uint32_t y, uint32_t z)
+ 		targetDescriptors[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+ 	}
+ 
++	if ( !m_device->supportsNullDescriptor() )
++	{
++		auto FillNull = []( auto &descriptors, VkImageView view )
++		{
++			for ( auto &descriptor : descriptors )
++			{
++				if ( descriptor.imageView == VK_NULL_HANDLE )
++					descriptor.imageView = view;
++			}
++		};
++
++		FillNull( imageDescriptors, g_output.nullImage2D->linearView() );
++		FillNull( ycbcrImageDescriptors, g_output.nullImageYcbcr->linearView() );
++		FillNull( shaperLutDescriptor, g_output.nullImage1D->srgbView() );
++		FillNull( lut3DDescriptor, g_output.nullImage3D->srgbView() );
++		FillNull( targetDescriptors, g_output.nullImage2D->srgbView() );
++		targetDescriptors[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
++	}
++
+ 	m_device->vk.UpdateDescriptorSets(m_device->device(), writeDescriptorSets.size(), writeDescriptorSets.data(), 0, nullptr);
+ 
+ 	m_device->vk.CmdBindDescriptorSets(m_cmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, m_device->pipelineLayout(), 0, 1, &descriptorSet, 0, nullptr);
+@@ -3706,6 +3739,49 @@ static bool init_nis_data()
+ 	return true;
+ }
+ 
++static bool init_null_descriptor_images()
++{
++	if ( g_device.supportsNullDescriptor() )
++		return true;
++
++	auto cmdBuffer = g_device.commandBuffer();
++
++	auto Create = [&]( uint32_t uSize, uint32_t uDRMFormat, VkImageType eType, bool bStorage ) -> gamescope::OwningRc<CVulkanTexture>
++	{
++		CVulkanTexture::createFlags flags;
++		flags.bSampled = true;
++		flags.bStorage = bStorage;
++		flags.imageType = eType;
++
++		gamescope::OwningRc<CVulkanTexture> pTexture = new CVulkanTexture();
++		if ( !pTexture->BInit( uSize, eType == VK_IMAGE_TYPE_1D ? 1u : uSize, 1u, uDRMFormat, flags ) )
++			return nullptr;
++
++		// Never sampled, it only has to be in the layout the descriptors name.
++		cmdBuffer->discardImage( pTexture.get() );
++		return pTexture;
++	};
++
++	uint32_t uLutFormat = VulkanFormatToDRM( VK_FORMAT_R16G16B16A16_UNORM );
++	g_output.nullImage2D = Create( 1, DRM_FORMAT_ABGR8888, VK_IMAGE_TYPE_2D, true );
++	// 4:2:0 images need even dimensions.
++	g_output.nullImageYcbcr = Create( 2, DRM_FORMAT_NV12, VK_IMAGE_TYPE_2D, false );
++	// composite.h treats a 1 texel shaper LUT as unbound.
++	g_output.nullImage1D = Create( 1, uLutFormat, VK_IMAGE_TYPE_1D, false );
++	g_output.nullImage3D = Create( 1, uLutFormat, VK_IMAGE_TYPE_3D, false );
++
++	if ( !g_output.nullImage2D || !g_output.nullImageYcbcr || !g_output.nullImage1D || !g_output.nullImage3D )
++	{
++		vk_log.errorf( "failed to create the null descriptor images" );
++		return false;
++	}
++
++	g_device.submit( std::move( cmdBuffer ) );
++	g_device.waitIdle();
++
++	return true;
++}
++
+ VkInstance vulkan_get_instance( void )
+ {
+ 	static VkInstance s_pVkInstance = []() -> VkInstance
+@@ -3761,6 +3837,9 @@ bool vulkan_init( VkInstance instance, VkSurfaceKHR surface )
+ 	if (!g_device.BInit(instance, surface))
+ 		return false;
+ 
++	if (!init_null_descriptor_images())
++		return false;
++
+ 	if (!init_nis_data())
+ 		return false;
+ 
+diff --git a/src/rendervulkan.hpp b/src/rendervulkan.hpp
+index 3566b3f..f21aaf8 100644
+--- a/src/rendervulkan.hpp
++++ b/src/rendervulkan.hpp
+@@ -611,6 +611,12 @@ struct VulkanOutput_t
+ 	// NIS
+ 	gamescope::OwningRc<CVulkanTexture> nisScalerImage;
+ 	gamescope::OwningRc<CVulkanTexture> nisUsmImage;
++
++	// Stand-ins for unbound slots on devices without nullDescriptor
++	gamescope::OwningRc<CVulkanTexture> nullImage2D;
++	gamescope::OwningRc<CVulkanTexture> nullImageYcbcr;
++	gamescope::OwningRc<CVulkanTexture> nullImage1D;
++	gamescope::OwningRc<CVulkanTexture> nullImage3D;
+ };
+ 
+ 
+@@ -872,6 +878,7 @@ public:
+ 	inline bool hasDrmPrimaryDevId() {return m_bHasDrmPrimaryDevId;}
+ 	inline dev_t primaryDevId() {return m_drmPrimaryDevId;}
+ 	inline bool supportsFp16() {return m_bSupportsFp16;}
++	inline bool supportsNullDescriptor() {return m_bSupportsNullDescriptor;}
+ 	inline std::vector<VkExtensionProperties>& supportedExtensions() {return m_supportedExts;}
+ 
+ 	inline std::pair<void *, uint32_t> uploadBufferData(uint32_t size)
+@@ -938,6 +945,7 @@ protected:
+ 	uint32_t m_uUploadAlignment = 16;
+ 	bool m_bHasDrmPrimaryDevId = false;
+ 	bool m_bSupportsModifiers = false;
++	bool m_bSupportsNullDescriptor = false;
+ 	bool m_bInitialized = false;
+ 
+ 
+diff --git a/src/shaders/composite.h b/src/shaders/composite.h
+index 7f3645e..ae4dd5e 100644
+--- a/src/shaders/composite.h
++++ b/src/shaders/composite.h
+@@ -128,7 +128,8 @@ vec3 apply_layer_color_mgmt(vec3 color, uint layer, uint colorspace) {
+     //
+     // We also need to do degamma here for non-linear views to blend in linear space.
+     // ie. PQ -> PQ would need us to manually do bilinear here.
+-    bool lut3d_enabled = textureQueryLevels(s_shaperLut[plane_eotf]) != 0;
++    // A real LUT has more than one texel; an unbound slot reports 0, the dummy image 1.
++    bool lut3d_enabled = textureSize(s_shaperLut[plane_eotf], 0) > 1;
+     if (lut3d_enabled)
+     {
+         color = colorspace_plane_shaper_tf(color, colorspace);
+@@ -140,7 +141,7 @@ vec3 apply_layer_color_mgmt(vec3 color, uint layer, uint colorspace) {
+ 
+ // Takes a PQ value that already went through the layer CTM, which is what the PQ shaper LUT expects.
+ vec3 apply_layer_color_mgmt_pq(vec3 pq, uint layer, uint colorspace) {
+-    bool direct = textureQueryLevels(s_shaperLut[EOTF_PQ]) != 0 &&
++    bool direct = textureSize(s_shaperLut[EOTF_PQ], 0) > 1 &&
+                   !c_itm_enable &&
+                   !(layer == 0 && checkDebugFlag(compositedebug_Heatmap));
+     if (direct)

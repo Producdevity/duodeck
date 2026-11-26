@@ -1,0 +1,30 @@
+Subject: [PATCH] drm: handle a render-only Vulkan primary node
+
+VK_EXT_physical_device_drm on Panfrost reports Panfrost's own card node, which has
+no KMS. Fall back to the KMS device wlroots finds.
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index c9034b7..cb7691f 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1516,6 +1516,20 @@ bool init_drm(struct drm_t *drm, int width, int height, int refresh)
+ 	}
+ 
+ 	drm->fd = wlsession_open_kms( drm->device_name );
++	// Render-only GPUs such as Panfrost have a primary node without KMS, the display is a separate DRM device.
++	if ( drm->fd >= 0 && drm->device_name && !drmIsKMS( drm->fd ) )
++	{
++		drm_log.infof( "'%s' is not a KMS device, looking for the display device", drm->device_name );
++		wlsession_close_kms();
++		free( drm->device_name );
++		drm->device_name = nullptr;
++		drm->fd = wlsession_open_kms( nullptr );
++		if ( drm->fd >= 0 )
++		{
++			drm->device_name = drmGetDeviceNameFromFd2( drm->fd );
++			drm_log.infof( "opening DRM node '%s'", drm->device_name );
++		}
++	}
+ 	if ( drm->fd < 0 )
+ 	{
+ 		drm_log.errorf("Could not open KMS device");
