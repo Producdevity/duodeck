@@ -58,8 +58,9 @@ The capture tool reads the live buffer slowly, so a capture of a moving picture 
 - `gamescopectl screenshot` works.
 - Without `0003`, frames were presented at about 58 fps but the panel stayed black.
 - With cached shaders: `vkcube` ran 600 frames at 23 fps (startup included), `glxgears` at 20 to 22 fps.
-  `--disable-color-management` made no difference. Other runs measured 21 to 30 fps. gamescope composited
-  every frame itself in the runs where the display planes were checked. The cause of the low rate is not known.
+  `--disable-color-management` made no difference. An earlier run, still compiling shaders, measured `vkcube` at
+  27 to 31 fps. gamescope composited every frame itself in the runs where the display planes were checked. The
+  cause of the low rate is not known.
 - gamescope compiles its shader variants in a background thread. Until they are cached this keeps one CPU core
   busy for minutes (about 190 s in one run with a partly filled cache), then about 2 s on later starts.
 
@@ -68,7 +69,8 @@ Problems seen:
 - Three GPU page faults (`VA 0x000000000A001240`, `JOB_BUS_FAULT`), two with 1.1 and one with 1.2. Each was
   logged in the same second that a test script killed its client. The cause is not known.
 - Some runs aborted on exit (`wlr_session_destroy: Assertion ... failed`), and one segfaulted on exit with the
-  validation layer enabled. Two did not exit after their client did and were stopped by a timeout.
+  validation layer enabled. Two did not exit after their client did and were stopped by a timeout (one of them
+  while another test was loading the CPU).
 - The display driver reports no syncobj support, so gamescope does not offer explicit sync.
 
 Not tested: games, input, video (NV12) layers, HDR, scaling filters, audio capture and the second screen.
