@@ -218,8 +218,21 @@ In every state checked, `DSI-1`'s plane kept showing the same black framebuffer 
 | Search with the on-screen keyboard | the Big Picture window only; the keyboard is drawn in it | a tap opened it; a letter and Backspace typed |
 
 A second-panel tap and swipe in the library, and a tap there on the keyboard's position of that letter, changed
-nothing. Notifications and the in-game overlay were not tested: nothing raised a notification, and no game was
-installed.
+nothing. Notifications were not tested: nothing raised one.
+
+In a game, package 1.6: Balatro (Proton 11 ARM64) at its main menu, Steam's buttons written into the event devices.
+The quick access menu and the Steam menu were drawn over the game on the main panel, and the game came back when
+each closed. A tap on the quick access menu's notifications icon opened that tab. `DSI-1` kept its black
+framebuffer. While an overlay is open the main panel is composited (`Smart1`, XR24 linear) instead of scanned out
+(`Cluster1`, AFBC), and the game dropped from 34.8 to 20.0 fps.
+
+The quick access menu covers the game: the 450 px to its left are opaque black, not the game. That black is in
+Steam's overlay buffer. In a headless gamescope on the same device, a half-transparent test overlay blended
+correctly over a test game. Steam ran with CEF on the CPU (`CEF_GPU=0`); whether that causes the black is not tested.
+
+`gamescopectl screenshot <path> <type>` ignores the type: gamescopectl passes gamescope one argument, so every
+such screenshot is the default, the game alone. To capture overlays, set the root property
+`GAMESCOPECTRL_DEBUG_REQUEST_SCREENSHOT` to 3 on the first X server; gamescope writes `/tmp/gamescope.png`.
 
 ### CPU
 
