@@ -208,6 +208,41 @@ Steam's own windows at the sign-in screen (1.5): one visible top-level window, `
 and none on `:1`. No title matched and nothing moved. Tapping a text field focused it without showing a keyboard.
 Steam's keyboard, in-game overlay, menus and notifications after sign-in were not tested.
 
+### CPU
+
+gamescope in the Steam session at the sign-in screen, package 1.5, 20 s per case, percent of one core, other work
+on the device (load about 4):
+
+| Test clients added | gamescope CPU |
+| --- | --- |
+| None | 1.5% (before and after) |
+| Two idle windows, one on the second panel | 1.4% |
+| One 60 fps window on `:1`, not shown | 6.2% |
+| One 60 fps window, on the second panel | 7.7% |
+| Two 60 fps windows, one on the second panel | 10.3% |
+
+Most of the cost is gamescope handling a 60 fps client at all. Showing it on the second panel added 1.5 points.
+Each new frame there takes a test commit (about 0.1 ms) and a real one (about 0.07 ms); caching the test would
+save at most about 0.6% of one core while that panel animates, so it was left as it is. A `perf` profile of the
+second-panel case showed no hot spot in the patch. An earlier reading of 4% rising to 12% was the last case
+against a different starting point.
+
+### Latency
+
+Tap to page flip on the main screen, package 1.5 without Steam, 80 injected taps per run at random times, a client
+that draws only when tapped. Commits and flips were logged with an `LD_PRELOAD` library.
+
+| Run | Input to client, median | Tap to flip, median / 90th percentile / maximum |
+| --- | --- | --- |
+| No second window | 0.71 and 0.69 ms | 16.7 / 26.4 / 29.5 ms and 19.2 / 27.5 / 31.1 ms |
+| Idle second window | 0.91 and 0.91 ms | 18.6 / 25.1 / 30.9 ms and 17.6 / 24.7 / 31.7 ms |
+
+With a second window, main-screen touches pass through gamescope's main thread, which added 0.2 ms. Totals did not
+differ beyond run-to-run spread. In another run with its timers logged, gamescope committed 0.35 ms after each
+wake-up. How long before vblank it woke varied: about 14 ms early in the run, falling to about 4.6 ms by the end.
+That follows gamescope's unmodified scheduler, which raises its lead after a slow frame and lowers it as later
+frames flip; this test's screen flips only on taps. Latency under a continuously drawing client was not measured.
+
 Not tested: the picture by eye, a finger on either panel, a game launched by Steam,
 a window smaller or shaped differently than the panel, a client buffer that only the primary plane can show,
 VT switching and suspend. Gamepad, keyboard and mouse input still go only to the main window. Clients that use
