@@ -227,6 +227,27 @@ each closed. A tap on the quick access menu's notifications icon opened that tab
 framebuffer. While an overlay is open the main panel is composited (`Smart1`, XR24 linear) instead of scanned out
 (`Cluster1`, AFBC), and the game dropped from 34.8 to 20.0 fps.
 
+Where the time goes, measured on the same menu with Panfrost's per-process GPU counters (15 to 20 s each, GPU at
+800 MHz, 2026-11-26). Busy is the share of wall time the engine ran that process's jobs; jobs overlap.
+
+| Case | Game fps | Balatro fragment busy | gamescope compute busy | Main panel |
+| --- | --- | --- | --- | --- |
+| No overlay | 35.0 | 97% | 0 | `Cluster1`, the game's buffer |
+| Quick access menu open | 20.0 | 56% | 35% | `Smart1`, composited |
+| Same, colour management off | 28.9 | 98% | 22% | `Smart1`, composited |
+
+- Without an overlay gamescope uses no GPU time. The game is limited by its own fragment shading (its vertex work
+  is 1%). Its only 640x480 render target is its canvas, so it does not render above the panel's size.
+- With the overlay, gamescope's composite and the game share the one GPU core, and the game waits for it: every
+  frame took 50 ms (three refreshes).
+- Colour management off means the root property `GAMESCOPE_COLOR_MANAGEMENT_DISABLE` set to 1 on the first X
+  server. gamescope then composites without its shaper and 3D LUTs. Full captures with it on and off were
+  identical in every pixel, because the LUTs are an identity on this SDR panel. Scanout never applies them here:
+  the display planes have no colour properties. Steam did not set the property. The package does not set it yet.
+- The menu still has no hardware plane of its own, although `Esmart0` and `Esmart1` are free and take linear
+  ARGB. gamescope tests a layout once and caches a failure for the whole session, so the reason was not logged.
+  Starting gamescope with `GAMESCOPE_LIFTOFF_CACHE_DISABLE=1` and `log_liftoff` at `debug` would show it.
+
 The quick access menu covers the game: the 450 px to its left are opaque black, not the game. That black is in
 Steam's overlay buffer. In a headless gamescope on the same device, a half-transparent test overlay blended
 correctly over a test game. Steam ran with CEF on the CPU (`CEF_GPU=0`); whether that causes the black is not tested.
