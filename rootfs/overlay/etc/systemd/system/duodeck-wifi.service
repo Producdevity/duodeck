@@ -1,0 +1,12 @@
+[Unit]
+Description=Import Wi-Fi settings from /boot/wifi.txt
+ConditionPathExists=/boot/wifi.txt
+RequiresMountsFor=/boot /var/lib
+Before=iwd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duodeck-wifi
+
+[Install]
+WantedBy=multi-user.target

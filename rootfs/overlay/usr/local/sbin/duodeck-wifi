@@ -1,0 +1,21 @@
+#!/bin/sh
+# Turns /boot/wifi.txt (ssid=..., psk=...) into an iwd network and removes the file.
+set -eu
+src=/boot/wifi.txt
+get() { sed -n "s/\r\$//; s/^$1=//p" "$src" | head -n1; }
+ssid=$(get ssid)
+psk=$(get psk)
+[ -n "$ssid" ] || { echo "no ssid= line in $src"; exit 1; }
+# iwd names the file after the SSID, hex encoded when it has other characters.
+case $ssid in
+  *[!A-Za-z0-9\ _-]*) name="=$(printf %s "$ssid" | od -An -v -tx1 | tr -d ' \n')" ;;
+  *) name=$ssid ;;
+esac
+umask 077
+mkdir -p /var/lib/iwd
+if [ -n "$psk" ]; then
+  printf '[Security]\nPassphrase=%s\n' "$(printf %s "$psk" | sed 's/\\/\\\\/g; s/^ /\\s/')" > "/var/lib/iwd/$name.psk"
+else
+  : > "/var/lib/iwd/$name.open"
+fi
+rm "$src"

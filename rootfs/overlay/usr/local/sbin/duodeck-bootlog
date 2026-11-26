@@ -1,0 +1,7 @@
+#!/bin/sh
+# Leaves the last boot's state on the FAT partition, readable on any computer when the network never came up.
+{
+  date; uname -a; ip -brief addr; networkctl --no-pager; systemctl --failed --no-pager
+  journalctl -b --no-pager
+} > /boot/bootlog.txt 2>&1
+sync

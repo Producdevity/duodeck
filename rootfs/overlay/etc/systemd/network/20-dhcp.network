@@ -1,0 +1,6 @@
+[Match]
+Type=wlan ether
+
+[Network]
+DHCP=yes
+MulticastDNS=yes

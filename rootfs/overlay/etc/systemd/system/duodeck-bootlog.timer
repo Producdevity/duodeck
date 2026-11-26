@@ -1,0 +1,8 @@
+[Unit]
+Description=Write the boot log to /boot once the system has settled
+
+[Timer]
+OnBootSec=60s
+
+[Install]
+WantedBy=timers.target

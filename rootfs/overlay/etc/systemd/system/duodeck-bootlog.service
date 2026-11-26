@@ -1,0 +1,7 @@
+[Unit]
+Description=Write the boot log to /boot
+RequiresMountsFor=/boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duodeck-bootlog

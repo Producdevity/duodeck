@@ -1,0 +1,15 @@
+#!/bin/bash
+# Builds the Arch Linux ARM userspace into out/rootfs.tar. Needs cache/alarm.tar.gz (tools/fetch.sh).
+# Packages come from the live Arch Linux ARM mirrors, so two builds can differ.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tarball=cache/alarm.tar.gz
+[ -f "$tarball" ] || { echo "run tools/fetch.sh first"; exit 1; }
+base=duodeck-alarm:$(shasum -a 256 "$tarball" | cut -c1-12)
+docker image inspect "$base" >/dev/null 2>&1 || docker import --platform linux/arm64 "$tarball" "$base"
+docker build --platform linux/arm64 --build-arg BASE="$base" -t duodeck-rootfs rootfs
+id=$(docker create --platform linux/arm64 duodeck-rootfs /bin/true)
+trap 'docker rm -f "$id" >/dev/null' EXIT
+mkdir -p out
+docker export "$id" -o out/rootfs.tar
+ls -l out/rootfs.tar

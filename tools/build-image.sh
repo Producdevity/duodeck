@@ -1,0 +1,86 @@
+#!/bin/bash
+# Assembles out/<device>/duodeck-<device>.img from the bootloader, our kernel and out/rootfs.tar.
+#   tools/build-image.sh [device]
+# SSH_KEY (default ~/.ssh/id_ed25519.pub) is the public key allowed to log in as root.
+# Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents
+# (grown to the card on first boot).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+DEVICE_NAME=${1:-anbernic-rg-ds}
+. "devices/$DEVICE_NAME/device.conf"
+
+if [ ! -f /.dockerenv ]; then
+  key=${SSH_KEY:-$HOME/.ssh/id_ed25519.pub}
+  grep -qE '^(ssh|ecdsa)-' "$key" || { echo "$key is not a public key"; exit 1; }
+  for f in out/rootfs.tar "out/$DEVICE_NAME/kernel/modules.tar" "cache/$DEVICE_NAME/uboot.bin"; do
+    [ -f "$f" ] || { echo "missing $f"; exit 1; }
+  done
+  docker build -q --platform linux/arm64 -t duodeck-image-builder -f kernel/Dockerfile.image kernel >/dev/null
+  exec docker run --rm --platform linux/arm64 -e SSH_PUBKEY="$(cat "$key")" -v "$PWD:/src" -w /src \
+    duodeck-image-builder tools/build-image.sh "$DEVICE_NAME"
+fi
+
+BOOT_UUID=d0d0dec0-0001-4b00-8000-000000000001
+ROOT_UUID=d0d0dec0-0002-4b00-8000-000000000002
+ROOT_TYPE=b921b045-1df0-41c3-af44-4c6f280d3fae
+kernel=out/$DEVICE_NAME/kernel
+work=/tmp/img
+mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees
+
+echo "== root filesystem"
+tar -C $work/root -xpf out/rootfs.tar --numeric-owner
+rm -f $work/root/.dockerenv
+mkdir -p $work/root/usr/lib/modules
+tar -C $work/root/usr/lib/modules -xf "$kernel/modules.tar"
+if [ -d "devices/$DEVICE_NAME/overlay" ]; then
+  cp -r --no-preserve=ownership "devices/$DEVICE_NAME/overlay/." $work/root/
+fi
+# docker manages these three files, so the export has them empty
+echo duodeck > $work/root/etc/hostname
+printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 duodeck\n' > $work/root/etc/hosts
+ln -sf ../run/systemd/resolve/stub-resolv.conf $work/root/etc/resolv.conf
+: > $work/root/etc/machine-id
+cat > $work/root/etc/fstab <<FSTAB
+PARTUUID=$ROOT_UUID / ext4 rw,noatime,x-systemd.growfs 0 1
+PARTUUID=$BOOT_UUID /boot vfat rw,noatime,umask=0077,nofail 0 2
+FSTAB
+install -d -m 700 $work/root/root/.ssh
+printf '%s\n' "$SSH_PUBKEY" > $work/root/root/.ssh/authorized_keys
+chmod 600 $work/root/root/.ssh/authorized_keys
+
+echo "== boot partition"
+cp "$kernel/Image" $work/boot/KERNEL
+cp "$kernel/$(basename "$DTB")" $work/boot/device_trees/
+cat > $work/boot/extlinux/extlinux.conf <<CONF
+LABEL DuoDeck
+  LINUX /KERNEL
+  FDT /device_trees/$(basename "$DTB")
+  APPEND root=PARTUUID=$ROOT_UUID rootwait rw console=$CONSOLE console=tty0 panic=10
+CONF
+printf '# Copy to wifi.txt and fill in; it is imported and deleted on the next start.\nssid=\npsk=\n' \
+  > $work/boot/wifi.txt.example
+boot_mb=256
+truncate -s ${boot_mb}M $work/boot.img
+mkfs.vfat -F 32 -n DUODECK $work/boot.img >/dev/null
+mcopy -s -i $work/boot.img $work/boot/* ::/
+
+echo "== root partition"
+used_mb=$(du -sm $work/root | cut -f1)
+root_mb=$((used_mb * 115 / 100 + 512))
+mke2fs -q -t ext4 -L duodeck-root -m 1 -d $work/root $work/root.img ${root_mb}M
+
+echo "== disk image"
+img=$work/disk.img
+truncate -s $((16 + boot_mb + root_mb + 1))M $img
+sfdisk -q $img <<TABLE
+label: gpt
+first-lba: 64
+start=16MiB, size=${boot_mb}MiB, type=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7, uuid=$BOOT_UUID, name=boot, attrs=LegacyBIOSBootable
+start=$((16 + boot_mb))MiB, size=${root_mb}MiB, type=$ROOT_TYPE, uuid=$ROOT_UUID, name=root
+TABLE
+dd if="cache/$DEVICE_NAME/uboot.bin" of=$img bs=512 seek=64 conv=notrunc status=none
+dd if=$work/boot.img of=$img bs=1M seek=16 conv=notrunc status=none
+dd if=$work/root.img of=$img bs=1M seek=$((16 + boot_mb)) conv=notrunc status=none
+sfdisk -l $img
+cp --sparse=always $img "out/$DEVICE_NAME/duodeck-$DEVICE_NAME.img"
+ls -l "out/$DEVICE_NAME/duodeck-$DEVICE_NAME.img"
