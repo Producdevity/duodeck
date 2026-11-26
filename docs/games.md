@@ -65,7 +65,21 @@ Balatro 1.0.1o at its main menu on the RG DS, same graphics settings:
 
 What you give up: Steam achievements, and Steam Cloud. Saves start empty in `~/.local/share/love/Balatro`,
 separate from the Proton and Cloud save.
-Playing a hand, the sticks, the triggers and touch have not been tested.
+The sticks, the triggers and touch have not been tested.
+
+In a run, with a hand on screen (2026-11-26, 20 s each):
+
+| | Proton 11.0 ARM64 | `duodeck-love` |
+|---|---|---|
+| Hand on screen | 18.2 fps | 32.6 fps |
+| Hand on screen, Quick Access open | 17.6 fps | 30.0 fps |
+| While a played hand scores (10 s) | 16.6 fps, slowest 5 % over 110 ms | not measured |
+| Game's main thread | 95 % of one core | 96 % of one core |
+| GPU busy, game | 49-51 % | 53 % |
+
+In a run the game's main thread is the limit, not the GPU: under Proton, the game's x86 code runs through FEX. The
+two columns are not the same settings. The Proton save has bloom 2 and CRT 100. The `duodeck-love` save was new: a
+new install's defaults, and its tutorial dimmed the screen.
 
 The frame rate depends on Balatro's own graphics settings, not on how it runs. With bloom 2 and CRT 100 it is
 about 36 fps; with a new install's defaults (bloom 1, CRT 70) the native version held 60 fps.
