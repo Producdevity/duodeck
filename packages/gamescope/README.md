@@ -78,7 +78,8 @@ Problems seen:
 - gamescope does not offer explicit sync. The display driver reports no syncobj support, and on this kernel the
   Panfrost node reports syncobjs but no timeline syncobjs, which the Wayland protocol needs.
 
-Not tested: games, input, video (NV12) layers, HDR, scaling filters, audio capture and the second screen.
+Not tested: games, buttons and sticks, video (NV12) layers, HDR, scaling filters, audio capture and the second
+screen.
 
 ## Frame rate
 
@@ -103,6 +104,30 @@ gamescope session. "Off" is the package default. The GPU governor was `simple_on
   layer is up, such as the Steam overlay; the overlay itself was not tested.
 - Without gamescope, Panfrost GL on KMS is far faster than this (`glmark2-es2-drm`: 1974 fps in `build`, 292 fps
   in `desktop` blur). The CPU stayed at 1992 MHz and nothing was thermally throttled in the gamescope runs.
+
+Cost of composition with fullscreen `glxgears`. Draw time is the median gamescope reports with `vblank_debug`:
+
+| Mode | GPU at 800 MHz | GPU under `simple_ondemand` |
+| --- | --- | --- |
+| direct scanout | 0.46 ms, 60 fps | 0.52 ms, 60 fps, 200 MHz |
+| one layer composited | 8.55 ms, 60 fps | 8.27 ms, 60 fps, 800 MHz |
+| two layers composited | 16.77 ms, 22 to 30 fps | 18.94 ms, 20 to 21 fps, 600 MHz |
+
+In these runs gamescope used about 10% of one CPU core at 60 fps, so GPU time is the limit. The second layer in the
+last row is the transparent one, and it added about as much time as the first.
+
+## Touch
+
+Checked with package 3.17.0-1.4 by writing events into the two touch devices. No finger touched a screen.
+
+- In passthrough mode (`--default-touch-mode 4`), an XInput 2 client received correct coordinates, both in a
+  fullscreen window and in a scaled 300x300 window. A client that only handles core X11 events received nothing
+  unless `--xwayland-force-touch-pointer-emulation` was added. In left-click mode (1) it received clicks.
+- gamescope maps both touch panels to the one screen it drives, so touching the second panel acts on the main
+  screen. It has no option to assign a device to an output. A udev rule that sets `LIBINPUT_IGNORE_DEVICE=1` on
+  the second panel stops this.
+- With `DSI-2` as the main screen, the second panel is `platform-fe5e0000.i2c`. This comes from ROCKNIX's touch
+  mapping and has not been checked by finger on DuoDeck.
 
 ## Expected limits
 
