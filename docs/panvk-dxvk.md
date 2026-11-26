@@ -13,8 +13,8 @@ This comes from the device's `vulkaninfo` output (Mesa 26.3.1, Vulkan 1.3.363, k
 
 ## Features PanVK lacks here
 
-"Gate" is the condition in Mesa 26.3.1 `panvk_vX_physical_device.c`. "Never" means it is off on every Mali
-generation, so a newer Mali with PanVK would be blocked too.
+"Gate" is the condition in Mesa 26.3.1 `panvk_vX_physical_device.c`. "Never" means 26.3.1 turns it off on every
+Mali generation, so a newer Mali with PanVK would be blocked too.
 
 | Feature | DXVK 2.7.1 / 3.1.1 | Sarek 1.10.9 | Sarek 1.14.1 | Gate |
 | --- | --- | --- | --- | --- |
@@ -46,13 +46,36 @@ Sarek logs a "Degraded features" list at start. From its README, the expected ef
   meshes in some games);
 - no geometry shaders: anything a game draws through them is wrong or missing.
 
+## Geometry shaders in upstream Mesa
+
+Checked on 2026-11-26 against Mesa main (27.0.0-devel) and its merge requests.
+
+- Experimental support was merged on 2026-11-17
+  ([!44118](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44118)). It emulates the stage in compute
+  shaders, using code shared through `src/poly`. It stays off unless the `panvk_enable_gs_xfb` driconf option is
+  set; the merge request gives failing tests and a performance regression as the reason.
+- The code that launches geometry shader draws exists only for newer Mali GPUs with a command stream front end
+  (CSF). Bifrost submits work through the older job manager, and its draw code has no geometry shader handling.
+  Setting the option on this GPU is therefore not expected to work. This was not tried.
+- No Bifrost work was found. An old draft
+  ([!38401](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/38401)) has no geometry code in its draw
+  path. Open merge requests for clip distance, cull distance and transform feedback cover only architecture 10
+  and up. Unlisted developer branches could have been missed.
+
+A Bifrost version could reuse the shared shader lowering but needs its own draw launch on the job manager. My
+estimate is weeks to months for someone who knows PanVK, plus conformance test work. Backporting to 26.3.1 would
+also bring in the preparation changes. It is not worth doing for this project: stock DXVK would still miss 11
+features, and Sarek 1.14.1 does not require geometry shaders. The gain would be correct rendering in games that
+use them.
+
 ## Closing the gaps
 
-The sizes are estimates from the feature gates. The driver code behind each one has not been studied.
+The sizes are estimates. Apart from geometry shaders, they come from the feature gates, and the driver code behind
+each one has not been studied.
 
 | Gap | Where the work is | Estimate |
 | --- | --- | --- |
-| geometry shaders | PanVK: emulation in compute shaders. The GPU has no geometry stage in this driver | very large, months |
+| geometry shaders | PanVK: a Bifrost launch path for the emulation now in Mesa main (above) | large, weeks to months |
 | descriptor indexing | PanVK's Bifrost descriptor model | large |
 | `multiViewport` | PanVK, tied to how geometry reaches the tiler | medium to large |
 | clip and cull distance | PanVK compiler lowering | medium, weeks |
@@ -60,7 +83,7 @@ The sizes are estimates from the feature gates. The driver code behind each one 
 | `multiDrawIndirect` | PanVK: one hardware job per draw | small to medium |
 | `fillModeNonSolid` | A DXVK fork could drop the requirement; only wireframe drawing is affected | small |
 
-Stock DXVK needs all of these, including the two largest. Making it run on this GPU is not a realistic goal for
+Stock DXVK needs all of these, including the large ones. Making it run on this GPU is not a realistic goal for
 this project. The practical choices for Direct3D 9 to 11 are DXVK-Sarek 1.14.1 or later, and WineD3D on Panfrost
 OpenGL. Fix Sarek problems upstream where possible; its README accepts Mali fixes that leave other devices alone.
 
