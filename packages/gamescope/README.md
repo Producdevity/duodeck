@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with four patches, for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK).
+Arch's gamescope 3.17.0 with five patches, for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK).
 
 | Patch | Why |
 | --- | --- |
@@ -8,6 +8,7 @@ Arch's gamescope 3.17.0 with four patches, for the RG DS GPU (Bifrost v7, Mesa 2
 | `0002` skips a render-only primary node | PanVK reports Panfrost's own card node. The DRM backend now falls back to the display device. |
 | `0003` bounds the uniform buffer range | Stock gamescope binds its 8 MiB upload buffer with `VK_WHOLE_SIZE`, above `maxUniformBufferRange`. On arch 7 PanVK has 12 bits for the size, the excess spills into the address, and the screen stays black. |
 | `0004` allows uncached mappable memory | PanVK on this GPU has no memory type that is both coherent and cached. Without the patch, `gamescopectl screenshot` crashes gamescope. |
+| `0005` locks around closing the display device | At exit one thread closed the KMS device through libseat while another was reading the same seatd socket, so gamescope could abort or hang. |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -68,9 +69,11 @@ Problems seen:
 
 - Three GPU page faults (`VA 0x000000000A001240`, `JOB_BUS_FAULT`), two with 1.1 and one with 1.2. Each was
   logged in the same second that a test script killed its client. The cause is not known.
-- Some runs aborted on exit (`wlr_session_destroy: Assertion ... failed`), and one segfaulted on exit with the
-  validation layer enabled. Two did not exit after their client did and were stopped by a timeout (one of them
-  while another test was loading the CPU).
+- With 1.2, gamescope sometimes aborted on exit (`wlr_session_destroy: Assertion ... failed`) after libseat read
+  an unexpected reply from seatd. Earlier runs without `0005` also had two exits that hung until a timeout (one while
+  another test was loading the CPU). In a test that started gamescope with `glxgears` for 6 s and then let it
+  exit, 1.2 aborted in 2 of 10 runs. With `0005`, 40 of 40 runs of a package with it exited cleanly. One earlier run with the
+  validation layer segfaulted on exit; that case was not retested.
 - The display driver reports no syncobj support, so gamescope does not offer explicit sync.
 
 Not tested: games, input, video (NV12) layers, HDR, scaling filters, audio capture and the second screen.

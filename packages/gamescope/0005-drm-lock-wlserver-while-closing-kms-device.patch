@@ -1,0 +1,20 @@
+Subject: [PATCH] drm: hold the wlserver lock while closing the KMS device
+
+finish_drm() runs on the steamcompmgr thread while the wlserver thread is still
+dispatching libseat. libseat is not thread safe: the two readers take each
+other's seatd replies, and gamescope then aborts in wlr_session_destroy() or
+waits for a reply that has already been consumed.
+---
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1888,7 +1888,10 @@ void finish_drm(struct drm_t *drm)
+ 		g_page_flip_pipe_fds[0] = -1;
+ 	}
+ 
++	// libseat is not thread safe, and the wlserver thread is still dispatching it.
++	wlserver_lock();
+ 	wlsession_close_kms();
++	wlserver_unlock();
+ 	g_DRM.fd = -1;
+ }
+ 
