@@ -28,7 +28,14 @@ handheld's own stick, which is hidden from games; Steam's controller is `js2`. O
 would be affected the same way. In a test with Steam's controller placed at `js0`, the game opened it but its menu
 still did not move.
 
-In both versions the game's own launcher ignores the buttons: tap **Start** on the top screen.
+The Linux version's launcher ignores the buttons: tap **Start** on the top screen.
+
+Under Proton, a launcher window like this one is driven by Proton's gamepad helper, xalia. xalia asks Direct3D
+(DXGI) for the screen, and with DXVK there is none, because DXVK rejects this GPU (`docs/panvk-dxvk.md`): xalia
+exits with "No displays available" and the launcher ignores the buttons. DuoDeck's `session.conf` sets
+`PROTON_USE_WINED3D=1`, so Proton uses WineD3D instead. With that set as a launch option
+(`PROTON_USE_WINED3D=1 %command%`), xalia stayed running on 2026-11-26 and the D-pad moved its cursor between
+the launcher's options and buttons. Pressing A on **Start** was not tried, so as not to start the game.
 
 FEX can also pass OpenGL calls to the handheld's native driver. Launch option
 `STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns that on. In this menu it gained 1-3 fps, so DuoDeck leaves
