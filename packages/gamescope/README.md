@@ -210,8 +210,8 @@ Steam's keyboard, in-game overlay, menus and notifications after sign-in were no
 
 ### CPU
 
-gamescope in the Steam session at the sign-in screen, package 1.5, 20 s per case, percent of one core, other work
-on the device (load about 4):
+gamescope in the Steam session at the sign-in screen, package 1.5, one 20 s sample per case, percent of one core,
+other work on the device (load about 4):
 
 | Test clients added | gamescope CPU |
 | --- | --- |
@@ -223,9 +223,10 @@ on the device (load about 4):
 
 Most of the cost is gamescope handling a 60 fps client at all. Showing it on the second panel added 1.5 points.
 Each new frame there takes a test commit (about 0.1 ms) and a real one (about 0.07 ms); caching the test would
-save at most about 0.6% of one core while that panel animates, so it was left as it is. A `perf` profile of the
-second-panel case showed no hot spot in the patch. An earlier reading of 4% rising to 12% was the last case
-against a different starting point.
+save at most about 0.6% of one core while that panel animates, so it was left as it is. In a `perf` profile of the
+second-panel case, at least 45% of samples were in the kernel and about 30% in gamescope's own binary. The binary
+is stripped, so its share was not broken down by function. An earlier reading of 4% rising to 12% was the last
+case against a different starting point.
 
 ### Latency
 
@@ -238,10 +239,11 @@ that draws only when tapped. Commits and flips were logged with an `LD_PRELOAD` 
 | Idle second window | 0.91 and 0.91 ms | 18.6 / 25.1 / 30.9 ms and 17.6 / 24.7 / 31.7 ms |
 
 With a second window, main-screen touches pass through gamescope's main thread, which added 0.2 ms. Totals did not
-differ beyond run-to-run spread. In another run with its timers logged, gamescope committed 0.35 ms after each
-wake-up. How long before vblank it woke varied: about 14 ms early in the run, falling to about 4.6 ms by the end.
-That follows gamescope's unmodified scheduler, which raises its lead after a slow frame and lowers it as later
-frames flip; this test's screen flips only on taps. Latency under a continuously drawing client was not measured.
+differ beyond run-to-run spread. In another run with its timers logged, gamescope committed a median 0.24 ms after
+its last timer wake-up. The time from commit to page flip fell steadily, from 16.1 ms at the first tap to 4.3 ms
+by the 81st. gamescope's scheduler, which the patch does not change, sets that lead. In its source it keeps a
+rolling maximum of recent draw times that decays as later frames flip, and this test's screen flips only on taps.
+What raised the lead was not measured, nor was latency under a continuously drawing client.
 
 Not tested: the picture by eye, a finger on either panel, a game launched by Steam,
 a window smaller or shaped differently than the panel, a client buffer that only the primary plane can show,
