@@ -9,9 +9,11 @@ lightweight games run on a 1 GB H700 handheld; DuoDeck starts from that work.
 
 ## Status
 
-Hardware bring-up. An SD card image you build yourself boots Arch Linux ARM on the RG DS with our kernel,
-reachable over Wi-Fi SSH. There is no Steam session yet and no release download.
-[The device notes](devices/anbernic-rg-ds/README.md#duodeck-image) say what was checked.
+Hardware bring-up, with no release download. An SD card image you build yourself boots Arch Linux ARM on the RG DS
+with our kernel, reachable over Wi-Fi SSH. On a development RG DS, Valve's Steam client runs in Big Picture under
+gamescope. That session does not start at boot yet, and no image that includes it has been booted.
+[The device notes](devices/anbernic-rg-ds/README.md#duodeck-image) say what was checked, and
+[Running games](docs/games.md) says which games ran.
 
 ## Build and flash
 

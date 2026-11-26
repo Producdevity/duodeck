@@ -1,0 +1,20 @@
+#!/bin/bash
+# Runs a Windows LOVE game that is one .exe (the game data appended to love.exe) with the system's arm64 love,
+# without Proton or FEX. Steam launch option:  duodeck-love %command%
+# Saves go to ~/.local/share/love/<game>, not to the Proton prefix, so Steam Cloud does not cover them.
+# Windows-only parts of a game, Steam achievements included, do not work.
+exe=
+keep=0 n=0 reaper=
+for arg; do
+  n=$((n + 1))
+  case $arg in
+    *.exe) exe=$arg ;;
+    */reaper) reaper=1 ;;
+    --) [ -n "$reaper" ] && [ "$keep" -eq 0 ] && keep=$n ;;
+  esac
+done
+[ -f "$exe" ] && [ "$keep" -gt 0 ] || { echo "duodeck-love: expected Steam's command for a game's .exe: $*" >&2; exit 1; }
+unset LD_PRELOAD LD_LIBRARY_PATH
+# "... reaper SteamLaunch AppId=N --" has to stay: gamescope reads the app id of the game's window from it, and
+# without that the window is never shown.
+exec "${@:1:keep}" /usr/bin/love "$exe"
