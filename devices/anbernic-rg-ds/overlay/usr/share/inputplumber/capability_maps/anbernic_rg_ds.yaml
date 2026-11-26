@@ -1,0 +1,116 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+# Adapted from ROCKNIX's anbernic_rgds.yaml. Buttons map by position, not by the printed letter.
+# Stick directions pass through unchanged. Per ROCKNIX both Y axes need inverting for this wiring; upstream
+# InputPlumber cannot invert them here, so that belongs in the device tree (not yet checked by hand).
+# InputPlumber's "North" and "West" follow Linux's BTN_X/BTN_Y numbering: its North is the Deck's X (left) and
+# its West is the Deck's Y (top). The RG DS sends BTN_NORTH from the top button and BTN_WEST from the left one.
+version: 2
+kind: CapabilityMap
+name: Anbernic RG DS
+id: anbernic_rg_ds
+
+mapping:
+  - name: A (bottom)
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_SOUTH, value_type: button }
+    target_event:
+      gamepad: { button: South }
+  - name: B (right)
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_EAST, value_type: button }
+    target_event:
+      gamepad: { button: East }
+  - name: Y (top)
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_NORTH, value_type: button }
+    target_event:
+      gamepad: { button: West }
+  - name: X (left)
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_WEST, value_type: button }
+    target_event:
+      gamepad: { button: North }
+  - name: Menu
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_START, value_type: button }
+    target_event:
+      gamepad: { button: Start }
+  - name: View
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_SELECT, value_type: button }
+    target_event:
+      gamepad: { button: Select }
+  - name: Steam
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_MODE, value_type: button }
+    target_event:
+      gamepad: { button: Guide }
+  - name: Quick access
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_BACK, value_type: button }
+    target_event:
+      gamepad: { button: QuickAccess }
+  - name: L1
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_TL, value_type: button }
+    target_event:
+      gamepad: { button: LeftBumper }
+  - name: R1
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_TR, value_type: button }
+    target_event:
+      gamepad: { button: RightBumper }
+  - name: L3
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_THUMBL, value_type: button }
+    target_event:
+      gamepad: { button: LeftStick }
+  - name: R3
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_THUMBR, value_type: button }
+    target_event:
+      gamepad: { button: RightStick }
+  - name: D-pad up
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_DPAD_UP, value_type: button }
+    target_event:
+      gamepad: { button: DPadUp }
+  - name: D-pad down
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_DPAD_DOWN, value_type: button }
+    target_event:
+      gamepad: { button: DPadDown }
+  - name: D-pad left
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_DPAD_LEFT, value_type: button }
+    target_event:
+      gamepad: { button: DPadLeft }
+  - name: D-pad right
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_DPAD_RIGHT, value_type: button }
+    target_event:
+      gamepad: { button: DPadRight }
+  - name: L2
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_TL2, value_type: trigger }
+    target_event:
+      gamepad: { trigger: { name: LeftTrigger } }
+  - name: R2
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_TR2, value_type: trigger }
+    target_event:
+      gamepad: { trigger: { name: RightTrigger } }
+  - name: Left stick
+    source_events:
+      - evdev: { event_type: ABS, event_code: ABS_X, value_type: joystick_x }
+      - evdev: { event_type: ABS, event_code: ABS_Y, value_type: joystick_y }
+    target_event:
+      gamepad: { axis: { name: LeftStick } }
+  - name: Right stick
+    source_events:
+      - evdev: { event_type: ABS, event_code: ABS_RX, value_type: joystick_x }
+      - evdev: { event_type: ABS, event_code: ABS_RY, value_type: joystick_y }
+    target_event:
+      gamepad: { axis: { name: RightStick } }
+
+filtered_events: []

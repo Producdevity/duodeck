@@ -1,0 +1,71 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""duodeck-pad TOKEN...: drive the virtual Steam Deck controller through InputPlumber's D-Bus (after SteamOSXX's sxx).
+
+  a b x y up down left right lb rb l3 r3 start select steam qam      press (Deck button names)
+  lt rt                    full trigger pull
+  hold:BUTTON:MS           press for MS milliseconds
+  stick:L|R:X:Y[:MS]       -1..1, down and right are positive; released after MS (default 200)
+  wait:MS
+"""
+import subprocess
+import sys
+import time
+
+CALL = ["busctl", "call", "--", "org.shadowblip.InputPlumber", "/org/shadowblip/InputPlumber/CompositeDevice0",
+        "org.shadowblip.Input.CompositeDevice", "SendEvent", "sv"]
+# InputPlumber's North is the Deck's X and its West is the Deck's Y.
+BUTTONS = {"a": "South", "b": "East", "x": "North", "y": "West", "up": "DPadUp", "down": "DPadDown",
+           "left": "DPadLeft", "right": "DPadRight", "lb": "LeftBumper", "rb": "RightBumper", "l3": "LeftStick",
+           "r3": "RightStick", "start": "Start", "select": "Select", "steam": "Guide", "qam": "QuickAccess"}
+TRIGGERS = {"lt": "LeftTrigger", "rt": "RightTrigger"}
+
+
+def send(event, *value):
+    r = subprocess.run(CALL + [event, *value], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit("duodeck-pad: " + r.stderr.strip())
+
+
+def press(name, ms):
+    if name in BUTTONS:
+        event, down, up = "Gamepad:Button:" + BUTTONS[name], ("b", "true"), ("b", "false")
+    elif name in TRIGGERS:
+        event, down, up = "Gamepad:Trigger:" + TRIGGERS[name], ("d", "1.0"), ("d", "0.0")
+    else:
+        raise SystemExit("duodeck-pad: unknown button %r" % name)
+    send(event, *down)
+    try:
+        time.sleep(ms / 1000)
+    finally:
+        send(event, *up)
+
+
+def stick(side, x, y, ms):
+    event = "Gamepad:Axis:" + {"L": "LeftStick", "R": "RightStick"}[side.upper()]
+    send(event, "ad", "2", str(x), str(y))
+    try:
+        time.sleep(ms / 1000)
+    finally:
+        send(event, "ad", "2", "0.0", "0.0")
+
+
+def main(tokens):
+    if not tokens or tokens[0] in ("-h", "--help"):
+        raise SystemExit(__doc__)
+    for token in tokens:
+        p = token.split(":")
+        if p[0] == "wait":
+            time.sleep(int(p[1]) / 1000)
+            continue
+        if p[0] == "stick":
+            stick(p[1], float(p[2]), float(p[3]), int(p[4]) if len(p) > 4 else 200)
+        elif p[0] == "hold":
+            press(p[1], int(p[2]))
+        else:
+            press(p[0], 80)
+        time.sleep(0.12)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

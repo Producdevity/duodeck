@@ -13,6 +13,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
  && pacman -Rdd --noconfirm $(pacman -Qq | grep -E '^(linux-aarch64|linux-firmware.*|mkinitcpio.*)$') \
  && pacman -Syu --noconfirm --needed --disable-sandbox \
       openssh iwd zram-generator linux-firmware-realtek mesa vulkan-panfrost \
+      inputplumber polkit python \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # The tarball ships accounts with well-known passwords. Login is by SSH key only.
 RUN userdel -r alarm && usermod -p '!' root
@@ -21,7 +22,7 @@ RUN sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
 COPY overlay/ /
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
 RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd \
-      duodeck-wifi.service duodeck-bootlog.timer \
+      duodeck-wifi.service duodeck-bootlog.timer inputplumber.service \
  && systemctl disable systemd-networkd-wait-online.service \
  && systemctl mask systemd-firstboot.service sleep.target suspend.target hibernate.target \
       hybrid-sleep.target suspend-then-hibernate.target \
