@@ -14,7 +14,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
  && pacman -Syu --noconfirm --needed --disable-sandbox \
       openssh iwd zram-generator linux-firmware-realtek mesa vulkan-panfrost \
       inputplumber polkit python \
-      pipewire pipewire-pulse pipewire-alsa wireplumber rtkit alsa-utils upower \
+      pipewire pipewire-pulse pipewire-alsa wireplumber rtkit alsa-utils upower bluez bluez-utils \
       nss nspr libdrm libglvnd gtk3 libxss libxtst libxrandr libxcomposite libxdamage libxkbcommon libxkbcommon-x11 \
       alsa-lib libpulse libcups at-spi2-core libusb sdl2-compat sdl3 fontconfig freetype2 ttf-dejavu ttf-liberation \
       libxcursor libxi libxinerama libxshmfence libxxf86vm curl dbus openal libva libibus libpipewire libxcb libnm \
@@ -36,7 +36,7 @@ COPY overlay/ /
 # x86 userspace for Steam's FEX tool, and the list of the Arch packages (with versions and licences) inside it
 COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
-RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd \
+RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service \
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
  && systemctl disable systemd-networkd-wait-online.service \
  && systemctl mask systemd-firstboot.service sleep.target suspend.target hibernate.target \
