@@ -3,13 +3,36 @@
 What DXVK needs compared with what PanVK offers on the RG DS (Mali-G52 r1, Bifrost v7).
 
 This comes from the device's `vulkaninfo` output (Mesa 26.3.1, Vulkan 1.3.363, kernel 7.2.11-duodeck, with
-`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`) and from reading the sources. **No Direct3D program has been run yet.**
+`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`), from reading the sources, and from the test programs below.
 
 | Build | Expected on this GPU |
 | --- | --- |
 | DXVK 2.7.1 and 3.1.1 | Rejects the GPU: 12 required features are missing |
 | DXVK-Sarek 1.10.9 | D3D9 and D3D11 cannot create a device: `geometryShader` is mandatory |
 | DXVK-Sarek 1.14.1 | Should create a device: its D3D9 and D3D11 frontends demand no optional feature. Missing features can then show up as rendering errors |
+
+## Measured on the RG DS
+
+`tools/build-d3dtests.sh` builds Sarek 1.14.1 and two small test programs (a D3D9 and a D3D11 version of the same
+scene). They ran under Proton 11.0 (ARM64) on 2026-11-26, 30 s each, with runs of the two backends alternated:
+
+| | WineD3D (Panfrost OpenGL) | Sarek 1.14.1, ARM64EC build |
+| --- | --- | --- |
+| D3D9 steady fps, 3 runs | 47.1, 47.1, 43.0 | 42.1, 42.1, 37.7 |
+| D3D11 steady fps, 3 runs | fails | 40.8, 40.5, 39.6 |
+| GPU faults, crashes, hangs | none | none |
+| Picture compared with WineD3D | reference | 0.8 % of pixels differ by more than 2 of 255, none by more than 16 |
+
+- Sarek creates a device on PanVK as predicted. It logs custom border colours, transform feedback, depth bounds and
+  non-seamless cube maps as degraded.
+- WineD3D offers D3D11 only at feature level 9_3 here, and `CreateVertexShader` then fails with `E_INVALIDARG`.
+  Why is not known. If games see the same, D3D10 and D3D11 games need Sarek.
+- In D3D9 WineD3D is about 5 fps ahead, which is about as large as the drift between runs (the device warmed from
+  60 to 68 °C). Sarek's x86-64 build was slower than its ARM64EC build (36.8 against 42 fps in D3D9).
+- The scene uses no geometry shaders or stream output, and 30 s cannot show shader-compile stutter in a game.
+
+DuoDeck keeps WineD3D as the default (`PROTON_USE_WINED3D=1`). Sarek would be a per-game choice for D3D10 and
+D3D11 games; there is no switch for that yet.
 
 ## Features PanVK lacks here
 
