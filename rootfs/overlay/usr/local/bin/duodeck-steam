@@ -32,6 +32,7 @@ fi
 cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
 [ "$CEF_GPU" = 1 ] && cef=()
 [ -n "$CDP_PORT" ] && cef+=(-cef-enable-debugging -devtools-port "$CDP_PORT")
+[ -n "$STEAM_UI_SCALE" ] && /usr/local/bin/duodeck-steam-ui-scale "$root" "$STEAM_UI_SCALE" >>"$log" 2>&1
 cd "$root" || exit 1
 export PATH=/usr/lib/duodeck/steam-shims:$PATH
 # On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps. Night mode is drawn by that

@@ -47,7 +47,8 @@ written a minute after boot, shows why.
 ## Credits
 
 DuoDeck builds on [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (GPL-3.0) by xXJSONDeruloXx.
-Files taken from it keep their original notices. The kernel configuration, patches, device tree, panel driver
+Files taken from it keep their original notices. `duodeck-steam-ui-scale` is adapted from
+[DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0). The kernel configuration, patches, device tree, panel driver
 and bootloader come from [ROCKNIX](https://github.com/ROCKNIX/distribution).
 
 ## License
