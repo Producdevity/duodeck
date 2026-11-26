@@ -238,6 +238,12 @@ Where the time goes, measured on the same menu with Panfrost's per-process GPU c
 
 - Without an overlay gamescope uses no GPU time. The game is limited by its own fragment shading (its vertex work
   is 1%). Its only 640x480 render target is its canvas, so it does not render above the panel's size.
+- A smaller game resolution is the cheap fix, because the display scales for free. With Steam's per-game
+  resolution set to 480x360 (`SteamClient.Apps.SetAppResolutionOverride`), Balatro's window was 480x360 and ran at
+  57.8 fps (median frame 16.5 ms, was 27.9). Its buffer still went straight to `Cluster1` and gamescope used no
+  GPU. The picture is softer. Panfrost's `PAN_MESA_DEBUG=nocrc` changed nothing (35.3 fps). These runs used the
+  user's Balatro settings (CRT 100, bloom 2). With the game's defaults (CRT 70, bloom 1), native arm64 LÖVE held
+  60 fps at 640x480, against 36 fps with the user's settings, so most of the cost is those effects.
 - With the overlay, gamescope's composite and the game share the one GPU core, and the game waits for it: every
   frame took 50 ms (three refreshes).
 - Colour management off means the root property `GAMESCOPE_COLOR_MANAGEMENT_DISABLE` set to 1 on the first X
