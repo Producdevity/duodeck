@@ -1,0 +1,24 @@
+Subject: [PATCH] rendervulkan: allow uncached mappable memory
+
+Mappable textures require memory that is both coherent and cached. PanVK on Mali-G52
+has no such type, and the failed lookup crashes gamescope when it takes a screenshot.
+---
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -2430,10 +2430,15 @@ bool CVulkanTexture::BInit( uint32_t width, uint32_t h
+ 	VkMemoryRequirements memRequirements;
+ 	g_device.vk.GetImageMemoryRequirements(g_device.device(), m_vkImage, &memRequirements);
+ 
++	int32_t memoryType = g_device.findMemoryType( properties, memRequirements.memoryTypeBits );
++	// PanVK on Mali-G52 has no memory type that is both coherent and cached.
++	if ( memoryType < 0 && flags.bMappable == true )
++		memoryType = g_device.findMemoryType( properties & ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT, memRequirements.memoryTypeBits );
++
+ 	VkMemoryAllocateInfo allocInfo = {
+ 		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+ 		.allocationSize = memRequirements.size,
+-		.memoryTypeIndex = uint32_t(g_device.findMemoryType(properties, memRequirements.memoryTypeBits)),
++		.memoryTypeIndex = uint32_t(memoryType),
+ 	};
+ 
+ 	m_size = allocInfo.allocationSize;

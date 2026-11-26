@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.1
+pkgrel=1.2
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -76,6 +76,8 @@ source=(
   git+https://gitlab.freedesktop.org/wlroots/wlroots.git
   0001-rendervulkan-make-nullDescriptor-optional.patch
   0002-drm-skip-render-only-primary-node.patch
+  0003-rendervulkan-bound-uniform-buffer-range.patch
+  0004-rendervulkan-allow-uncached-mappable-memory.patch
 )
 b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff03d0a73d75cbc76f15198ba19d8c0185e676aa27fa8b3dfba576ae0278'
         'SKIP'
@@ -86,13 +88,17 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         'SKIP'
         'SKIP'
         '10f54980b8dd9494a6152b278f07a4c78828ac345f3a7a5684054125e75dc01eda2ab06b8e297ad8cede888816fce798b1428df5da0c77aab53cd65d66433c33'
-        'e9b018d50023f6f4841b244d908697168cc3aefe25527453cc944ff901e6e8348701b0f2fa2de51ea85c97db8ca9203f56df9a6c8905de101326dfbf8fd6e379')
+        'e9b018d50023f6f4841b244d908697168cc3aefe25527453cc944ff901e6e8348701b0f2fa2de51ea85c97db8ca9203f56df9a6c8905de101326dfbf8fd6e379'
+        '887ed7ee8a73c0ae273da038ff91a3e26db5680864d8b6e503500973fed1ee1d7e06ebc42a648085190b002547e1ba6e3f50e149fc43bd9083b62ad3b5887203'
+        '1a4582338ae9d6df305e25f8a9659e9e6afe9bb59aeb4fc131fd1b9144995d3d34e047deb265c6580f1667f263c27cdd688a132d22a7d36b953b5d2e3d345dd2')
 
 prepare() {
   cd gamescope
 
   patch -Np1 -i ../0001-rendervulkan-make-nullDescriptor-optional.patch
   patch -Np1 -i ../0002-drm-skip-render-only-primary-node.patch
+  patch -Np1 -i ../0003-rendervulkan-bound-uniform-buffer-range.patch
+  patch -Np1 -i ../0004-rendervulkan-allow-uncached-mappable-memory.patch
 
   meson subprojects download
 

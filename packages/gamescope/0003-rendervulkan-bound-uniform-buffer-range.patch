@@ -1,0 +1,18 @@
+Subject: [PATCH] rendervulkan: bind a bounded uniform buffer range
+
+The constants are bound with VK_WHOLE_SIZE on an 8 MiB upload ring, which exceeds
+maxUniformBufferRange. PanVK on Bifrost stores the size in 12 bits, so the excess
+corrupts the buffer address: shaders read wrong constants and the output is black.
+---
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -1815,7 +1815,8 @@ void CVulkanCmdBuffer::dispatch(uint32_t x, uint32_t y
+ 
+ 	scratchDescriptor.buffer = m_device->m_uploadBuffer;
+ 	scratchDescriptor.offset = m_renderBufferOffset;
+-	scratchDescriptor.range = VK_WHOLE_SIZE;
++	// VK_WHOLE_SIZE would exceed maxUniformBufferRange. 16384 is the limit every driver must support.
++	scratchDescriptor.range = std::min<VkDeviceSize>( CVulkanDevice::upload_buffer_size - m_renderBufferOffset, 16384 );
+ 
+ 	for (uint32_t i = 0; i < VKR_SAMPLER_SLOTS; i++)
+ 	{
