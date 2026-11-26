@@ -99,7 +99,8 @@ gamescope session. "Off" is the package default. The GPU governor was `simple_on
 
 - With the layer off, the game's AFBC buffer is on the `Cluster1` display plane. The display scales it, and
   gamescope used no measurable GPU time in the fullscreen run. This was read from the kernel's display state: the
-  capture tool cannot read AFBC, and the panel picture in this mode has not been checked by eye.
+  capture tool cannot read AFBC. In the Steam session the user saw Balatro on the panel, which this mode shows
+  whenever no Steam overlay is open (2026-11-26).
 - With the layer on, gamescope composites. It needed a median 18.8 ms per frame at 600 MHz, longer than one
   16.7 ms refresh, and a frame then reached the screen only every third refresh. At 800 MHz it was usually every
   second or third.
@@ -271,13 +272,14 @@ by the 81st. gamescope's scheduler, which the patch does not change, sets that l
 rolling maximum of recent draw times that decays as later frames flip, and this test's screen flips only on taps.
 What raised the lead was not measured, nor was latency under a continuously drawing client.
 
-Not tested: the picture by eye, a finger on either panel, a game launched by Steam,
+Not tested: the second panel's picture by eye, a finger on either panel, a game that opens a second window,
 a window smaller or shaped differently than the panel, a client buffer that only the primary plane can show,
 VT switching and suspend. Gamepad, keyboard and mouse input still go only to the main window. Clients that use
 core pointer events instead of XInput 2 touches were not tested on the second screen.
 
-Which panel is physically on top has not been checked. Swapping the screens means swapping `-O`,
-`--secondary-output` and the touch path together.
+`DSI-2` is the top panel: the user saw Steam's main output, Balatro, there (2026-11-26). Which touch panel a
+finger reaches has not been checked. Swapping the screens means swapping `-O`, `--secondary-output` and the touch
+path together.
 
 ## Expected limits
 
