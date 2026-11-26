@@ -71,9 +71,12 @@ Problems seen:
   another test was loading the CPU). In a test that started gamescope with `glxgears` for 6 s and then let it
   exit, 1.2 aborted in 2 of 10 runs. With `0005`, 40 of 40 runs of 1.4 exited cleanly. One earlier run with the
   validation layer segfaulted on exit; that case was not retested.
-- Three GPU page faults (`VA 0x000000000A001240`, a read of an unmapped address, `JOB_BUS_FAULT`), two with 1.1
-  and one with 1.2. Each was logged in the same second that a test script killed its client. The cause is not
-  known. None was logged in the later 1.4 runs.
+- Killing a PanVK client while it renders can log a GPU page fault in the client's own address space (usually a
+  read of `VA 0x000000000A001240`, `JOB_BUS_FAULT`). The cause is PanVK in Mesa 26.3.1: on this GPU its submits
+  list only some of the buffers a job uses. The kernel releases a dead process's buffers before it stops its jobs,
+  and keeps only the listed ones mapped. Measured with `vkcube` under gamescope with forced composition, 40 kills
+  per run: 6 and 8 faults unchanged; 7, now on other unlisted buffers, with the usual one added to each submit;
+  none with every buffer added. No GPU reset or job timeout was logged. DuoDeck does not patch Mesa for this.
 - The device hard-rebooted once during a 1.4 test that forced composition and killed clients with `SIGKILL`.
   Ten `glxgears` kills passed; the reboot came during the `vkcube` round that followed. No kernel log of it
   survived, the cause is not known and the test was not repeated.
