@@ -7,7 +7,15 @@ tarball=cache/alarm.tar.gz
 [ -f "$tarball" ] || { echo "run tools/fetch.sh first"; exit 1; }
 base=duodeck-alarm:$(shasum -a 256 "$tarball" | cut -c1-12)
 docker image inspect "$base" >/dev/null 2>&1 || docker import --platform linux/arm64 "$tarball" "$base"
-docker build --platform linux/arm64 --build-arg BASE="$base" -t duodeck-rootfs rootfs
+packages=$(mktemp -d)
+for name in gamescope gtk2; do
+  version=$(sed -n 's/^pkgver=//p' "packages/$name/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "packages/$name/PKGBUILD")
+  file=out/packages/$name-$version-aarch64.pkg.tar.xz
+  [ -f "$file" ] || { echo "run packages/$name/build.sh first ($file is missing)"; exit 1; }
+  cp "$file" "$packages/"
+done
+docker build --platform linux/arm64 --build-arg BASE="$base" --build-context packages="$packages" -t duodeck-rootfs rootfs
+rm -rf "$packages"
 id=$(docker create --platform linux/arm64 duodeck-rootfs /bin/true)
 trap 'docker rm -f "$id" >/dev/null' EXIT
 mkdir -p out

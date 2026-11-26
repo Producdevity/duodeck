@@ -14,9 +14,22 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
  && pacman -Syu --noconfirm --needed --disable-sandbox \
       openssh iwd zram-generator linux-firmware-realtek mesa vulkan-panfrost \
       inputplumber polkit python \
+      pipewire pipewire-pulse pipewire-alsa wireplumber rtkit alsa-utils upower \
+      nss nspr libdrm libglvnd gtk3 libxss libxtst libxrandr libxcomposite libxdamage libxkbcommon libxkbcommon-x11 \
+      alsa-lib libpulse libcups at-spi2-core libusb sdl2-compat sdl3 fontconfig freetype2 ttf-dejavu ttf-liberation \
+      libxcursor libxi libxinerama libxshmfence libxxf86vm curl dbus openal libva libibus libpipewire libxcb libnm \
+      libsecret gdk-pixbuf2 pango cairo libpng libjpeg-turbo libvdpau libsm libice unzip zstd bubblewrap \
+      xorg-xwayland lsof which \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
+# Our own builds: gamescope patched for PanVK on this GPU, and gtk2, which Steam needs. A repository update must
+# not replace the patched gamescope.
+COPY --from=packages / /tmp/packages/
+RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
+ && sed -i '/^\[options\]/a IgnorePkg = gamescope' /etc/pacman.conf \
+ && pacman -Scc --noconfirm --disable-sandbox && rm -rf /tmp/packages /var/cache/pacman/pkg/*
 # The tarball ships accounts with well-known passwords. Login is by SSH key only.
 RUN userdel -r alarm && usermod -p '!' root
+RUN useradd -m -G video,input,render,audio steam && usermod -p '!' steam
 RUN sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && echo LANG=en_US.UTF-8 > /etc/locale.conf && ln -sf /usr/share/zoneinfo/UTC /etc/localtime
 COPY overlay/ /

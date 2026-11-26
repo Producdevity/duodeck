@@ -1,0 +1,27 @@
+#!/bin/sh
+# Runs as root before the Steam session. A killed session leaves shared memory behind, and a full /dev/shm
+# makes the next process that maps a segment die with SIGBUS.
+find /dev/shm -maxdepth 1 -user steam \( -name 'u1000-*' -o -name 'fex-*' -o -name 'sem.*' \) -delete 2>/dev/null
+systemctl reset-failed 'session-*.scope' 2>/dev/null
+
+# gamescope puts a touchscreen it was not told about on the main screen, so hide the panels of screens it does not
+# drive. With SECOND_SCREEN=1 it drives the first other one (duodeck-session picks it the same way).
+. /etc/duodeck/session.conf
+rules=/run/udev/rules.d/71-duodeck-touch.rules
+mkdir -p "${rules%/*}"
+: >"$rules"
+second=$SECOND_SCREEN
+if [ -f /etc/duodeck/touch-panels ]; then
+  while read -r output path; do
+    case $output in '' | '#'* | "$MAIN_OUTPUT") continue ;; esac
+    if [ "$second" = 1 ]; then
+      second=0
+      continue
+    fi
+    echo "SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_PATH}==\"$path\", ENV{LIBINPUT_IGNORE_DEVICE}=\"1\"" >>"$rules"
+  done </etc/duodeck/touch-panels
+fi
+udevadm control --reload
+udevadm trigger --action=change --subsystem-match=input --property-match=ID_INPUT_TOUCHSCREEN=1
+udevadm settle --timeout=10
+true

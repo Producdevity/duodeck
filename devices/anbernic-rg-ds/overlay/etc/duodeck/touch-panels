@@ -1,0 +1,5 @@
+# <DRM connector> <udev ID_PATH of its touch panel>
+# Inferred from ROCKNIX's calibration rules, not yet checked with a finger: if taps on Steam's screen do nothing,
+# swap the two paths.
+DSI-2 platform-fe5c0000.i2c
+DSI-1 platform-fe5e0000.i2c

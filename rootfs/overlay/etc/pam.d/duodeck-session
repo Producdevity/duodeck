@@ -1,0 +1,7 @@
+#%PAM-1.0
+# No ambient capabilities: pressure-vessel's bwrap refuses to start with any, so no game would launch.
+account  include  system-login
+session  required pam_loginuid.so
+session  include  system-auth
+session  required pam_env.so
+-session optional pam_systemd.so default-capability-ambient-set=

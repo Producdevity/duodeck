@@ -1,0 +1,16 @@
+#!/bin/bash
+# The steam user's session: gamescope on the main screen, Steam inside it.
+set -a
+. /etc/duodeck/session.conf
+set +a
+screens=()
+if [ "$SECOND_SCREEN" = 1 ] && [ -f /etc/duodeck/touch-panels ]; then
+  # The first listed screen that is not the main one. gamescope matches its touch panel against the sysfs path.
+  while read -r output path; do
+    case $output in '' | '#'* | "$MAIN_OUTPUT") continue ;; esac
+    screens=(--secondary-output "$output" --secondary-touch "${path#platform-}")
+    break
+  done </etc/duodeck/touch-panels
+fi
+exec gamescope --backend drm -O "$MAIN_OUTPUT" "${screens[@]}" -W 640 -H 480 -r 60 -e --xwayland-count 2 \
+  --hide-cursor-delay 3000 --default-touch-mode 4 -- /usr/local/bin/duodeck-steam

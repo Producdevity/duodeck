@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Adapted from SteamOSXX overlay/usr/local/bin/run-steam.sh by xXJSONDeruloXx.
+# Runs as the steam user with DISPLAY set. Settings come from /etc/duodeck/session.conf.
+set -a
+. /etc/duodeck/session.conf
+set +a
+root=$HOME/.local/share/Steam
+log=$HOME/steam-run.log
+if [ ! -x "$root/steamrtarm64/steam" ]; then
+  until curl -fsI --max-time 10 https://client-update.steamstatic.com/ -o /dev/null || [ $? = 22 ]; do sleep 5; done
+  /usr/local/bin/duodeck-steam-install >>"$log" 2>&1 || exit 1
+fi
+export STEAM_RUNTIME=1 STEAM_STEAMRT_RECURSION_GUARD=1
+export LD_LIBRARY_PATH=$root/steamrtarm64:$root/steamrtarm64/panorama
+export SDL_VIDEO_X11_DGAMOUSE=0
+ui=()
+[ "$STEAM_UI" = gamepadui ] && ui=(-gamepadui)
+# SteamOS client mode needs the steamos-* helpers on PATH.
+if [ "$STEAMOS" = 1 ]; then
+  ui=(-gamepadui -steamos3 -steampal -steamdeck)
+  export STEAMOS_STEAM_REBOOT_SENTINEL=/tmp/steamos-reboot-sentinel
+  export STEAMOS_STEAM_SHUTDOWN_SENTINEL=/tmp/steamos-shutdown-sentinel
+  rm -f "$STEAMOS_STEAM_REBOOT_SENTINEL" "$STEAMOS_STEAM_SHUTDOWN_SENTINEL"
+fi
+cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
+[ "$CEF_GPU" = 1 ] && cef=()
+[ -n "$CDP_PORT" ] && cef+=(-cef-enable-debugging -devtools-port "$CDP_PORT")
+cd "$root" || exit 1
+export PATH=/usr/lib/duodeck/steam-shims:$PATH
+while :; do
+  echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} $STEAM_EXTRA_ARGS" >>"$log"
+  # STEAM_EXTRA_ARGS is a list of words
+  # shellcheck disable=SC2086
+  "$root/steamrtarm64/steam" -clientbeta "$(cat "$root/package/beta")" "${ui[@]}" \
+    -no-cef-sandbox -cef-ozone-platform=x11 "${cef[@]}" $STEAM_EXTRA_ARGS >>"$log" 2>&1
+  rc=$?
+  echo "== $(date -u +%FT%TZ) steam exited rc=$rc" >>"$log"
+  [ "$rc" = 42 ] || break
+done
+exit $rc

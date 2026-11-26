@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stops Steam before systemd signals the rest of the session, so it can exit cleanly while gamescope is still up.
+# After an unclean exit its next start verifies every executable (10-30 s on this device). SIGTERM rather than
+# `steam -shutdown`, which runs Steam's updater when it does not find the running client.
+pid=$(pgrep -o -u "$(id -u)" -f 'steamrtarm64/steam -clientbeta') || exit 0
+kill -TERM "$pid"
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do
+  sleep 0.5
+  i=$((i + 1))
+done
+exit 0

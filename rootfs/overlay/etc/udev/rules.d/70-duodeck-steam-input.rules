@@ -1,0 +1,4 @@
+# Steam reads Valve controllers (here InputPlumber's virtual Deck) through hidraw and creates its own pads
+# through uinput. The tag gives the user of the local seat access.
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", KERNELS=="*28DE:*", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

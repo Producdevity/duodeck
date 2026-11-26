@@ -1,0 +1,33 @@
+[Unit]
+Description=Steam session (gamescope on tty1)
+After=systemd-user-sessions.service inputplumber.service getty@tty1.service
+Wants=inputplumber.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+# A real logind session: user systemd instance, XDG_RUNTIME_DIR and the seat for gamescope.
+User=steam
+PAMName=duodeck-session
+TTYPath=/dev/tty1
+TTYReset=yes
+# No TTYVHangup: systemd would hang the terminal up again to run ExecStop, killing Steam before it is asked to quit.
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SEAT=seat0 XDG_VTNR=1
+ExecStartPre=+/usr/bin/chvt 1
+ExecStartPre=+/usr/local/bin/duodeck-session-prep
+# pressure-vessel's bwrap refuses to run with ambient capabilities.
+ExecStart=/usr/bin/setpriv --ambient-caps -all --inh-caps -all -- /usr/local/bin/duodeck-session
+ExecStop=-/usr/local/bin/duodeck-session-stop
+Restart=always
+RestartSec=5
+KillMode=control-group
+# gamescope can hang on exit and Steam winds down slowly on this CPU.
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

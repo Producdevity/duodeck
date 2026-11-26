@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Valve's steamwebhelper.sh runs `taskset 0x7c`, the Steam Deck's cores 2-6, which is only 2 of this CPU's 4.
+# Editing that file makes Steam's checksum pass reinstall the whole client, so duodeck-steam puts this first on
+# PATH instead. For that call only: no core mask, plus the web helper arguments (changes taken from SteamOSXX's
+# patch-webhelper.py by xXJSONDeruloXx). Steam would otherwise kill slow renderers as unresponsive.
+if [ "$1" = 0x7c ]; then
+  shift
+  # WEBHELPER_EXTRA_ARGS is a list of words
+  # shellcheck disable=SC2086
+  exec "$@" --disable-hang-monitor $WEBHELPER_EXTRA_ARGS
+fi
+exec /usr/bin/taskset "$@"
