@@ -1,0 +1,28 @@
+# GTK 2 for Steam: its arm64 client's steamui.so links libgtk-x11-2.0, which Arch Linux ARM no longer ships.
+pkgname=gtk2
+pkgver=2.24.33
+pkgrel=1
+pkgdesc='GTK 2, for the Steam arm64 client'
+arch=(aarch64)
+url='https://www.gtk.org'
+license=(LGPL-2.1-or-later)
+depends=(at-spi2-core cairo fontconfig gdk-pixbuf2 glib2 gtk-update-icon-cache pango shared-mime-info
+  libx11 libxcomposite libxcursor libxdamage libxext libxfixes libxi libxinerama libxrandr libxrender)
+makedepends=(glib2-devel python)
+source=("https://download.gnome.org/sources/gtk+/2.24/gtk+-$pkgver.tar.xz")
+sha256sums=('ac2ac757f5942d318a311a54b0c80b5ef295f299c2a73c632f6bfb1ff49cc6da')
+
+build() {
+  cd "gtk+-$pkgver"
+  # 2.24 predates GCC 14 turning these into errors.
+  CFLAGS+=' -std=gnu17 -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=implicit-int'
+  ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --with-gdktarget=x11 \
+    --disable-cups --disable-gtk-doc --disable-man --disable-introspection
+  make
+}
+
+package() {
+  cd "gtk+-$pkgver"
+  make DESTDIR="$pkgdir" install
+  rm "$pkgdir/usr/bin/gtk-update-icon-cache"
+}
