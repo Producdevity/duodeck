@@ -1,0 +1,26 @@
+Subject: [PATCH] steamcompmgr: make the blank overlay layer optional, off by default
+
+In a DRM session gamescope keeps a full-screen transparent overlay layer up so
+that showing the Steam overlay does not stutter. On RK3568 (VOP2) the two-layer
+stack fails the atomic test, so every frame is composited.
+Set paint_blank_overlay to restore the layer.
+---
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3040,6 +3040,7 @@ static void paint_pipewire()
+ }
+ #endif
+ 
++gamescope::ConVar<bool> cv_paint_blank_overlay{ "paint_blank_overlay", false, "Keep a transparent overlay layer up so showing the Steam overlay does not stutter. On RK3568 it rules out direct scanout." };
+ gamescope::ConVar<int> cv_cursor_composite{ "cursor_composite", 1, "0 = Never composite a cursor. 1 = Composite cursor when not nested. 2 = Always composite a cursor manually" };
+ bool ShouldDrawCursor()
+ {
+@@ -3332,7 +3333,7 @@ paint_all( global_focus_t *pFocus, bool async, bool bR
+ 			if ( overlay == pFocus->inputFocusWindow && pFocus == GetCurrentMouseFocus() )
+ 				update_touch_scaling( &frameInfo );
+ 		}
+-		else if ( !GetBackend()->UsesVulkanSwapchain() && GetBackend()->IsSessionBased() )
++		else if ( cv_paint_blank_overlay && !GetBackend()->UsesVulkanSwapchain() && GetBackend()->IsSessionBased() )
+ 		{
+ 			auto tex = vulkan_get_hacky_blank_texture();
+ 			if ( tex != nullptr && frameInfo.layers.count() < k_nMaxLayers )

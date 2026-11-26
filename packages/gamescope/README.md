@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with five patches, for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK).
+Arch's gamescope 3.17.0 with six patches, for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK).
 
 | Patch | Why |
 | --- | --- |
@@ -9,6 +9,7 @@ Arch's gamescope 3.17.0 with five patches, for the RG DS GPU (Bifrost v7, Mesa 2
 | `0003` bounds the uniform buffer range | Stock gamescope binds its 8 MiB upload buffer with `VK_WHOLE_SIZE`, above `maxUniformBufferRange`. On arch 7 PanVK has 12 bits for the size, the excess spills into the address, and the screen stays black. |
 | `0004` allows uncached mappable memory | PanVK on this GPU has no memory type that is both coherent and cached. Without the patch, `gamescopectl screenshot` crashes gamescope. |
 | `0005` locks around closing the display device | At exit one thread closed the KMS device through libseat while another was reading the same seatd socket, so gamescope could abort or hang. |
+| `0006` turns the blank overlay layer off | In a DRM session gamescope keeps a transparent full-screen layer above the game so the Steam overlay appears without a stutter. The RK3568 display hardware cannot show that pair directly, so every frame was composited. `gamescopectl paint_blank_overlay 1` restores the layer. |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -50,33 +51,58 @@ This did not cover video (NV12) layers, HDR or custom LUTs, dma-buf sharing or K
 
 ## Tested on the RG DS
 
-Package 3.17.0-1.2 on DuoDeck (Arch Linux ARM, kernel 7.2.11-duodeck, Mesa 26.3.1), DRM backend, 640x480 at
-60 Hz on `DSI-2`. Pictures were checked with captures of the display's primary plane while the client was paused.
-The capture tool reads the live buffer slowly, so a capture of a moving picture mixes several frames.
+Rendering was first checked with package 3.17.0-1.2 on DuoDeck (Arch Linux ARM, kernel 7.2.11-duodeck,
+Mesa 26.3.1), DRM backend, 640x480 at 60 Hz on `DSI-2`. Pictures were checked with captures of the display's
+primary plane while the client was paused. The capture tool reads the live buffer slowly, so a capture of a moving picture mixes several frames.
 
 - PanVK creates the device with the dummy images, and patch `0002` moves from `card1` to the display on `card0`.
 - `vkcube` and fullscreen `glxgears` render correctly through Xwayland.
 - `gamescopectl screenshot` works.
 - Without `0003`, frames were presented at about 58 fps but the panel stayed black.
-- With cached shaders: `vkcube` ran 600 frames at 23 fps (startup included), `glxgears` at 20 to 22 fps.
-  `--disable-color-management` made no difference. An earlier run, still compiling shaders, measured `vkcube` at
-  27 to 31 fps. gamescope composited every frame itself in the runs where the display planes were checked. The
-  cause of the low rate is not known.
 - gamescope compiles its shader variants in a background thread. Until they are cached this keeps one CPU core
   busy for minutes (about 190 s in one run with a partly filled cache), then about 2 s on later starts.
 
 Problems seen:
 
-- Three GPU page faults (`VA 0x000000000A001240`, `JOB_BUS_FAULT`), two with 1.1 and one with 1.2. Each was
-  logged in the same second that a test script killed its client. The cause is not known.
 - With 1.2, gamescope sometimes aborted on exit (`wlr_session_destroy: Assertion ... failed`) after libseat read
   an unexpected reply from seatd. Earlier runs without `0005` also had two exits that hung until a timeout (one while
   another test was loading the CPU). In a test that started gamescope with `glxgears` for 6 s and then let it
-  exit, 1.2 aborted in 2 of 10 runs. With `0005`, 40 of 40 runs of a package with it exited cleanly. One earlier run with the
+  exit, 1.2 aborted in 2 of 10 runs. With `0005`, 40 of 40 runs of 1.4 exited cleanly. One earlier run with the
   validation layer segfaulted on exit; that case was not retested.
-- The display driver reports no syncobj support, so gamescope does not offer explicit sync.
+- Three GPU page faults (`VA 0x000000000A001240`, a read of an unmapped address, `JOB_BUS_FAULT`), two with 1.1
+  and one with 1.2. Each was logged in the same second that a test script killed its client. The cause is not
+  known. None was logged in the later 1.4 runs.
+- The device hard-rebooted once during a 1.4 test that forced composition and killed clients with `SIGKILL`.
+  Ten `glxgears` kills passed; the reboot came during the `vkcube` round that followed. No kernel log of it
+  survived, the cause is not known and the test was not repeated.
+- gamescope does not offer explicit sync. The display driver reports no syncobj support, and on this kernel the
+  Panfrost node reports syncobjs but no timeline syncobjs, which the Wayland protocol needs.
 
 Not tested: games, input, video (NV12) layers, HDR, scaling filters, audio capture and the second screen.
+
+## Frame rate
+
+Package 3.17.0-1.4, cached shaders, no other load. The blank overlay layer was switched on and off inside one
+gamescope session. "Off" is the package default. The GPU governor was `simple_ondemand` (200 to 800 MHz).
+
+| 640x480 client | Layer on (1.2 behaviour) | Layer off |
+| --- | --- | --- |
+| `glxgears`, fullscreen | 20 to 23 fps, GPU mostly 600 MHz | 60 fps, GPU 200 MHz |
+| `vkcube` (startup included) | 20.9 fps | 59.8 fps |
+| `glxgears`, 300x300 window scaled to 480x480 | not measured | 60 fps, GPU 200 MHz |
+
+- With the layer off, the game's AFBC buffer is on the `Cluster1` display plane. The display scales it, and
+  gamescope used no measurable GPU time in the fullscreen run. This was read from the kernel's display state: the
+  capture tool cannot read AFBC, and the panel picture in this mode has not been checked by eye.
+- With the layer on, gamescope composites. It needed a median 18.8 ms per frame at 600 MHz, longer than one
+  16.7 ms refresh, and a frame then reached the screen only every third refresh. At 800 MHz it was usually every
+  second or third.
+- Composition by itself is fast enough: with the layer off and composition forced, or with a mouse pointer on
+  screen (which also forces it), `glxgears` held 60 fps with the GPU at 800 MHz. The first seconds after the
+  pointer appeared dipped to 52 fps under `simple_ondemand`. Expect lower rates whenever a second full-screen
+  layer is up, such as the Steam overlay; the overlay itself was not tested.
+- Without gamescope, Panfrost GL on KMS is far faster than this (`glmark2-es2-drm`: 1974 fps in `build`, 292 fps
+  in `desktop` blur). The CPU stayed at 1992 MHz and nothing was thermally throttled in the gamescope runs.
 
 ## Expected limits
 
