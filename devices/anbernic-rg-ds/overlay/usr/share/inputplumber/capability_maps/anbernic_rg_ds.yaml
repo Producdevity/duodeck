@@ -40,14 +40,15 @@ mapping:
       - evdev: { event_type: KEY, event_code: BTN_SELECT, value_type: button }
     target_event:
       gamepad: { button: Select }
-  - name: Steam
-    source_events:
-      - evdev: { event_type: KEY, event_code: BTN_MODE, value_type: button }
-    target_event:
-      gamepad: { button: Guide }
-  - name: Quick access
+  # The device tree's names do not match the positions: bottom-left sends BTN_BACK, bottom-right BTN_MODE.
+  - name: Steam (bottom-left key)
     source_events:
       - evdev: { event_type: KEY, event_code: BTN_BACK, value_type: button }
+    target_event:
+      gamepad: { button: Guide }
+  - name: Quick access (bottom-right key)
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN_MODE, value_type: button }
     target_event:
       gamepad: { button: QuickAccess }
   - name: L1
