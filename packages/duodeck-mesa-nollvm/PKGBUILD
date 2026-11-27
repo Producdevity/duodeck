@@ -1,0 +1,63 @@
+# Mesa's OpenGL for Panfrost without LLVM, installed beside the system Mesa in /usr/lib/duodeck/mesa-nollvm for
+# PortMaster ports. PortMaster's Mono exports the LLVM it was built with, and the system Mesa's libLLVM binds to those
+# copies and crashes. Same version and source as Arch Linux ARM's mesa, plus a fix for a crash with ASTC textures that
+# ask for automatic mipmaps (The Swapper's ASTC texture cache).
+# Panfrost's internal shaders are OpenCL C compiled at build time, which needs LLVM: the first build makes only those
+# compilers (mesa_clc, vtn_bindgen2, panfrost_compile) with LLVM, the second uses them and links no LLVM.
+pkgname=duodeck-mesa-nollvm
+pkgver=26.3.1
+pkgrel=2
+pkgdesc='Mesa OpenGL/EGL/GBM for Panfrost built without LLVM, for PortMaster ports'
+arch=(aarch64)
+url='https://www.mesa3d.org/'
+license=('MIT AND BSD-3-Clause AND SGI-B-2.0')
+depends=(expat glibc libdrm libgcc libglvnd libstdc++ libx11 libxcb libxext libxshmfence libxxf86vm spirv-tools wayland zlib
+  zstd)
+makedepends=(clang libclc llvm meson python-mako python-packaging python-ply python-pycparser python-yaml
+  spirv-llvm-translator spirv-tools wayland-protocols xorgproto glslang cbindgen libxrandr)
+options=(!lto)
+source=("https://archive.mesa3d.org/mesa-$pkgver.tar.xz"
+  0001-mesa-skip-GL_GENERATE_MIPMAP-for-ASTC-textures.patch)
+sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+  '606fc295a5a143c7ee3f3601985ede5116e7d160c2cb036aa2f9363a119b7c7c')
+
+_prefix=/usr/lib/duodeck/mesa-nollvm
+
+prepare() {
+  patch -d "mesa-$pkgver" -Np1 <0001-mesa-skip-GL_GENERATE_MIPMAP-for-ASTC-textures.patch
+  # Gives libgallium its own file name, so it is never mistaken for the system Mesa's
+  echo "$pkgver-duodeck-nollvm" >"mesa-$pkgver/VERSION"
+}
+
+build() {
+  meson setup "mesa-$pkgver" build-tools --buildtype=release --wrap-mode=nodownload \
+    -D gallium-drivers=panfrost -D vulkan-drivers= -D platforms= -D glx=disabled -D egl=disabled -D gbm=disabled \
+    -D opengl=false -D gles1=disabled -D gles2=disabled -D llvm=enabled -D mesa-clc=enabled \
+    -D precomp-compiler=enabled -D valgrind=disabled -D libunwind=disabled -D lmsensors=disabled
+  meson compile -C build-tools mesa_clc vtn_bindgen2 panfrost_compile
+  mkdir -p tools
+  cp build-tools/src/compiler/clc/mesa_clc build-tools/src/compiler/spirv/vtn_bindgen2 \
+    build-tools/src/panfrost/clc/panfrost_compile tools/
+
+  PATH="$srcdir/tools:$PATH" meson setup "mesa-$pkgver" build --prefix="$_prefix" --libdir=lib --sysconfdir=/etc \
+    --buildtype=plain --wrap-mode=nodownload -D b_ndebug=true -D b_pie=true \
+    -D llvm=disabled -D mesa-clc=system -D precomp-compiler=system \
+    -D gallium-drivers=panfrost,softpipe -D vulkan-drivers= -D vulkan-layers= \
+    -D platforms=x11,wayland -D glx=dri -D egl=enabled -D gbm=enabled -D glvnd=enabled \
+    -D gallium-va=disabled -D video-codecs= -D gallium-rusticl=false -D teflon=false \
+    -D valgrind=disabled -D libunwind=disabled -D lmsensors=disabled -D android-libbacktrace=disabled \
+    -D build-tests=false -D tools= -D html-docs=disabled
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir" --no-rebuild
+  rm -rf "$pkgdir$_prefix/include" "$pkgdir$_prefix/lib/pkgconfig" "$pkgdir$_prefix/lib/dri" \
+    "$pkgdir$_prefix/share/glvnd"
+  find "$pkgdir$_prefix/lib" -maxdepth 1 -name '*.so' -type l -delete
+  if readelf -d "$pkgdir$_prefix"/lib/*.so* "$pkgdir$_prefix"/lib/gbm/*.so | grep -q 'libLLVM'; then
+    echo "LLVM was linked" >&2
+    return 1
+  fi
+  install -Dm644 "mesa-$pkgver/docs/license.rst" -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
