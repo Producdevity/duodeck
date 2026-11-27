@@ -4,7 +4,7 @@
 `CEF_GPU=0` in `/etc/duodeck/session.conf` switches it back to software rendering (SwiftShader); restart
 `steam-session.service` after changing it.
 
-GPU rendering gives the full-screen UI about 1.7 times the frames and video 2.4 times. Games run the same, memory use
+GPU rendering gives the full-screen UI 1.7 to 2.2 times the frames and video 2.4 times. Games run the same, memory use
 is the same or lower, and start-up takes as long. With software rendering, Quick Access over a game blacks out the
 rest of the screen. One cost remains: moving through Quick Access itself is about a third less smooth with the GPU.
 
@@ -16,9 +16,9 @@ on) and four Quick Access rounds in the same order, each starting from a fresh S
 
 | | GPU off | GPU on |
 | --- | --- | --- |
-| Home, D-pad left and right: frames on screen per s | 3.5, 2.7 | 6.3, 5.4 |
+| Home, D-pad left and right: frames on screen per s | 6.1, 6.4 | 14.3, 13.0 |
 | Home, D-pad: CPU, all 4 cores | 78 %, 77 % | 80 %, 82 % |
-| Library, scrolling down and up: frames on screen per s | 5.4, 5.3 | 9.1, 9.1 |
+| Library, scrolling down and up: frames on screen per s | 5.2, 5.3 | 9.0, 9.0 |
 | Library, scrolling: CPU, all 4 cores | 70 %, 71 % | 78 %, 79 % |
 | 640x360 video in the UI: frames shown per s | 6.6, 7.0 | 16.5, 16.7 |
 | UI idle: CPU, all 4 cores | 13 %, 14 % | 14 %, 13 % |
@@ -37,8 +37,9 @@ on) and four Quick Access rounds in the same order, each starting from a fresh S
 | `duodeck-steam-restart` to home screen | 50.5, 49.7 s | 48.0, 49.2 s |
 | Crashes, service restarts, GPU faults | none | none |
 
-- Frames on screen come from gamescope's frame timing (mangoapp's message queue). Menu frames per s are counted with
-  `requestAnimationFrame` in the page, because gamescope reports frames of the focused app only.
+- Frames on screen come from gamescope's frame timing (mangoapp's message queue), leaving out each window's first
+  frame interval. Menu frames per s are counted with `requestAnimationFrame` in the page, because gamescope reports
+  frames of the focused app only.
 - GPU time is Panfrost's per-process fdinfo. The GPU clock is the mean of 1 s samples; power was not measured.
 - Start-up times are read from screenshots every 2 s, so differences under 2 s mean nothing.
 - With a game in front, Steam's UI does no GPU work in either mode, and its page still runs at 60 frames per s.
@@ -69,11 +70,34 @@ and only one way. Switching while a game is focused would mean restarting Steam'
 - Sleep with Balatro at its main menu: 35.3 fps before, 33.4 after. Quick Access opens over it afterwards.
 - No kernel GPU messages, no core dumps, no service restarts, no failed units.
 
+## Against 2026-11-26
+
+On 2026-11-26 the home screen drew 17 frames per s with the GPU. The first version of this page reported about 6;
+that number counted the idle gap before the D-pad input started as a frame. Counted correctly, it is 13 to 14.
+
+The remaining drop comes from SteamOS client mode (`STEAMOS=1`), which was off on 2026-11-26. Home screen, D-pad,
+GPU on, 30 s per run, each from a fresh session:
+
+| Setting | Frames on screen per s |
+| --- | --- |
+| Today's defaults | 13.1 to 14.8 (8 runs) |
+| Settings of 2026-11-26 (no client mode, no overlay, no start-up movie, UI scale 0.548, no GPU profiling) | 16.5 to 18.1 (3 runs) |
+| Today's defaults with `STEAMOS=0` | 15.6 to 16.5 (4 runs) |
+| `STEAMOS=0`, `-steampal` only | 15.7, 15.9 |
+| `STEAMOS=0`, `-steamos3` only | 13.6, 14.6 |
+| `STEAMOS=0`, `-steamdeck` only | 13.9, 14.4 |
+
+- `-steamos3` or `-steamdeck` alone costs about 2 frames per s; the CPU time is spent in the web helper's main
+  thread (about 80 % of a core in every setting), so Steam's UI does more work per frame, not more processes.
+- `-steampal` alone is free, but Quick Access > Performance then has only an FPS counter, not the overlay level
+  slider. Client mode stays on for that slider and the power menu.
+- No measurable cost from the hidden performance overlay (mangoapp running, paused or absent), GPU profiling
+  (`profiling=1`), UI scale 0.685 against 0.548, or the black start-up movie.
+- Today's system with the settings of 2026-11-26 reaches the old figure, so no software update since then costs
+  frames.
+
 ## Not verified
 
-- Today's full-screen UI is slower than in the measurement of 2026-11-26 (6 against 17 frames per s on the home
-  screen with the GPU). Conditions differed; the cause was not found. The ratio between the modes is about the same
-  (1.9 today, 2.1 then).
 - On 2026-11-26 Quick Access standing open on the home screen drew 25 frames per s with the GPU and 6 without. Today,
   moving through it, software drew more. That test had no D-pad input and other settings; the two were not
   reconciled.
