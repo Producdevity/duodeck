@@ -146,3 +146,11 @@ about 36 fps; with a new install's defaults (bloom 1, CRT 70) the native version
 
 Steam shows its screensaver over a running game after five minutes without input. Touch input resets that timer.
 Turn it off under Settings > Customization, "Show screensavers when playing a game". DuoDeck leaves it on.
+
+## Performance overlay
+
+Quick Access > Performance shows MangoHud's overlay (levels 1 to 4, sized for 640x480). Showing it costs frame
+rate in games limited by the GPU: on 2026-11-27, Balatro's menu ran at 33.6 to 33.8 fps with the overlay off and
+28.3 fps at level 1, measured over 20 s runs in alternating order. Those runs paused the overlay's own drawing, so
+the real cost is larger. With the level set to Off there was no cost: 33.9 fps without the overlay process at all.
+Read frame rates with the overlay on as a lower bound.
