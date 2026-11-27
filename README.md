@@ -52,6 +52,9 @@ Files taken from it keep their original notices. `duodeck-steam-ui-scale` is ada
 and bootloader come from [ROCKNIX](https://github.com/ROCKNIX/distribution).
 Steam's performance overlay is drawn by [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT), built in
 `packages/mangohud`.
+[PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT) is not shipped: `duodeck-portmaster` downloads its
+release on first start. DuoDeck's `mod_DuoDeck.txt` and `libgl_DuoDeck.txt` follow PortMaster's knulli and ROCKNIX
+files (`docs/portmaster.md`).
 
 ## License
 
