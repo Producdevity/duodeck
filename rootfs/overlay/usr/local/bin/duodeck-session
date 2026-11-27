@@ -15,7 +15,7 @@ fi
 overlay=()
 if [ "$PERF_OVERLAY" = 1 ] && command -v mangoapp >/dev/null; then
   # Steam writes the level picked in Quick Access > Performance to this file, and gamescope's mangoapp draws it.
-  export MANGOHUD_CONFIGFILE=$XDG_RUNTIME_DIR/mangohud.conf
+  export MANGOHUD_CONFIGFILE=$XDG_RUNTIME_DIR/mangohud.conf MANGOHUD_PRESETSFILE=/usr/share/duodeck/mangohud-presets.conf
   echo no_display >"$MANGOHUD_CONFIGFILE"
   export STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 STEAM_MANGOAPP_HORIZONTAL_SUPPORTED=1
   export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1

@@ -1,0 +1,2 @@
+# Panfrost reports per-process GPU time only with job profiling on; MangoHud's GPU load reading needs it.
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="panfrost", ATTR{profiling}="1"
