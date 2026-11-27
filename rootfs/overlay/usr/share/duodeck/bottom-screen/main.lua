@@ -20,7 +20,7 @@ local DIR = love.filesystem.getSource()
 
 local S = {
   page = 1, clock = "", date = "", now_wall = os.time(), cpu = {}, temps = {}, downloads = {},
-  overlay = {available = false}, fps = {state = "idle", ring = {}},
+  overlay = {available = false}, fps = {state = "idle", ring = {}}, pads = {state = "off"}, touches = {},
 }
 local dirty = true
 local scan = sys.scan()
@@ -32,6 +32,16 @@ local runner, jobs, pending, next_id = nil, {}, 0, 0
 local watch_chan = love.thread.getChannel("root_props")
 local fps_chan = love.thread.getChannel("fps_out")
 local fps_thread, fps_qid, fps_stop_sent, fps_last, qid_try = nil, nil, false, -1e9, -1e9
+local TRACKPADS = 6
+local pads_chan = love.thread.getChannel("pads_out")
+local pads_thread, pads_stop_sent = nil, false
+local PADS_THREAD = [[
+require("love.thread")
+local proc = require("proc")
+local cmd, out = ..., love.thread.getChannel("pads_out")
+proc.lines(cmd, function(line) out:push(line) end)
+out:push("exit")
+]]
 
 local function same(a, b)
   if type(a) ~= "table" or type(b) ~= "table" then return a == b end
@@ -285,9 +295,72 @@ local function fps_manage(now)
   end
 end
 
+-- pads.lua runs only while the Trackpads page is shown. It reads the bottom touchscreen next to gamescope, so the
+-- touches still reach this app, which only draws them.
+local function pads_poll()
+  local line = pads_chan:pop()
+  while line do
+    local p = S.pads
+    if line == "ready" then
+      p.state = "ready"
+    elseif line == "exit" then
+      if p.state == "starting" then
+        p.state, p.err = "error", "The trackpad helper did not start."
+      elseif p.state ~= "error" then
+        p.state = "off"
+      end
+      p.L, p.R = false, false
+    elseif line:find("^error ") then
+      p.state, p.err = "error", line:sub(7)
+    else
+      local side, on = line:match("^([LR]) ([01])$")
+      if side then p[side] = on == "1" end
+    end
+    dirty = true
+    line = pads_chan:pop()
+  end
+end
+
+-- The touch panel of the screen this app is on, from the list duodeck-session picked the screen from.
+local function touch_node()
+  local output = os.getenv("DUODECK_SECOND_OUTPUT")
+  local f = output and io.open("/etc/duodeck/touch-panels")
+  if not f then return nil end
+  local node
+  for line in f:lines() do
+    local o, path = line:match("^(%S+)%s+(%S+)")
+    if o == output then node = "/dev/input/by-path/" .. path .. "-event" end
+  end
+  f:close()
+  return node
+end
+
+local function pads_manage()
+  local want = S.page == TRACKPADS
+  local running = pads_thread and pads_thread:isRunning()
+  if want and not running and S.pads.state == "off" then
+    local node = touch_node()
+    if not node then
+      S.pads = {state = "error", err = "No touchscreen is known for this screen."}
+      dirty = true
+      return
+    end
+    pads_stop_sent = false
+    S.pads = {state = "starting"}
+    pads_thread = love.thread.newThread(PADS_THREAD)
+    pads_thread:start("exec luajit " .. sys.quote(DIR .. "/pads.lua") .. " " .. sys.quote(node))
+  elseif not want and running and not pads_stop_sent then
+    run("pkill -u \"$(id -u)\" -f '^luajit .*/pads\\.lua'")
+    pads_stop_sent = true
+  elseif not want and not running and S.pads.state == "error" then
+    S.pads = {state = "off"}
+  end
+end
+
 local function set_page(i)
   if i == S.page then return end
   S.page = i
+  S.touches = {}
   dirty = true
   local now = love.timer.getTime()
   clock_tick()
@@ -359,6 +432,8 @@ local function tick(now)
   reap()
   fps_poll(now)
   fps_manage(now)
+  pads_poll()
+  pads_manage()
   if S.toast and now > S.toast.due then
     S.toast = nil
     dirty = true
@@ -369,8 +444,7 @@ local function tick(now)
   end
 end
 
-function love.mousepressed(x, y, button)
-  if button ~= 1 then return end
+local function press(x, y)
   if y >= 416 then
     for i, r in ipairs(pages.tab_rects) do
       if ui.inside(r, x, y) then set_page(i) end
@@ -388,7 +462,7 @@ function love.mousepressed(x, y, button)
   end
 end
 
-function love.mousereleased()
+local function release()
   held = nil
   if S.pressed then
     S.pressed = nil
@@ -396,10 +470,45 @@ function love.mousereleased()
   end
 end
 
+-- Touches are handled as touches, not as the mouse SDL makes of the first finger, so the tabs answer a second
+-- finger while another one is on a trackpad.
+function love.mousepressed(x, y, button, istouch)
+  if button == 1 and not istouch then press(x, y) end
+end
+
+function love.mousereleased(x, y, button, istouch)
+  if not istouch then release() end
+end
+
+function love.touchpressed(id, x, y)
+  press(x, y)
+  if S.page == TRACKPADS then
+    S.touches[id] = {x = x, y = y}
+    dirty = true
+  end
+end
+
+function love.touchmoved(id, x, y)
+  local t = S.touches[id]
+  if t then
+    t.x, t.y = x, y
+    dirty = true
+  end
+end
+
+function love.touchreleased(id)
+  release()
+  if S.touches[id] then
+    S.touches[id] = nil
+    dirty = true
+  end
+end
+
 function love.keypressed(key)
+  local n = #pages.tabs
   if key == "escape" then love.event.quit() end
-  if key == "left" then set_page((S.page + 3) % 5 + 1) end
-  if key == "right" then set_page(S.page % 5 + 1) end
+  if key == "left" then set_page((S.page - 2) % n + 1) end
+  if key == "right" then set_page(S.page % n + 1) end
 end
 
 function love.visible() dirty = true end

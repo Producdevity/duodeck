@@ -1,15 +1,17 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- The five pages and their touch targets. draw(S) paints the page S.page; S is main.lua's state.
+-- The six pages and their touch targets. draw(S) paints the page S.page; S is main.lua's state.
 local ui = require("ui")
+local geom = require("padgeom")
 local lg = love.graphics
 local c = ui.color
 
 local M = {}
 
-M.tabs = {"STATUS", "PLAYING", "PERF", "DOWNLOADS", "CONTROLS"}
+M.tabs = {"STATUS", "PLAYING", "PERF", "DOWNLOADS", "CONTROLS", "TRACKPADS"}
 M.tab_rects = {}
 for i = 1, #M.tabs do
-  M.tab_rects[i] = {x = (i - 1) * 128, y = 416, w = 128, h = 64}
+  local x = math.floor((i - 1) * 640 / #M.tabs)
+  M.tab_rects[i] = {x = x, y = 416, w = math.floor(i * 640 / #M.tabs) - x, h = 64}
 end
 
 -- Held buttons with repeat = true fire again while they are pressed.
@@ -50,6 +52,10 @@ local icons = {
     lg.line(x - 10, y + 5, x + 10, y + 5)
     lg.circle("fill", x + 3, y - 5, 4)
     lg.circle("fill", x - 4, y + 5, 4)
+  end,
+  function(x, y, col)
+    lg.rectangle("line", x - 12, y - 7, 10, 14, 2, 2)
+    lg.rectangle("line", x + 2, y - 7, 10, 14, 2, 2)
   end,
 }
 
@@ -338,7 +344,36 @@ local function controls(S)
   end
 end
 
-local pages = {status, playing, perf, downloads, controls}
+local function trackpads(S)
+  local pads = S.pads
+  for _, side in ipairs({"L", "R"}) do
+    local r = side == "L" and geom.left or geom.right
+    label(side == "L" and "LEFT TRACKPAD" or "RIGHT TRACKPAD", r.x, 16)
+    ui.shape(r.x, r.y, r.w, r.h, 12, pads[side] and c.raised or c.card)
+    ui.set(c.line)
+    lg.setLineWidth(2)
+    lg.circle("line", r.x + r.w / 2, r.y + r.h / 2, 44)
+    lg.setLineWidth(1)
+  end
+  for _, t in pairs(S.touches) do
+    local r = t.x < geom.split and geom.left or geom.right
+    if t.y < geom.strip then
+      local x = math.max(r.x, math.min(r.x + r.w, t.x))
+      local y = math.max(r.y, math.min(r.y + r.h, t.y))
+      ui.circle(x, y, 18, c.accent, 0.35)
+      ui.circle(x, y, 10, c.accent)
+    end
+  end
+  if pads.state == "error" then
+    ui.text("Trackpads unavailable", 0, 350, 20, c.amber, "center", 640, true)
+    ui.text(pads.err or "", 0, 378, 15, c.dim, "center", 640)
+  else
+    ui.text("Steam sees these as the Steam Deck's trackpads.", 0, 350, 16, pads.state == "ready" and c.sub or c.dim, "center", 640)
+    ui.text("Tap to click. Tap, then touch and hold to drag.", 0, 376, 16, c.dim, "center", 640)
+  end
+end
+
+local pages = {status, playing, perf, downloads, controls, trackpads}
 
 function M.draw(S)
   ui.set(c.bg)

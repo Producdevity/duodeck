@@ -2,7 +2,7 @@
 -- Invented readings for the screenshots (DUODECK_BOTTOM_SHOT). Nothing here is read from a device.
 local M = {}
 
-M.names = {"status", "playing", "idle", "perf", "perf-overlay", "perf-nodata", "downloads", "downloads-empty", "controls", "controls-muted"}
+M.names = {"status", "playing", "idle", "perf", "perf-overlay", "perf-nodata", "downloads", "downloads-empty", "controls", "controls-muted", "trackpads", "trackpads-error"}
 
 local function art()
   local w, h = 960, 310
@@ -26,6 +26,7 @@ end
 
 local pages = {
   status = 1, playing = 2, idle = 2, perf = 3, ["perf-overlay"] = 3, ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5,
+  trackpads = 6, ["trackpads-error"] = 6,
 }
 
 function M.apply(S, name)
@@ -59,6 +60,13 @@ function M.apply(S, name)
   end
   S.toast = name == "controls" and {text = "Saved duodeck-1764276420.png"} or nil
   S.pressed = name == "controls-muted" and "vol_plus" or nil
+  S.pads = {state = "ready", R = name == "trackpads"}
+  S.touches = {}
+  if name == "trackpads" then
+    S.touches = {{x = 118, y = 236}, {x = 512, y = 150}}
+  elseif name == "trackpads-error" then
+    S.pads = {state = "error", err = "cannot open /dev/uinput"}
+  end
 end
 
 return M
