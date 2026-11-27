@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Taken from SteamOSXX overlay/usr/local/bin/steamos-select-branch by xXJSONDeruloXx.
+# There is one OS branch.
+case "${1:-}" in -l | -c) echo stable ;; esac
+exit 0

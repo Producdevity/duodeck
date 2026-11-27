@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Taken from SteamOSXX overlay/usr/local/bin/gpu-trace by xXJSONDeruloXx.
+# SteamOS GPU tracing: not available.
+exit 1

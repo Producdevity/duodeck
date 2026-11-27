@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Taken from SteamOSXX overlay/usr/bin/steamos-polkit-helpers/steamos-devkit-mode by xXJSONDeruloXx.
+# The client calls this by absolute path. Nothing to do on this device.
+exit 0

@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Adapted from SteamOSXX overlay/usr/local/bin/steamos-session-select by xXJSONDeruloXx.
+# Interface from ChimeraOS gamescope-session-steam (MIT).
+# There is only the Steam session, so switching sessions restarts it: Steam exits and systemd starts the session again.
+"$HOME/.local/share/Steam/steamrtarm64/steam" -shutdown >/dev/null 2>&1 || true

@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Taken from SteamOSXX overlay/usr/local/bin/jupiter-initial-firmware-update by xXJSONDeruloXx.
+# Steam Deck controller firmware check: no such firmware here.
+exit 0

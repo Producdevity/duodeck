@@ -22,11 +22,12 @@ export LD_LIBRARY_PATH=$root/steamrtarm64:$root/steamrtarm64/panorama
 export SDL_VIDEO_X11_DGAMOUSE=0
 ui=()
 [ "$STEAM_UI" = gamepadui ] && ui=(-gamepadui)
-# SteamOS client mode needs the steamos-* helpers on PATH.
+# SteamOS client mode. The steamos-* and jupiter-* helpers it calls are in steam-shims and steamos-polkit-helpers.
 if [ "$STEAMOS" = 1 ]; then
   ui=(-gamepadui -steamos3 -steampal -steamdeck)
   export STEAMOS_STEAM_REBOOT_SENTINEL=/tmp/steamos-reboot-sentinel
   export STEAMOS_STEAM_SHUTDOWN_SENTINEL=/tmp/steamos-shutdown-sentinel
+  export STEAM_ENABLE_VOLUME_HANDLER=1
   rm -f "$STEAMOS_STEAM_REBOOT_SENTINEL" "$STEAMOS_STEAM_SHUTDOWN_SENTINEL"
 fi
 cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
@@ -52,5 +53,15 @@ while :; do
   rc=$?
   echo "== $(date -u +%FT%TZ) steam exited rc=$rc" >>"$log"
   [ "$rc" = 42 ] || break
+done
+# Steam's power menu leaves a sentinel and exits (from SteamOSXX's run-steam.sh). logind lets the steam user's
+# session reboot and power off.
+for action in reboot:$STEAMOS_STEAM_REBOOT_SENTINEL poweroff:$STEAMOS_STEAM_SHUTDOWN_SENTINEL; do
+  sentinel=${action#*:}
+  [ -n "$sentinel" ] && [ -e "$sentinel" ] || continue
+  rm -f "$sentinel"
+  echo "== ${action%%:*} requested by Steam" >>"$log"
+  systemctl "${action%%:*}"
+  break
 done
 exit $rc
