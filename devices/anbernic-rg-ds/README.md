@@ -72,6 +72,7 @@ Checked on 2026-11-26 on the first boot from a 64 GB card (61.9 GB), built from 
   `extlinux.conf` names a device tree.
 - Userspace: Arch Linux ARM with systemd 262.2, Mesa 26.3.1 (`vulkan-panfrost` included).
 - Card layout: GPT, 256 MiB FAT boot partition at 16 MiB, then the ext4 root.
+- Network: see [Network](#network).
 
 ### Verified
 
@@ -87,3 +88,25 @@ Checked on 2026-11-26 on the first boot from a 64 GB card (61.9 GB), built from 
 | Devices | Both touchscreens, the stick, button, key, lid, power and vibrator input devices and the `rk817_ext` sound card are present. |
 
 Not tested: GPU rendering, touch and button input, audio output, suspend, a second boot.
+
+### Network
+
+NetworkManager manages Wi-Fi through iwd (`/etc/NetworkManager/conf.d/duodeck.conf`); systemd-networkd keeps wired
+interfaces (`20-dhcp.network` matches `Type=ether`, NetworkManager leaves `type:ethernet` unmanaged); systemd-resolved
+does DNS and mDNS, so `duodeck.local` still answers. `duodeck-wifi.service` still turns `/boot/wifi.txt` into an iwd
+network on first boot and NetworkManager mirrors iwd's known networks. NetworkManager's connectivity check
+(`ping.archlinux.org`) is off.
+
+Steam asks NetworkManager for the connection state and waits 10 s at login when it finds none. Measured on 2026-11-27
+(`NetworkManager` 1.58.1, three `duodeck-steam-restart` runs each, seconds from "Starting login"):
+
+| | Wait for network | To logon | To the home screen |
+|---|---|---|---|
+| Without NetworkManager | 10 s timeout | 14.3 to 15.6 | 25.0 to 28.8 |
+| NetworkManager, connectivity check on | none | 6.8 to 6.9 | 17.0 to 20.7 |
+| NetworkManager, connectivity check off | none | 5.7 to 6.9 | 17.6 to 21.0 |
+
+Costs: NetworkManager uses about 37 MB resident (23 MB PSS) and adds 1 to 2 s to userspace boot time. DHCP uses
+NetworkManager's own client, so the lease address changes once (192.168.178.111 to .110 on the test network). During
+DuoDeck's sleep NetworkManager takes Wi-Fi down (logind's sleep signal) and brings it back about 4 s after the wake
+press, so SSH is not reachable while the device sleeps.
