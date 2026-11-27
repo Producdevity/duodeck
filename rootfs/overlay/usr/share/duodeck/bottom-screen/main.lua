@@ -78,6 +78,8 @@ local function reap()
   end
 end
 
+local clock_minute, clock_24h = nil, false
+
 local function clock_tick()
   local t = os.time()
   local minute = math.floor(t / 60)
@@ -86,7 +88,11 @@ local function clock_tick()
     dirty = true
   end
   S.now_wall = t
-  put("clock", os.date("%H:%M", t))
+  if minute ~= clock_minute then
+    clock_minute = minute
+    clock_24h = sys.clock_24h(root)
+  end
+  put("clock", clock_24h and os.date("%H:%M", t) or (os.date("%I:%M %p", t):gsub("^0", "")))
   put("date", os.date("%A, %d %B", t))
 end
 

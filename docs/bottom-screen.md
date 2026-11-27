@@ -30,6 +30,20 @@ reader takes turns with mangoapp's, so reading takes about half of its messages.
 Perf page and only while the overlay is hidden (`fps.lua`, run as a `luajit` child and killed on leaving the page).
 With the overlay on, the page says so.
 
+## Look
+
+The pages follow Steam's gamepad UI (colours, 6 px slider track with a 24 px white handle, 56x32 toggle, Quick Access
+tab strip, section titles in bold capitals). The values were read from `steamui/css/sp.css` of the installed client.
+Steam's own font, Motiva Sans, is stored only inside `clientui/fonts/clientui.uifont`, which cannot be loaded, so `ui.lua`
+looks for plain `MotivaSans-Regular/Bold` files under the Steam install (up to 3 MB each) and otherwise uses Liberation
+Sans (what Steam's `Helvetica` fallback resolves to), then DejaVu Sans, then LÖVE's built-in font. No Valve font or
+image is copied into the repository.
+
+The clock follows the top bar: 12-hour with AM/PM ("8:11 PM", no leading zero) unless Steam's friends setting
+`use24hour_clock` is on, in which case it is 24-hour. That setting is protobuf field 21 of the hex `settings` value
+near the top of `userdata/<id>/config/localconfig.vdf`; `sys.clock_24h` reads it once a minute and treats an absent field
+as off, which is how Steam stores it by default. The time zone is the system's, as in Steam's top bar.
+
 ## Cost
 
 RG DS, gamescope 3.17.0-1.7, 2026-11-27.

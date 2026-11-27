@@ -2,7 +2,7 @@
 -- Invented readings for the screenshots (DUODECK_BOTTOM_SHOT). Nothing here is read from a device.
 local M = {}
 
-M.names = {"status", "playing", "idle", "perf", "perf-overlay", "perf-nodata", "downloads", "downloads-empty", "controls"}
+M.names = {"status", "playing", "idle", "perf", "perf-overlay", "perf-nodata", "downloads", "downloads-empty", "controls", "controls-muted"}
 
 local function art()
   local w, h = 960, 310
@@ -25,16 +25,16 @@ local function ring()
 end
 
 local pages = {
-  status = 1, playing = 2, idle = 2, perf = 3, ["perf-overlay"] = 3, ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5,
+  status = 1, playing = 2, idle = 2, perf = 3, ["perf-overlay"] = 3, ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5,
 }
 
 function M.apply(S, name)
   S.page = pages[name]
   S.now_wall = 100000
-  S.clock, S.date = "21:47", "Friday, 27 November"
+  S.clock, S.date = "12:47 PM", "Friday, 27 November"
   S.battery = {pct = 64, status = "Charging"}
   S.wifi = {iface = "wlan0", dbm = -58, ssid = "Home network"}
-  S.volume = {pct = 45, muted = false}
+  S.volume = {pct = 45, muted = name == "controls-muted"}
   S.bright = {cur = 140, max = 255}
   S.play = nil
   if name ~= "idle" then
@@ -47,7 +47,7 @@ function M.apply(S, name)
   S.mem = {total = 2.9 * 2 ^ 30, used = 1.7 * 2 ^ 30, swap = 0}
   S.temps = {{name = "soc-thermal", c = 61.2}, {name = "gpu-thermal", c = 58.9}}
   if name == "perf-nodata" then S.gpu, S.temps = nil, {} end
-  S.overlay = {available = true, shown = name == "perf-overlay"}
+  S.overlay = {available = name ~= "controls-muted", shown = name == "perf-overlay"}
   S.fps = {state = name == "perf-overlay" and "overlay" or "live", fps = 29.8, avg = 33.6, p95 = 41.2, ring = ring()}
   S.downloads = {}
   if name == "downloads" then
@@ -58,7 +58,7 @@ function M.apply(S, name)
     }
   end
   S.toast = name == "controls" and {text = "Saved duodeck-1764276420.png"} or nil
-  S.pressed = nil
+  S.pressed = name == "controls-muted" and "vol_plus" or nil
 end
 
 return M
