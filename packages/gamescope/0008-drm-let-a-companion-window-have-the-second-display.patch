@@ -1,0 +1,153 @@
+Subject: [PATCH] drm: let a companion window have the second display
+
+A window whose WM_CLASS class is DuoDeckCompanion is eligible for --secondary-output
+although it is alone in its process, and on any Xwayland server, Steam's own included.
+A matching window of a game still has the display first; the newest companion takes it
+while there is none. A companion never takes part in main display focus, so it cannot cover Steam
+or a game while a game's window has the second display, or when there is none.
+Its touches go to it only, as for any window on the second display.
+---
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 8190b32..6e76a75 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4591,6 +4591,12 @@ static uint64_t s_ulSecondaryWinSeq = 0;
+ 			continue;
+ 		}
+ 
++		// A companion belongs to the second display, even while a game's window has it.
++		if ( w->bSecondaryCompanion )
++		{
++			continue;
++		}
++
+ 		// Always skip system tray icons and overlays
+ 		if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay )
+ 		{
+@@ -5155,6 +5161,23 @@ static bool window_has_secondary_title( steamcompmgr_win_t *w )
+ 	return s_oTitle && w->title && std::regex_search( *w->title, *s_oTitle );
+ }
+ 
++// A program that is only a companion of the second display sets this as its WM_CLASS class.
++static constexpr const char *k_szSecondaryCompanionClass = "DuoDeckCompanion";
++
++static bool window_class_is_companion( xwayland_ctx_t *ctx, steamcompmgr_win_t *w )
++{
++	XClassHint hint = {};
++	if ( !XGetClassHint( ctx->dpy, w->xwayland().id, &hint ) )
++		return false;
++
++	const bool bCompanion = hint.res_class && strcmp( hint.res_class, k_szSecondaryCompanionClass ) == 0;
++	if ( hint.res_name )
++		XFree( hint.res_name );
++	if ( hint.res_class )
++		XFree( hint.res_class );
++	return bCompanion;
++}
++
+ static bool secondary_output_active()
+ {
+ #if HAVE_DRM
+@@ -5194,13 +5217,13 @@ static bool window_leaves_one_on_the_main_display( steamcompmgr_win_t *pCandidat
+ 	for (steamcompmgr_win_t *w = pList; w; w = w->xwayland().next)
+ 	{
+ 		if ( w != pCandidate && w->pid == pCandidate->pid && window_can_use_a_display( w ) &&
+-			!win_is_useless( w ) && !window_has_secondary_title( w ) )
++			!win_is_useless( w ) && !window_has_secondary_title( w ) && !w->bSecondaryCompanion )
+ 			return true;
+ 	}
+ 	return false;
+ }
+ 
+-// The newest viewable window with a matching title goes to the second display.
++// The newest viewable window with a matching title goes to the second display. Without one, the newest companion does.
+ static void update_secondary_window()
+ {
+ 	if ( !secondary_output_active() )
+@@ -5210,18 +5233,32 @@ static void update_secondary_window()
+ 	const size_t uFirstServer = steamMode && wlserver_get_xwayland_server( 1 ) ? 1 : 0;
+ 
+ 	steamcompmgr_win_t *pBest = nullptr;
++	steamcompmgr_win_t *pCompanion = nullptr;
+ 	gamescope_xwayland_server_t *server = NULL;
+-	for (size_t i = uFirstServer; (server = wlserver_get_xwayland_server(i)); i++)
++	for (size_t i = 0; (server = wlserver_get_xwayland_server(i)); i++)
+ 	{
+ 		for (steamcompmgr_win_t *w = server->ctx->list; w; w = w->xwayland().next)
+ 		{
+-			if ( !window_can_use_a_display( w ) || !window_has_secondary_title( w ) || ( pBest && w->seq < pBest->seq ) )
++			if ( !window_can_use_a_display( w ) )
++				continue;
++
++			if ( w->bSecondaryCompanion )
++			{
++				if ( !win_is_useless( w ) && ( !pCompanion || w->seq > pCompanion->seq ) )
++					pCompanion = w;
++				continue;
++			}
++
++			if ( i < uFirstServer || !window_has_secondary_title( w ) || ( pBest && w->seq < pBest->seq ) )
+ 				continue;
+ 			if ( window_leaves_one_on_the_main_display( w, server->ctx->list ) )
+ 				pBest = w;
+ 		}
+ 	}
+ 
++	if ( !pBest )
++		pBest = pCompanion;
++
+ 	wlserver_set_secondary_window_present( pBest != nullptr );
+ 
+ 	const uint64_t ulSeq = pBest ? pBest->seq : 0;
+@@ -5235,7 +5272,8 @@ static void update_secondary_window()
+ 	const int nHeight = gamescope::SecondaryOutput::Height();
+ 	if ( bChanged )
+ 	{
+-		xwm_log.infof( "window 0x%lx '%s' goes to the second display", pBest->xwayland().id, pBest->title->c_str() );
++		xwm_log.infof( "window 0x%lx '%s'%s goes to the second display", pBest->xwayland().id,
++			pBest->title ? pBest->title->c_str() : "", pBest->bSecondaryCompanion ? " (companion)" : "" );
+ 		XMoveResizeWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id, 0, 0, nWidth, nHeight );
+ 		// It shares the X screen with the main window, so keep it out of the way of main display input.
+ 		XLowerWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id );
+@@ -6089,6 +6127,7 @@ map_win(xwayland_ctx_t* ctx, Window id, unsigned long sequence)
+ 	get_win_title( ctx, w, ctx->atoms.netWMNameAtom );
+ 	get_win_title( ctx, w, XA_WM_NAME );
+ 	get_win_icon( ctx, w );
++	w->bSecondaryCompanion = window_class_is_companion( ctx, w );
+ 
+ 	w->inputFocusMode = get_prop(ctx, w->xwayland().id, ctx->atoms.steamInputFocusAtom, 0);
+ 
+@@ -7467,6 +7506,20 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 			}
+ 		}
+ 	}
++	if (ev->atom == XA_WM_CLASS)
++	{
++		steamcompmgr_win_t *w = find_win(ctx, ev->window);
++
++		if (w)
++		{
++			const bool bCompanion = window_class_is_companion( ctx, w );
++			if ( bCompanion != w->bSecondaryCompanion )
++			{
++				w->bSecondaryCompanion = bCompanion;
++				MakeFocusDirty();
++			}
++		}
++	}
+ 	if (ev->atom == ctx->atoms.netWMIcon)
+ 	{
+ 		steamcompmgr_win_t *w = find_win(ctx, ev->window);
+diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
+index 9951393..1c6b31b 100644
+--- a/src/steamcompmgr_shared.hpp
++++ b/src/steamcompmgr_shared.hpp
+@@ -136,6 +136,8 @@ struct steamcompmgr_win_t {
+ 	bool bIsSteamWebHelperPid = false;
+ 	bool bIsVRWebHelperPid = false;
+ 	bool bIsDolphin = false; // File Manager
++	// WM_CLASS names it a DuoDeck bottom screen companion.
++	bool bSecondaryCompanion = false;
+ 
+ 	std::string pid_name;
+ 
