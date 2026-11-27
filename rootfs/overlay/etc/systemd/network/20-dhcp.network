@@ -1,5 +1,5 @@
 [Match]
-Type=wlan ether
+Type=ether
 
 [Network]
 DHCP=yes

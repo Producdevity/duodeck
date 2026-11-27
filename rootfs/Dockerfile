@@ -13,7 +13,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
  && pacman -Rdd --noconfirm $(pacman -Qq | grep -E '^(linux-aarch64|linux-firmware.*|mkinitcpio.*)$') \
  && pacman -Syu --noconfirm --needed --disable-sandbox \
       openssh iwd zram-generator linux-firmware-realtek mesa vulkan-panfrost \
-      inputplumber polkit python \
+      inputplumber polkit python networkmanager \
       pipewire pipewire-pulse pipewire-alsa wireplumber rtkit alsa-utils upower bluez bluez-utils \
       nss nspr libdrm libglvnd gtk3 libxss libxtst libxrandr libxcomposite libxdamage libxkbcommon libxkbcommon-x11 \
       alsa-lib libpulse libcups at-spi2-core libusb sdl2-compat sdl3 fontconfig freetype2 ttf-dejavu ttf-liberation \
@@ -44,8 +44,8 @@ COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
-RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
+RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
- && systemctl disable systemd-networkd-wait-online.service \
+ && systemctl disable systemd-networkd-wait-online.service NetworkManager-wait-online.service \
  && systemctl mask systemd-firstboot.service hibernate.target hybrid-sleep.target suspend-then-hibernate.target \
  && rm -f /etc/ssh/ssh_host_*
