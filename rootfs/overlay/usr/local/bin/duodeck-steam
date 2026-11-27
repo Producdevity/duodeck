@@ -68,6 +68,10 @@ xprop -root -spy GAMESCOPE_COLOR_NIGHT_MODE | while read -r line; do
     *) xprop -root -f GAMESCOPE_COLOR_MANAGEMENT_DISABLE 32c -set GAMESCOPE_COLOR_MANAGEMENT_DISABLE 1 ;;
   esac
 done >/dev/null 2>&1 &
+# The companion app on the second screen (see BOTTOM_SCREEN in session.conf); its launcher restarts it if it dies
+if [ "$BOTTOM_SCREEN" = 1 ] && [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -x /usr/bin/love ]; then
+  /usr/local/bin/duodeck-bottom-screen >>"$log" 2>&1 &
+fi
 # duodeck-steam-restart leaves this file and asks Steam to quit
 restart=/run/user/$(id -u)/duodeck-steam-restart
 # Steam leaves two 25 MB segments behind in /dev/shm each time it quits. /dev/shm is half the RAM, and once it is full

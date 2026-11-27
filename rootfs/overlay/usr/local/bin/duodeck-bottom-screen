@@ -1,0 +1,43 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the companion app (/usr/share/duodeck/bottom-screen) for the second screen and starts it again when it dies,
+# with a growing pause, and gives up after ten short runs in a row. Started by duodeck-steam when SECOND_SCREEN=1 and
+# BOTTOM_SCREEN=1 (/etc/duodeck/session.conf) and the session has a second screen.
+app=/usr/share/duodeck/bottom-screen
+parent=$PPID
+# Steam's library path would put its own libraries under the system LÖVE.
+unset LD_LIBRARY_PATH LD_PRELOAD
+export SDL_VIDEODRIVER=x11
+# WM_CLASS DuoDeckCompanion is what gamescope (patch 0008) reads to give this window the second screen. SDL3 takes the
+# class from SDL_APP_ID; SDL2 takes it from SDL_VIDEO_X11_WMCLASS.
+export SDL_APP_ID=DuoDeckCompanion SDL_VIDEO_X11_WMCLASS=DuoDeckCompanion
+# mangoapp's message queue key comes from a file named mangoapp in the working directory; there is none in /.
+cd / || exit 1
+child=
+# The app's focus watcher (xprop) and frame reader (luajit) are children of its own threads and outlive it until their
+# next output, and the frame reader would take frames from the overlay until then.
+cleanup() {
+  pkill -u "$(id -u)" -f '^xprop -root -spy GAMESCOPE_FOCUSED_APP$' 2>/dev/null
+  pkill -u "$(id -u)" -f '^luajit .*/fps\.lua' 2>/dev/null
+}
+trap '[ -n "$child" ] && { kill "$child" 2>/dev/null; wait "$child"; }; cleanup; exit 0' TERM INT
+short=0 pause=2
+while kill -0 "$parent" 2>/dev/null; do
+  start=$SECONDS
+  /usr/bin/love "$app" &
+  child=$!
+  wait "$child"
+  rc=$?
+  child=
+  cleanup
+  echo "duodeck-bottom-screen: exited rc=$rc after $((SECONDS - start)) s" >&2
+  if [ $((SECONDS - start)) -ge 30 ]; then
+    short=0 pause=2
+  else
+    short=$((short + 1))
+    [ "$short" -ge 10 ] && { echo "duodeck-bottom-screen: giving up" >&2; exit 1; }
+    pause=$((pause * 2 > 60 ? 60 : pause * 2))
+  fi
+  sleep "$pause" &
+  wait $!
+done

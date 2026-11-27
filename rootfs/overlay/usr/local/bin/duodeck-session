@@ -9,6 +9,8 @@ if [ "$SECOND_SCREEN" = 1 ] && [ -f /etc/duodeck/touch-panels ]; then
   while read -r output path; do
     case $output in '' | '#'* | "$MAIN_OUTPUT") continue ;; esac
     screens=(--secondary-output "$output" --secondary-touch "${path#platform-}")
+    # duodeck-steam starts the bottom-screen app only when there is a second screen for it
+    export DUODECK_SECOND_OUTPUT=$output
     break
   done </etc/duodeck/touch-panels
 fi
