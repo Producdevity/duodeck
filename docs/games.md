@@ -7,6 +7,15 @@ What was tried on the RG DS with a signed-in Steam. Anything not listed here is 
 Force **Proton 11.0 (ARM64)** in the game's properties under Compatibility. The games here were run that way.
 Valve's default for them, x86-64 Proton under FEX, is untested with DuoDeck's x86 system.
 
+Before every start of a Windows game with install scripts (most have the Visual C++ redistributable), Steam runs
+`iscriptevaluator.exe` through Proton. It starts Wine, finds every step already done in the prefix and exits. Steam
+keeps no record of that, so it happens each time. DuoDeck skips that run when the prefix's registry shows every step
+as done: `duodeck-steam` copies `/usr/lib/duodeck/proton/user_settings.py` into each Proton folder, and Proton loads
+it at start-up. A `user_settings.py` of your own is left alone. A new or changed step, or a kind of step the check
+does not know, still runs the evaluator. `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in `session.conf` turns the skip off.
+Balatro on 2026-11-27, from `RunGame` to the game's first frame: 49.5, 60.0 and 53.3 s before, 40.6, 36.8 and 35.3 s
+with the skip.
+
 ## Direct3D 11 games (DXVK-Sarek)
 
 The default for Windows games is WineD3D (`PROTON_USE_WINED3D=1` in `session.conf`). It runs Direct3D 9 but not 11

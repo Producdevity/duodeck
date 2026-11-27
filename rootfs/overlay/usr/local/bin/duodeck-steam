@@ -44,6 +44,22 @@ elif cmp -s "$black" "$movie"; then
   rm -f "$movie"
 fi
 export PATH=/usr/lib/duodeck/steam-shims:$PATH
+# Proton imports user_settings.py from its own folder. DuoDeck's skips Steam's install-script run before a game when
+# that has nothing left to do (see the file). Copied, because Steam's container runtime does not see /usr. A
+# user_settings.py of the user's own is left alone.
+proton_settings() {
+  local src=/usr/lib/duodeck/proton/user_settings.py lib dir dst
+  local libs='s/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' layer='"compatmanager_layer_name"[[:space:]]*"proton"'
+  { echo "$root"; sed -n "$libs" "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
+    sort -u | while IFS= read -r lib; do
+      for dir in "$lib"/steamapps/common/*/; do
+        grep -qs "$layer" "$dir/toolmanifest.vdf" && [ -f "$dir/proton" ] || continue
+        dst=$dir/user_settings.py
+        [ ! -e "$dst" ] || grep -qx '# duodeck-proton-user-settings' "$dst" || continue
+        cmp -s "$src" "$dst" || cp "$src" "$dst"
+      done
+    done
+}
 # On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps. Night mode is drawn by that
 # pass, so the pass is off only while Night mode is.
 xprop -root -spy GAMESCOPE_COLOR_NIGHT_MODE | while read -r line; do
@@ -59,6 +75,7 @@ while :; do
   rm -f "$restart"
   # Steam's shortcuts and collections are only edited while it is not running
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-ports-sync >>"$log" 2>&1
+  proton_settings
   echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words
   # shellcheck disable=SC2086
