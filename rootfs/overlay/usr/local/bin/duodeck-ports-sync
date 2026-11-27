@@ -1,0 +1,355 @@
+#!/usr/bin/python3 -I
+"""Makes Steam match the PortMaster ports in /roms/ports: one non-Steam shortcut per port launch script (and one
+for PortMaster), all in the "PortMaster" collection, with artwork made from each port's cover and screenshot.
+
+  duodeck-ports-sync [--if-steam-reachable] [--dry-run]
+
+Runs as the steam user while Steam runs with its debugging port on (CDP_PORT in /etc/duodeck/session.conf), and
+changes Steam through Steam's own SharedJSContext API, as the library UI does. Only shortcuts that start
+duodeck-port or duodeck-portmaster are added, changed or removed; other shortcuts and collections are left alone.
+--if-steam-reachable exits quietly when the debugging port is off."""
+import base64, hashlib, io, json, os, socket, struct, sys, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PORTS = Path("/roms/ports")
+PORT_EXE = "/usr/local/bin/duodeck-port"
+PM_EXE = "/usr/local/bin/duodeck-portmaster"
+COLLECTION = "PortMaster"
+STATE = Path.home() / ".local/share/duodeck/ports-sync.json"
+ART_VERSION = 1
+# Steam's custom artwork types: portrait capsule, hero, logo, wide capsule
+CAPSULE, HERO, LOGO, WIDE = 0, 1, 2, 3
+
+
+def session_port():
+    try:
+        for line in open("/etc/duodeck/session.conf"):
+            if line.startswith("CDP_PORT="):
+                return line.split("=", 1)[1].strip().strip('"')
+    except OSError:
+        pass
+    return ""
+
+
+class Steam:
+    """Just enough of the DevTools protocol to evaluate JavaScript in Steam's SharedJSContext."""
+
+    def __init__(self, port):
+        pages = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json" % port, timeout=10))
+        url = next((p["webSocketDebuggerUrl"] for p in pages
+                    if p.get("title") == "SharedJSContext" and "webSocketDebuggerUrl" in p), None)
+        if not url:
+            raise OSError("Steam has no SharedJSContext page")
+        u = urllib.parse.urlparse(url)
+        self.s = socket.create_connection((u.hostname, u.port), timeout=60)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (u.path, u.netloc, key)).encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            self.buf += self.s.recv(4096)
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise OSError(head.decode(errors="replace"))
+        self.next = 0
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise OSError("connection closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send(self, text):
+        data, mask = text.encode(), os.urandom(4)
+        n = len(data)
+        head = bytes([0x81, 0x80 | (n if n < 126 else 126 if n < 65536 else 127)])
+        if n >= 126:
+            head += struct.pack(">H" if n < 65536 else ">Q", n)
+        self.s.sendall(head + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(data)))
+
+    def _message(self):
+        data = b""
+        while True:
+            first, second = self._read(2)
+            n = second & 0x7f
+            if n >= 126:
+                n = struct.unpack(">H" if n == 126 else ">Q", self._read(2 if n == 126 else 8))[0]
+            payload = self._read(n)
+            if first & 0x0f in (0, 1):
+                data += payload
+                if first & 0x80:
+                    return json.loads(data)
+
+    def js(self, body, **args):
+        """Runs body as an async function with args as its JSON arguments and returns its JSON result."""
+        expr = "(async (a) => { %s })(%s).then(r => JSON.stringify(r === undefined ? null : r))" % (
+            body, json.dumps(args))
+        self.next += 1
+        self._send(json.dumps({"id": self.next, "method": "Runtime.evaluate",
+                               "params": {"expression": expr, "awaitPromise": True, "returnByValue": True}}))
+        while True:
+            m = self._message()
+            if m.get("id") == self.next:
+                break
+        result = m.get("result", {})
+        if "error" in m or "exceptionDetails" in result:
+            raise RuntimeError(json.dumps(m.get("error") or result["exceptionDetails"])[:500])
+        return json.loads(result["result"]["value"])
+
+
+def quote(path):
+    return '"%s"' % path.replace('"', '\\"')
+
+
+def first(directory, names):
+    if directory:
+        for name in names:
+            if (directory / name).is_file():
+                return directory / name
+    return None
+
+
+def find_ports():
+    """[{name, exe, args, start, cover, screenshot, logo}] for each launch script in /roms/ports, plus PortMaster."""
+    titles, dirs = {}, {}
+    for port_json in PORTS.glob("*/port.json"):
+        try:
+            data = json.loads(port_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for item in data.get("items") or []:
+            if isinstance(item, str) and item.endswith(".sh"):
+                titles[item] = (data.get("attr") or {}).get("title") or item[:-3]
+                dirs[item] = port_json.parent
+    images = {}
+    try:
+        for game in ET.parse(PORTS / "gamelist.xml").getroot().iter("game"):
+            path, image = game.findtext("path", ""), game.findtext("image", "")
+            if path and image:
+                images[Path(path).name] = PORTS / image
+    except (OSError, ET.ParseError):
+        pass
+    ports = []
+    for script in sorted(PORTS.glob("*.sh")):
+        if script.name == "PortMaster.sh":
+            continue
+        directory = dirs.get(script.name)
+        image = images.get(script.name)
+        cover = first(directory, ["cover.png", "cover.jpg"]) or (image if image and image.is_file() else None)
+        screenshot = first(directory, ["screenshot.png", "screenshot.jpg"])
+        ports.append({"name": titles.get(script.name, script.stem), "exe": PORT_EXE, "args": quote(str(script)),
+                      "start": str(PORTS), "cover": cover or screenshot, "screenshot": screenshot or cover,
+                      "logo": first(directory, ["logo.png"])})
+    pm = PORTS / "PortMaster"
+    shot = first(pm, ["screenshot.png"])
+    ports.append({"name": "PortMaster", "exe": PM_EXE, "args": "", "start": str(PORTS), "cover": shot,
+                  "screenshot": shot, "logo": None, "scene": first(pm, ["resources/background.png"])})
+    return ports
+
+
+def portmaster_art(path):
+    """PortMaster's own artwork, from the logo scene of its splash background: a ship at sea under a sky."""
+    from PIL import Image
+    bg = Image.open(path).convert("RGB")
+    if bg.size != (1280, 720):
+        return None
+    sky, sea = bg.getpixel((900, 100)), bg.getpixel((900, 700))
+    horizon = next(y for y in range(720) if bg.getpixel((900, y)) != sky)
+    box = (70, 355, 325, 645)
+    logo = bg.crop(box).convert("RGBA")
+    near = lambda p, c: sum(abs(a - b) for a, b in zip(p, c)) < 24
+    logo.putdata([(0, 0, 0, 0) if near(p, sky) or near(p, sea) else p for p in getattr(logo, "get_flattened_data", logo.getdata)()])
+
+    def scene(w, h, at, size):
+        img = Image.new("RGB", (w, h), sky)
+        img.paste(sea, (0, round(h * at), w, h))
+        if size:
+            scale = h * size / logo.height
+            mark = logo.resize((round(logo.width * scale), round(logo.height * scale)), Image.LANCZOS)
+            img.paste(mark, ((w - mark.width) // 2, round(h * at - (horizon - box[1]) * scale)), mark)
+        return img
+
+    return {CAPSULE: scene(600, 900, 0.56, 0.5), WIDE: scene(920, 430, 0.6, 0.8), HERO: scene(1920, 620, 0.62, 0),
+            LOGO: logo.crop(logo.getbbox()), "icon": scene(256, 256, 0.6, 0.85)}
+
+
+def art(port):
+    """{type: png bytes} made from the port's cover and screenshot, and an icon."""
+    from PIL import Image, ImageEnhance, ImageFilter
+
+    def load(path):
+        return Image.open(path).convert("RGB") if path else None
+
+    def fill(img, w, h):
+        scale = max(w / img.width, h / img.height)
+        img = img.resize((max(w, round(img.width * scale)), max(h, round(img.height * scale))), Image.LANCZOS)
+        x, y = (img.width - w) // 2, (img.height - h) // 2
+        return img.crop((x, y, x + w, y + h))
+
+    def capsule(img, w, h):
+        # The whole image on a blurred, darkened copy of itself, unless it already has about the right shape
+        if abs(img.width / img.height - w / h) < 0.04 * w / h:
+            return fill(img, w, h)
+        back = ImageEnhance.Brightness(fill(img, w, h).filter(ImageFilter.GaussianBlur(w / 30))).enhance(0.55)
+        scale = min(w / img.width, h / img.height)
+        front = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+        back.paste(front, ((w - front.width) // 2, (h - front.height) // 2))
+        return back
+
+    def png(img):
+        out = io.BytesIO()
+        img.save(out, "PNG", optimize=True)
+        return out.getvalue()
+
+    if port.get("scene"):
+        scene = portmaster_art(port["scene"])
+        if scene:
+            return {kind: png(img) for kind, img in scene.items()}
+    cover, shot = load(port["cover"]), load(port["screenshot"])
+    out = {}
+    if cover:
+        out[CAPSULE] = png(capsule(cover, 600, 900))
+        out[WIDE] = png(capsule(cover, 920, 430))
+        out["icon"] = png(fill(cover, 256, 256))
+    if shot:
+        out[HERO] = png(fill(shot, 1920, 620))
+    if port["logo"]:
+        out[LOGO] = Path(port["logo"]).read_bytes()
+    return out
+
+
+def fingerprint(port):
+    h = hashlib.sha256(str(ART_VERSION).encode())
+    for key in ("cover", "screenshot", "logo", "scene"):
+        if port.get(key):
+            st = Path(port[key]).stat()
+            h.update(("%s:%s:%d:%d" % (key, port[key], st.st_size, st.st_mtime_ns)).encode())
+    return h.hexdigest()
+
+
+JS_DETAILS = """
+const details = id => new Promise(resolve => {
+  const h = SteamClient.Apps.RegisterForAppDetails(id, d => { h.unregister(); resolve(d); });
+});
+const unquote = s => (s || '').replace(/^"|"$/g, '');
+"""
+
+JS_SHORTCUTS = JS_DETAILS + """
+const ours = new Set(a.exes), out = [];
+for (const app of appStore.allApps.filter(app => app.app_type === 1073741824)) {
+  const d = await details(app.appid);
+  if (ours.has(unquote(d.strShortcutExe)))
+    out.push({appid: app.appid, name: app.display_name, exe: unquote(d.strShortcutExe),
+              args: d.strShortcutLaunchOptions || '', start: unquote(d.strShortcutStartDir)});
+}
+return out;
+"""
+
+# AddShortcut takes the name from the executable's file name and ignores its other arguments
+JS_ADD = """
+const appid = await SteamClient.Apps.AddShortcut(a.name, a.exe, '', '');
+SteamClient.Apps.SetShortcutName(appid, a.name);
+SteamClient.Apps.SetShortcutStartDir(appid, '"' + a.start + '"');
+SteamClient.Apps.SetShortcutLaunchOptions(appid, a.args);
+return appid;
+"""
+
+JS_UPDATE = """
+SteamClient.Apps.SetShortcutName(a.appid, a.name);
+SteamClient.Apps.SetShortcutStartDir(a.appid, '"' + a.start + '"');
+SteamClient.Apps.SetShortcutLaunchOptions(a.appid, a.args);
+"""
+
+JS_ART = """
+if (a.data) await SteamClient.Apps.SetCustomArtworkForApp(a.appid, a.data, 'png', a.type);
+else await SteamClient.Apps.ClearCustomArtworkForApp(a.appid, a.type);
+"""
+
+JS_ICON = "SteamClient.Apps.SetShortcutIcon(a.appid, a.path);"
+
+# collectionStore.userCollections can throw for a while after Steam starts, so the stored collections are searched
+JS_COLLECTION = """
+let c = Array.from(collectionStore.collectionsFromStorage.values()).find(c => c.displayName === a.name);
+if (!c) {
+  c = collectionStore.NewUnsavedCollection(a.name, undefined, []);
+  await c.Save();
+}
+const apps = a.appids.map(id => appStore.GetAppOverviewByAppID(id)).filter(o => o && !c.apps.has(o.appid));
+if (apps.length) {
+  c.AsDragDropCollection().AddApps(apps);
+  await c.Save();
+}
+return {id: c.id, added: apps.length, size: c.apps.size};
+"""
+
+
+def main():
+    quiet = "--if-steam-reachable" in sys.argv
+    dry = "--dry-run" in sys.argv
+    port = os.environ.get("CDP_PORT") or session_port()
+    try:
+        if not port:
+            raise OSError("CDP_PORT is empty in /etc/duodeck/session.conf")
+        steam = Steam(port)
+    except OSError as e:
+        if quiet:
+            return 0
+        sys.exit("duodeck-ports-sync: Steam's debugging port is not reachable (%s)" % e)
+
+    wanted = find_ports()
+    have = steam.js(JS_SHORTCUTS, exes=[PORT_EXE, PM_EXE])
+    try:
+        state = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        state = {}
+    key = lambda s: (s["exe"], s["args"])
+    by_key = {key(s): s for s in have}
+    keep = set()
+    for p in wanted:
+        cur = by_key.get(key(p))
+        if cur is None:
+            print("add", p["name"])
+            if dry:
+                continue
+            appid = steam.js(JS_ADD, name=p["name"], exe=p["exe"], args=p["args"], start=p["start"])
+        else:
+            appid = cur["appid"]
+            if (cur["name"], cur["start"]) != (p["name"], p["start"]):
+                print("update", p["name"])
+                if not dry:
+                    steam.js(JS_UPDATE, appid=appid, name=p["name"], args=p["args"], start=p["start"])
+        keep.add(appid)
+        stamp = fingerprint(p)
+        if dry or state.get(str(appid)) == stamp:
+            continue
+        images = art(p)
+        for kind in (CAPSULE, HERO, LOGO, WIDE):
+            if kind in images:
+                steam.js(JS_ART, appid=appid, type=kind, data=base64.b64encode(images[kind]).decode())
+        if "icon" in images:
+            icon = STATE.parent / "icons" / ("%d.png" % appid)
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            icon.write_bytes(images["icon"])
+            steam.js(JS_ICON, appid=appid, path=str(icon))
+        print("artwork", p["name"])
+        state[str(appid)] = stamp
+    for s in have:
+        if s["appid"] not in keep:
+            print("remove", s["name"])
+            if not dry:
+                steam.js("SteamClient.Apps.RemoveShortcut(a.appid);", appid=s["appid"])
+                state.pop(str(s["appid"]), None)
+    if not dry:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps(state, indent=1))
+        r = steam.js(JS_COLLECTION, name=COLLECTION, appids=sorted(keep))
+        print("collection %s: %d added, %d apps" % (COLLECTION, r["added"], r["size"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
