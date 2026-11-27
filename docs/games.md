@@ -40,14 +40,14 @@ only alternating pairs say anything. What was tried, in pairs that alternate whi
 
 | Change | Result |
 |---|---|
-| Xalia off (`PROTON_USE_XALIA=0`), 8 pairs | First frame 35.0 to 32.1 s on average (3.0 s), faster in 7 of 8 pairs; system CPU time to the first frame 114 to 104 core-seconds, lower in 8 of 8. **Kept.** After the change, three starts took 30.2, 28.8 and 30.5 s. |
+| Xalia off (`PROTON_USE_XALIA=0`), 8 pairs | First frame 35.0 to 32.1 s on average (3.0 s), faster in 7 of 8 pairs; system CPU time to the first frame 114 to 104 core-seconds, lower in 8 of 8. Not kept: see below. |
 | Steam's web interface at idle CPU priority from `RunGame` until the game has a window, 8 pairs | 0.4 s faster on average, between 6.5 s faster and 5.3 s slower. No gain; not kept. |
 | `PRESSURE_VESSEL_VARIABLE_DIR` on tmpfs, `run -- true` alone, 3 runs | 1.8 s instead of 2.9 s per container start, but each start leaves a 300-420 MB runtime tree in RAM. Not kept. |
 | `PRESSURE_VESSEL_GC_RUNTIMES=0`, same test | 2.3 s instead of 2.9 s, but every start then leaves a 400 MB tree on the card. Not kept. |
 | `PRESSURE_VESSEL_GENERATE_LOCALES=0`, same test | No change. |
 
-Xalia lets a gamepad drive the windows of Windows launchers. DuoDeck's `user_settings.py` turns it off; set
-`PROTON_USE_XALIA=1` in a game's launch options (or in `session.conf`) to start it for that game.
+Xalia lets a gamepad drive the windows of Windows launchers, such as Hotline Miami's, so DuoDeck leaves it on. A game
+without a launcher window starts about 3 s sooner with `PROTON_USE_XALIA=0 %command%` as its launch options.
 
 ## Direct3D 11 games (DXVK-Sarek)
 
