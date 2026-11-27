@@ -7,10 +7,13 @@
 # This skips that run when every step is a "run process" step whose value is already set in the prefix's
 # system.reg. Anything else (a first launch, a new or changed step, another kind of step, a parse error) runs the
 # evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off.
+# It also stops Proton from starting Xalia, which lets a gamepad drive Windows launcher windows. During a start it used
+# more CPU than the game (4.8 against 2.9 core-seconds in Balatro). PROTON_USE_XALIA=1 in the environment or in a
+# game's launch options turns it back on.
 import os
 import sys
 
-user_settings = {}
+user_settings = {"PROTON_USE_XALIA": "0"}
 
 
 def _tokens(text):

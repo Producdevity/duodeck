@@ -16,6 +16,39 @@ does not know, still runs the evaluator. `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in 
 Balatro on 2026-11-27, from `RunGame` to the game's first frame: 49.5, 60.0 and 53.3 s before, 40.6, 36.8 and 35.3 s
 with the skip.
 
+## Where the start of a Windows game goes
+
+Balatro on 2026-11-27, `RunGame` to the first frame, 29 s when the file caches are warm. Seconds after `RunGame`:
+
+| Time | What happens | CPU of the 4 cores |
+|---|---|---|
+| 0-5 | Steam's launch tasks; the container for the install-script evaluator (pressure-vessel builds its runtime tree) | 70 % |
+| 5-8 | Evaluator (skipped, see above); Steam finishes its launch tasks | 86 % |
+| 8-13 | The container for the game | 81 % |
+| 13-15 | Proton's script, up to `wine steam.exe` | 39 % |
+| 15-21 | `wineserver`, `wineboot`, `services.exe`, `explorer.exe`, `rpcss.exe`, Xalia | 58 % |
+| 21-28 | `Balatro.exe` to its window | 95 % |
+| 28-29 | Window to first frame | 83 % |
+
+Steam's web interface (`steamwebhelper`) uses 5-7 core-seconds in every step except 13-15, and the container, Wine
+and the game compete with it for the 4 cores. With the interface frozen the evaluator's
+container ran 3.8 s instead of 8.3 s. With cold file caches (`drop_caches`) the start took 46.7 s instead of about 37 s
+at the time.
+
+Runs of the same setup differ by 5-10 s and drifted down by about 8 s over an hour of back-to-back starts, so
+only alternating pairs say anything. What was tried, in pairs that alternate which side goes first:
+
+| Change | Result |
+|---|---|
+| Xalia off (`PROTON_USE_XALIA=0`), 8 pairs | First frame 35.0 to 32.1 s on average (3.0 s), faster in 7 of 8 pairs; system CPU time to the first frame 114 to 104 core-seconds, lower in 8 of 8. **Kept.** After the change, three starts took 30.2, 28.8 and 30.5 s. |
+| Steam's web interface at idle CPU priority from `RunGame` until the game has a window, 8 pairs | 0.4 s faster on average, between 6.5 s faster and 5.3 s slower. No gain; not kept. |
+| `PRESSURE_VESSEL_VARIABLE_DIR` on tmpfs, `run -- true` alone, 3 runs | 1.8 s instead of 2.9 s per container start, but each start leaves a 300-420 MB runtime tree in RAM. Not kept. |
+| `PRESSURE_VESSEL_GC_RUNTIMES=0`, same test | 2.3 s instead of 2.9 s, but every start then leaves a 400 MB tree on the card. Not kept. |
+| `PRESSURE_VESSEL_GENERATE_LOCALES=0`, same test | No change. |
+
+Xalia lets a gamepad drive the windows of Windows launchers. DuoDeck's `user_settings.py` turns it off; set
+`PROTON_USE_XALIA=1` in a game's launch options (or in `session.conf`) to start it for that game.
+
 ## Direct3D 11 games (DXVK-Sarek)
 
 The default for Windows games is WineD3D (`PROTON_USE_WINED3D=1` in `session.conf`). It runs Direct3D 9 but not 11
