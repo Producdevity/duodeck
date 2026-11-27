@@ -85,10 +85,12 @@ while :; do
   verify=()
   echo "== $(date -u +%FT%TZ) steam exited rc=$rc" >>"$log"
   [ "$rc" = 42 ] || [ -e "$restart" ] && continue
-  # Steam sometimes segfaults in SDL's joystick scan while it starts. Restarting it here instead of the whole session
-  # skips gamescope's restart, and -noverifyfiles skips the checksum pass over all of Steam's executables (26 s) that
-  # follows a crash; the start before it checked their sizes. A third crash within ten minutes ends the session,
-  # and the next start then checks everything. SIGTERM is not a crash: duodeck-session-stop sends it.
+  # Steam segfaulted in about 2 % of starts in SDL's joystick scan, while hid-steam changed /dev/input under it (no
+  # longer loaded, see /etc/modprobe.d/duodeck-hid-steam.conf). For any other crash, restarting Steam here instead of
+  # the whole session skips gamescope's restart, and -noverifyfiles skips the checksum pass over all of Steam's
+  # executables (26 s) that follows a crash; the start before it checked their sizes. A third crash within ten
+  # minutes ends the session, and the next start then checks everything. SIGTERM is not a crash: duodeck-session-stop
+  # sends it.
   case $rc in
     132 | 134 | 135 | 136 | 139) # SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV
       now=$(date +%s)

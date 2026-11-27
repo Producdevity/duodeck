@@ -25,7 +25,9 @@ Each panel has its own Goodix touchscreen (`0416:038f`), on I2C buses `fe5c0000`
 The built-in controls are several kernel input devices: `adc-joystick` (both sticks), `gpio-keys-control`
 (buttons), `adc-keys-home`, `adc-keys-play`, `gpio-keys-volume`, `rk805 pwrkey`, a lid sensor
 (`gpio-keys-hall`) and `pwm-vibrator`. ROCKNIX merges them through InputPlumber into one virtual
-DualSense.
+DualSense. DuoDeck merges them into a virtual Steam Deck controller instead, a USB device on `vhci_hcd` that Steam
+reads through hidraw. `hid-generic` drives it: `hid-steam` is blacklisted, because it removed and re-added its evdev
+nodes each time Steam opened or closed the hidraw node, and Steam's joystick scan crashed now and then on that.
 
 ## Other hardware
 
