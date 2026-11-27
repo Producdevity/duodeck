@@ -36,6 +36,8 @@ COPY overlay/ /
 # x86 userspace for Steam's FEX tool, and the list of the Arch packages (with versions and licences) inside it
 COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
+# DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
+COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service \
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
  && systemctl disable systemd-networkd-wait-online.service \

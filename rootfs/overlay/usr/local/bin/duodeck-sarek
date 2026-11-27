@@ -1,0 +1,73 @@
+#!/bin/bash
+# Runs a Windows game under Proton with DXVK-Sarek instead of WineD3D. Steam launch option:  duodeck-sarek %command%
+# Proton copies its DXVK files into the game's prefix from a fixed place inside its own folder, so this builds a copy of
+# Proton's folder from symlinks, with Sarek's d3d9, d3d11 and dxgi in that place, and starts the game through it.
+# Proton's folder and the game's folder are not touched. The copy is rebuilt when Proton or Sarek changes.
+# Sarek comes with the image, in /usr/share/duodeck/dxvk-sarek.
+sarek=${DUODECK_SAREK_DIR:-/usr/share/duodeck/dxvk-sarek}
+steam=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}
+args=("$@") idx=
+for i in "${!args[@]}"; do
+  case ${args[i]} in
+    */proton) [ -f "${args[i]%/proton}/toolmanifest.vdf" ] && { idx=$i; break; } ;;
+  esac
+done
+[ -n "$idx" ] || { echo "duodeck-sarek: expected Steam's command for a game run by Proton: $*" >&2; exit 1; }
+[ -f "$sarek/arm64ec/dxgi.dll" ] || { echo "duodeck-sarek: no Sarek in $sarek" >&2; exit 1; }
+real=${args[idx]%/proton}
+root=$steam/duodeck-sarek
+farm=$root/${real##*/}
+
+# DXVK-Sarek directory in Sarek's tree -> directory of Proton's DXVK copy
+declare -A arch=([arm64ec]=aarch64-windows [x32]=i386-windows [x64]=x86_64-windows)
+stamp=$({ echo "$real"; cat "$real/version"; stat -c '%Y %s' "$real/proton"; stat -c '%n %Y %s' "$sarek"/*/*.dll; } | cksum)
+
+link_all() { # dir-in-proton dir-in-farm [name to leave out]
+  local f
+  for f in "$1"/* "$1"/.[!.]*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ "${f##*/}" = "$3" ] || ln -s "$f" "$2/"
+  done
+}
+
+build() {
+  local tmp=$root/.build.$$ d a f
+  rm -rf "$tmp"
+  mkdir -p "$tmp/files/lib/wine/dxvk" || return 1
+  link_all "$real" "$tmp" files
+  link_all "$real/files" "$tmp/files" lib
+  mkdir -p "$tmp/files/lib" && link_all "$real/files/lib" "$tmp/files/lib" wine
+  link_all "$real/files/lib/wine" "$tmp/files/lib/wine" dxvk
+  for d in "$real"/files/lib/wine/dxvk/*; do
+    if [ -d "$d" ]; then
+      mkdir -p "$tmp/files/lib/wine/dxvk/${d##*/}"
+      link_all "$d" "$tmp/files/lib/wine/dxvk/${d##*/}"
+    else
+      ln -s "$d" "$tmp/files/lib/wine/dxvk/"
+    fi
+  done
+  for a in "${!arch[@]}"; do
+    d=$tmp/files/lib/wine/dxvk/${arch[$a]}
+    [ -d "$d" ] || continue
+    for f in d3d9 d3d11 dxgi; do
+      # a real file, not a link: the container runtime would not see /usr
+      rm -f "$d/$f.dll" && cp "$sarek/$a/$f.dll" "$d/$f.dll" || return 1
+    done
+  done
+  echo "$stamp" > "$tmp/.sarek-stamp"
+  if [ -d "$farm" ]; then mv "$farm" "$root/.old.$$" && rm -rf "$root/.old.$$"; fi
+  mv "$tmp" "$farm"
+}
+
+if [ "$(cat "$farm/.sarek-stamp" 2>/dev/null)" != "$stamp" ]; then
+  mkdir -p "$root" && build || { rm -rf "$root"/.build.$$; echo "duodeck-sarek: could not build $farm" >&2; exit 1; }
+fi
+
+args[idx]=$farm/proton
+export PROTON_USE_WINED3D=0
+# Sarek's 32-bit build crashes as soon as it writes a log message, and PROTON_LOG=1 would turn DXVK logging on
+export DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-none}
+# Make sure Steam's container runtime sees the copy
+export STEAM_COMPAT_TOOL_PATHS=${STEAM_COMPAT_TOOL_PATHS:+$STEAM_COMPAT_TOOL_PATHS:}$farm
+export STEAM_COMPAT_MOUNTS=${STEAM_COMPAT_MOUNTS:+$STEAM_COMPAT_MOUNTS:}$farm
+exec "${args[@]}"

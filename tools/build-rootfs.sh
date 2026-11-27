@@ -15,8 +15,11 @@ for name in gamescope gtk2 mangohud; do
   cp "$file" "$packages/"
 done
 [ -f out/fex-rootfs/fex-mesa.sqfs ] || { echo "run tools/build-fex-rootfs.sh first"; exit 1; }
+for arch in x64 x32 arm64ec; do
+  [ -f out/d3dtest/sarek/$arch/dxgi.dll ] || { echo "run tools/build-d3dtests.sh first (out/d3dtest/sarek/$arch is missing)"; exit 1; }
+done
 docker build --platform linux/arm64 --build-arg BASE="$base" --build-context packages="$packages" \
-  --build-context fexroot=out/fex-rootfs -t duodeck-rootfs rootfs
+  --build-context fexroot=out/fex-rootfs --build-context sarek=out/d3dtest/sarek -t duodeck-rootfs rootfs
 rm -rf "$packages"
 id=$(docker create --platform linux/arm64 duodeck-rootfs /bin/true)
 trap 'docker rm -f "$id" >/dev/null' EXIT

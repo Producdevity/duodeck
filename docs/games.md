@@ -7,6 +7,52 @@ What was tried on the RG DS with a signed-in Steam. Anything not listed here is 
 Force **Proton 11.0 (ARM64)** in the game's properties under Compatibility. The games here were run that way.
 Valve's default for them, x86-64 Proton under FEX, is untested with DuoDeck's x86 system.
 
+## Direct3D 11 games (DXVK-Sarek)
+
+The default for Windows games is WineD3D (`PROTON_USE_WINED3D=1` in `session.conf`). It runs Direct3D 9 but not 11
+on this GPU: in the test program `CreateVertexShader` fails (`docs/panvk-dxvk.md`). A game can opt into DXVK-Sarek
+1.14.1 instead, which ran Direct3D 9 and 11 there. Keep **Proton 11.0 (ARM64)** selected and set the launch options to
+
+```
+duodeck-sarek %command%
+```
+
+`duodeck-sarek` does three things:
+
+- Proton copies its DXVK files into a game's prefix from a fixed folder inside its own install. The wrapper builds a
+  copy of Proton's folder out of symlinks in `~/.local/share/Steam/duodeck-sarek/`, with Sarek's `d3d9`, `d3d11` and
+  `dxgi` in that folder, and points the launch command at it. Proton's folder and the game's folder are not changed.
+  The copy is rebuilt when Proton or Sarek changes, so a Proton update is picked up on the next start.
+- It sets `PROTON_USE_WINED3D=0`, overriding the session's value.
+- It sets `DXVK_LOG_LEVEL=none` unless you set it: the 32-bit Sarek build crashed at its first log message
+  (`DXVK_LOG_LEVEL=info`, also with `PROTON_LOG=1`, which turns DXVK logging on). Set `DXVK_LOG_LEVEL=info` for
+  64-bit games to get DXVK logs (`DXVK_LOG_PATH=<folder>`).
+
+Proton then sets the prefix up itself: the next start copies Sarek into it, and without the launch option the next start
+copies WineD3D back. Sarek is shipped in the image, in `/usr/share/duodeck/dxvk-sarek` (34 MB, built by
+`tools/build-d3dtests.sh`). Proton's x64 and ARM64EC games get Sarek's ARM64EC build, 32-bit games its i686 build.
+
+Tested on 2026-11-26 with the d3d9test and d3d11test programs (`tools/d3dtest`), 12 s each, one prefix switched between
+the two settings, while other work ran on the device, so the frame rates are only a rough guide:
+
+| | Without the option (WineD3D) | `duodeck-sarek` |
+|---|---|---|
+| D3D11, x64 program | fails at `CreateVertexShader` | runs, 38.8 fps, DXVK log `DXVK-Sarek: v1.14.1`, `Mali-G52 r1 MC1` |
+| D3D11, ARM64EC program | not run | runs, 44.6 fps |
+| D3D11, x64 program, started through Steam's container runtime | not run | runs, 44.0 fps |
+| D3D9, x64 program | 43.6 fps | 37.1 fps |
+| D3D9, 32-bit program | 54.0 fps | 41.6 fps |
+| GPU faults in `dmesg` | none | none |
+
+Limits:
+
+- Direct3D 10 is untested: Proton's own `d3d10core.dll` stays in place, because the Sarek build has no D3D10 part.
+- The test programs are not games. Shader-compile stutter and Sarek's missing features (geometry shaders, transform
+  feedback) are not covered; see `docs/panvk-dxvk.md`.
+- Launchers that Proton drives with its gamepad helper (xalia) need a DXGI display, which Sarek's `dxgi.dll` should
+  provide; this was not checked.
+- No game was started through Steam with this option; the wrapper was run with Steam's command line by hand.
+
 ## Linux games (x86)
 
 Steam runs them under its FEX tool. The tool needs an x86 system, which DuoDeck builds from Arch Linux packages
