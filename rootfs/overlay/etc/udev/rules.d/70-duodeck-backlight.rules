@@ -1,0 +1,3 @@
+# Steam's brightness slider writes backlight0 as the session user. The second panel follows it.
+SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
+SUBSYSTEM=="backlight", KERNEL=="backlight0", ACTION=="change", RUN+="/bin/sh -c 'cat /sys%p/brightness >/sys/class/backlight/backlight1/brightness'"
