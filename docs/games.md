@@ -176,6 +176,35 @@ new install's defaults, and its tutorial dimmed the screen.
 The frame rate depends on Balatro's own graphics settings, not on how it runs. With bloom 2 and CRT 100 it is
 about 36 fps; with a new install's defaults (bloom 1, CRT 70) the native version held 60 fps.
 
+## GPU clock, memory clock and composition
+
+Balatro's menu (35.5 fps, Proton 11.0 ARM64) is limited by the GPU core, not by clocking, memory or composition.
+Measured on 2026-11-27 at the main menu, 60 s runs:
+
+- **GPU governor.** `simple_ondemand` (the default, 200-800 MHz) sits at 800 MHz for 100 % of 10 Hz samples while a
+  game runs, so `performance` changes nothing: 35.4-35.6 fps with `performance`, 35.4-35.7 with `simple_ondemand`
+  (3 alternating runs each). The GPU idles at 200 MHz when nothing draws (Hotline Miami's launcher: 100 % of samples).
+  The kernel has no `upthreshold` or `downdifferential` files, so there is nothing to tune; DuoDeck ships no governor
+  setting.
+- **The game is GPU-bound at the top clock.** Balatro's fragment queue is busy 97.3 % of the time. Capping the GPU
+  clock gives 13.3 fps at 300 MHz, 17.7 at 400, 30.9 at 600, 33.3 at 700 and 35.5 at 800: the frame rate follows the
+  clock closely (600 and 700 MHz ran 5-14 % faster than a straight line, unexplained). The only way to more frames here is less work per frame (Balatro's bloom and CRT settings), not a clock
+  setting.
+- **DDR.** The DDR clock is 920 MHz (`clk_scmi_ddr`, owned by firmware over SCMI) and never changes: 921 M DFI cycles
+  per second idle and in every run. The kernel has no rk3568 DMC driver (`CONFIG_ARM_RK3399_DMC_DEVFREQ` binds only
+  rk3399) and the device tree has no dmc node, so userspace has no way to change it. The traffic is low: about
+  1.1 GiB/s in the menu (`perf stat -a -e rockchip_ddr/read-bytes/,rockchip_ddr/write-bytes/`), most of it Steam,
+  gamescope and the companion; Balatro itself adds about 15 MiB per frame. The traffic is about 16 % of the peak of a 32-bit bus at this clock (the bus width was not read), and the frame rate
+  follows the GPU clock, so memory bandwidth does not look like the limit.
+- **Heat.** Over 8 minutes at the menu the GPU and CPU temperatures rose from 65 to 69.4 °C and the frame rate
+  slid from 35.35 fps in the first minute to 35.06 in the last. Both zones start throttling at 70 °C and
+  neither `cooling_device` left state 0 in 8 minutes; longer sessions were not measured.
+- **Composition.** At the menu the main screen scans out Balatro's buffer directly (one plane, Cluster1, AFBC);
+  gamescope does no GPU work. The companion on the bottom screen uses about 1.6 % of GPU time.
+- **Not measured.** Power: the device was on the charger with a full battery, and the battery current reading
+  (6-8 mA) does not show the load. Hotline Miami's menu: its launcher needs Start, and the Proton variant that
+  reaches the menu needs a compatibility-tool change.
+
 ## Steam's screensaver
 
 Steam shows its screensaver over a running game after five minutes without input. Touch input resets that timer.
