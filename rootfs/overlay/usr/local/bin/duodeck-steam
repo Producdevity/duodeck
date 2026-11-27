@@ -70,9 +70,23 @@ xprop -root -spy GAMESCOPE_COLOR_NIGHT_MODE | while read -r line; do
 done >/dev/null 2>&1 &
 # duodeck-steam-restart leaves this file and asks Steam to quit
 restart=/run/user/$(id -u)/duodeck-steam-restart
+# Steam leaves two 25 MB segments behind in /dev/shm each time it quits. /dev/shm is half the RAM, and once it is full
+# Steam dies with SIGBUS on its next segment, so about 20 Steam restarts in one session ended it. duodeck-session-prep
+# empties /dev/shm before a session; between Steam starts, segments that no process has open or mapped go.
+shm_clean() {
+  local f open
+  open=$({
+    cat /proc/[0-9]*/maps
+    find /proc/[0-9]*/fd -lname '/dev/shm/*' -printf '%l\n'
+  } 2>/dev/null | grep -o '/dev/shm/[^ ]*' | sort -u)
+  for f in /dev/shm/u"$(id -u)"-Shm_*; do
+    [ -f "$f" ] && ! grep -qxF "$f" <<<"$open" && rm -f "$f"
+  done
+}
 verify=()
 while :; do
   rm -f "$restart"
+  shm_clean
   # Steam's shortcuts and collections are only edited while it is not running
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-ports-sync >>"$log" 2>&1
   proton_settings
