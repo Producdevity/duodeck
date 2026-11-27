@@ -108,6 +108,31 @@ FEX can also pass OpenGL calls to the handheld's native driver. Launch option
 `STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns that on. In this menu it gained 1-3 fps, so DuoDeck leaves
 it off.
 
+## FEX's code cache
+
+Proton 11.0 (ARM64) runs a game's x86 code through FEX and keeps what FEX translates between starts: Proton turns
+FEX's disk cache on, and FEX stores it in `steamapps/shadercache/<appid>/fex-emu/DiskCache/`. One file per game,
+FEX version and FEX setting combination, at most 1 GiB each; folders from older FEX versions are removed when a game
+starts. Balatro's is 102 MB after many runs, 17 MB after one start from empty.
+
+Balatro on 2026-11-27, three to five runs each:
+
+| | No cache (`FEX_DISKCACHE=0`) | Empty cache | Cache from earlier runs |
+|---|---|---|---|
+| Translation time to first frame | 3.4-4.6 s | 4.0 s | 0.6-0.9 s |
+| Game CPU to first frame | 6.1-7.2 s | 8.1-8.3 s | 3.9-4.4 s |
+| Translation time, first minute | 10.6-12.2 s | 6.3-6.5 s | 2.4-3.1 s |
+| `RunGame` to first frame | 38-48 s | 39-42 s | 32-51 s |
+| Main menu | 34-36 fps | 36 fps | 35-36 fps |
+
+The time to the first frame does not change: most of it passes before the game's process starts (Steam, the
+container, Wine), and the game is not waiting on translation after that.
+
+Linux games run under Steam's FEX tool, an older FEX without this disk cache. Its experimental code cache
+(`FEX_ENABLECODECACHINGWIP=1`) compiled the container's tools ahead of time in a Hotline Miami test but not the game,
+and made no measurable difference to the start; DuoDeck leaves it off. Turning off FEX's x86 memory ordering
+(`FEX_TSOENABLED=0`) saved Balatro 4-6 % CPU in the menu with no gain in frame rate; DuoDeck leaves it on.
+
 ## LÖVE games (Balatro)
 
 A LÖVE game for Windows is one `.exe` with the game data appended. DuoDeck can run that data with Arch's own
