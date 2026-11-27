@@ -1,0 +1,24 @@
+#!/bin/bash
+# Runs PortMaster in the Steam session (Steam shortcut target). The first start downloads PortMaster's latest release
+# from its GitHub page into /roms/ports, where PortMaster's own scripts look for it. Afterwards duodeck-ports-sync
+# brings Steam's PortMaster shortcuts up to date.
+ports=/roms/ports
+pm=$ports/PortMaster
+url=https://github.com/PortsMaster/PortMaster-GUI/releases/latest/download/PortMaster.zip
+unset LD_PRELOAD LD_LIBRARY_PATH
+export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N PM_CUR_TTY=/dev/null
+if [ ! -f "$pm/PortMaster.sh" ]; then
+  tmp=$(mktemp -d "$ports/.portmaster.XXXXXX") || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL --retry 3 -o "$tmp/PortMaster.zip" "$url" && curl -fsSL --retry 3 -o "$tmp/PortMaster.zip.md5" "$url.md5" &&
+    [ "$(md5sum <"$tmp/PortMaster.zip" | cut -d' ' -f1)" = "$(cut -d' ' -f1 <"$tmp/PortMaster.zip.md5")" ] &&
+    unzip -q "$tmp/PortMaster.zip" -d "$tmp" && [ -f "$tmp/PortMaster/PortMaster.sh" ] && chmod -R +x "$tmp/PortMaster" &&
+    mv "$tmp/PortMaster" "$pm" || { echo "duodeck-portmaster: could not install PortMaster from $url" >&2; exit 1; }
+fi
+# PortMaster picks these up by CFW_NAME (OS_NAME in /etc/os-release). Copied on every start, as updates replace files.
+cp -f /usr/lib/duodeck/portmaster/mod_DuoDeck.txt /usr/lib/duodeck/portmaster/libgl_DuoDeck.txt "$pm/"
+cd "$pm" || exit 1
+bash ./PortMaster.sh
+rc=$?
+/usr/local/bin/duodeck-ports-sync --if-steam-reachable
+exit $rc

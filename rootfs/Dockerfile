@@ -20,6 +20,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       libxcursor libxi libxinerama libxshmfence libxxf86vm curl dbus openal libva libibus libpipewire libxcb libnm \
       libsecret gdk-pixbuf2 pango cairo libpng libjpeg-turbo libvdpau libsm libice unzip zstd bubblewrap \
       xorg-xwayland xorg-xprop lsof which love \
+      sdl2_ttf sdl2_image sdl2_mixer squashfuse python-pillow \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, and MangoHud for Steam's
 # performance overlay. A repository update must not replace the patched gamescope.
@@ -30,6 +31,10 @@ RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
 # The tarball ships accounts with well-known passwords. Login is by SSH key only.
 RUN userdel -r alarm && usermod -p '!' root
 RUN useradd -m -G video,input,render,audio steam && usermod -p '!' steam
+# PortMaster and its ports (docs/portmaster.md): ports look for PortMaster in /roms/ports, and PortMaster picks its
+# DuoDeck files by OS_NAME. /etc/os-release is a link no package owns, so the file replacing it stays.
+RUN install -d -o steam -g steam /roms /roms/ports \
+ && { cat /usr/lib/os-release; echo 'OS_NAME="DuoDeck"'; } >/etc/os-release.new && mv -f /etc/os-release.new /etc/os-release
 RUN sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && echo LANG=en_US.UTF-8 > /etc/locale.conf && ln -sf /usr/share/zoneinfo/UTC /etc/localtime
 COPY overlay/ /

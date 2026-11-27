@@ -1,0 +1,30 @@
+#!/bin/bash
+# Runs a PortMaster port's launch script in the Steam session. duodeck-ports-sync makes Steam shortcuts that run
+#   duodeck-port "/roms/ports/<Port>.sh"
+# Ports run as the steam user without sudo: port-shims mounts their runtime images with squashfuse, and
+# PM_CAN_MOUNT=N makes PortMaster's bind_directories use symlinks instead of bind mounts.
+script=$1
+[ -f "$script" ] || { echo "duodeck-port: no launch script: $script" >&2; exit 1; }
+shift
+unset LD_PRELOAD LD_LIBRARY_PATH
+export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
+DUODECK_PORT_MOUNTS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.XXXXXX") || exit 1
+export DUODECK_PORT_MOUNTS
+# squashfuse daemons that a port leaves mounted would keep Steam's reaper, and so the game, running
+cleanup() {
+  [ -n "$child" ] && kill -TERM "$child" 2>/dev/null && wait "$child"
+  awk -F '\t' '{ print $2 }' "$DUODECK_PORT_MOUNTS" | sort -u | while read -r dir; do
+    grep -q " $dir fuse.squashfuse " /proc/self/mounts && fusermount -u "$dir"
+  done
+  rm -f "$DUODECK_PORT_MOUNTS"
+}
+child=
+trap 'cleanup; exit 143' TERM INT HUP
+cd "$(dirname "$script")" || exit 1
+bash "$script" "$@" &
+child=$!
+wait "$child"
+rc=$?
+child=
+cleanup
+exit $rc

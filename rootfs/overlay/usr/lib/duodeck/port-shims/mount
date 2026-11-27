@@ -1,0 +1,22 @@
+#!/bin/bash
+# PortMaster ports mount their runtime squashfs images with "$ESUDO mount <image> <dir>". Here ports run as the
+# steam user without sudo, so a squashfs image is mounted with squashfuse instead and recorded for the umount shim
+# and for duodeck-port's cleanup. Everything else goes to the real mount.
+pos=()
+for ((i = 1; i <= $#; i++)); do
+  case ${!i} in
+    -t | -o) i=$((i + 1)) ;;
+    -*) ;;
+    *) pos+=("${!i}") ;;
+  esac
+done
+if [ ${#pos[@]} = 2 ] && [ -f "${pos[0]}" ] && [ "$(head -c 4 "${pos[0]}")" = hsqs ]; then
+  image=$(realpath "${pos[0]}") dir=$(realpath -m "${pos[1]}")
+  [ -d "$dir" ] || mkdir -p "$dir" || exit 32
+  # A mount left from an earlier run would otherwise be stacked under the new one
+  grep -q " $dir fuse.squashfuse " /proc/self/mounts && fusermount -u "$dir"
+  squashfuse "$image" "$dir" || exit 32
+  echo "$image	$dir" >>"${DUODECK_PORT_MOUNTS:-/dev/null}"
+  exit 0
+fi
+exec /usr/bin/mount "$@"

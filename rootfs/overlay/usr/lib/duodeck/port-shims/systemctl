@@ -1,0 +1,4 @@
+#!/bin/bash
+# PortMaster's pm_finish restarts ArkOS's oga_events service in the background. Asked by the steam user, systemctl
+# would wait for a password on the console and keep the game running in Steam, so it may not ask.
+exec /usr/bin/systemctl --no-ask-password "$@"

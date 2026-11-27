@@ -1,0 +1,14 @@
+#!/bin/bash
+# Counterpart of the mount shim: unmounts a squashfuse mount given its directory or its image.
+target=${!#}
+if [ $# -ge 1 ] && [ -n "$target" ]; then
+  path=$(realpath -m "$target")
+  if [ -f "$path" ] && [ -f "${DUODECK_PORT_MOUNTS:-}" ]; then
+    dir=$(awk -F '\t' -v image="$path" '$1 == image { dir = $2 } END { print dir }' "$DUODECK_PORT_MOUNTS")
+    [ -n "$dir" ] && path=$dir
+  fi
+  if grep -q " $path fuse.squashfuse " /proc/self/mounts; then
+    exec fusermount -u "$path"
+  fi
+fi
+exec /usr/bin/umount "$@"

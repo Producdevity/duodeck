@@ -1,0 +1,14 @@
+#!/bin/bash
+#
+# SPDX-License-Identifier: MIT
+#
+# DuoDeck's libgl file, after PortMaster's libgl_ROCKNIX.txt. Ports get Mesa's own OpenGL through gamescope's
+# Xwayland, so gl4es is not set up: its default output here (LIBGL_FB=4, GBM) needs the DRM device gamescope holds.
+#
+# NOTE: This script uses $PWD to setup the libs directory!
+
+if [ -d "$PWD/libs.$DEVICE_ARCH" ]; then
+  export LD_LIBRARY_PATH="$PWD/libs.$DEVICE_ARCH:$LD_LIBRARY_PATH"
+elif [ -d "$PWD/libs" ]; then
+  export LD_LIBRARY_PATH="$PWD/libs:$LD_LIBRARY_PATH"
+fi

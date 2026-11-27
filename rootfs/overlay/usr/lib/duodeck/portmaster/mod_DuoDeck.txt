@@ -1,0 +1,44 @@
+#!/bin/bash
+#
+# SPDX-License-Identifier: MIT
+#
+# DuoDeck's PortMaster module, after PortMaster's mod_knulli.txt. duodeck-portmaster copies it into PortMaster's
+# folder. Ports run in Steam's gamescope session (Xwayland, 640x480) as the steam user, without sudo.
+
+# The steam user cannot write to the console, and gamescope covers it anyway
+CUR_TTY="/dev/null"
+
+PORT_32BIT="${PORT_32BIT:-"N"}"
+
+# Use for Godot 2
+GODOT2_OPTS="-r ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
+
+# Use for Godot 3+
+GODOT_OPTS="--resolution ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
+
+pm_platform_helper() {
+    pm_message_close
+
+    if [ -e "$PM_PIPE" ]; then
+        PortMasterDialogExit
+    fi
+}
+
+# PortMaster's get_controls does not know DuoDeck's controllers, so it puts its whole gamecontrollerdb.txt (over 400 KiB)
+# into sdl_controllerconfig, and ports export that as SDL_GAMECONTROLLERCONFIG. Linux refuses to start a program with
+# an environment string over 128 KiB ("Argument list too long"). Keep the mappings of the connected controllers, which
+# in the Steam session include Steam's virtual controller.
+eval "duodeck_get_controls() $(declare -f get_controls | tail -n +2)"
+get_controls() {
+    duodeck_get_controls "$@"
+    local id bus vendor product version guids=""
+    for id in /sys/class/input/js*/device/id; do
+        [ -d "$id" ] || continue
+        read -r bus <"$id/bustype"; read -r vendor <"$id/vendor"
+        read -r product <"$id/product"; read -r version <"$id/version"
+        guids="$guids|${bus:2:2}${bus:0:2}0000${vendor:2:2}${vendor:0:2}0000${product:2:2}${product:0:2}0000${version:2:2}${version:0:2}0000"
+    done
+    if [ -n "$guids" ]; then
+        sdl_controllerconfig="$(grep -E "^(${guids#|})," "$SDL_GAMECONTROLLERCONFIG_FILE")"
+    fi
+}
