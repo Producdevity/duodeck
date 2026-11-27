@@ -86,7 +86,22 @@ local function abs_max(code)
 end
 local x_max = abs_max(ABS_MT_POSITION_X)
 local y_max = abs_max(ABS_MT_POSITION_Y)
-local _, first_slot = abs_max(ABS_MT_SLOT)
+local last_slot, first_slot = abs_max(ABS_MT_SLOT)
+
+-- A slot keeps its values between touches and the kernel sends only changes, so a finger that lands on the same row
+-- or column as the slot's last one brings no X or Y. Start from the values the slots hold now.
+local nslots = math.min(tonumber(last_slot) + 1, 16)
+local slot_vals = ffi.new("int32_t[17]")
+local function slot_values(code, scale)
+  slot_vals[0] = code
+  local size = (nslots + 1) * 4
+  if C.ioctl(src, 0x8000450A + size * 0x10000, slot_vals) ~= 0 then return {} end
+  local t = {}
+  for s = 0, nslots - 1 do t[s] = slot_vals[s + 1] * scale end
+  return t
+end
+local start_x = slot_values(ABS_MT_POSITION_X, 640 / (x_max + 1))
+local start_y = slot_values(ABS_MT_POSITION_Y, 480 / (y_max + 1))
 
 local out = C.open("/dev/uinput", O_WRONLY + O_NONBLOCK + O_CLOEXEC)
 if out < 0 then fail("cannot open /dev/uinput") end
@@ -210,7 +225,7 @@ local fingers, slot, dropped = {}, first_slot, false
 local function finger(s)
   local f = fingers[s]
   if not f then
-    f = {}
+    f = {x = start_x[s], y = start_y[s]}
     fingers[s] = f
   end
   return f
@@ -256,7 +271,7 @@ local function handle(ev, t)
         f.up = f.active
       else
         f.up = f.up or f.active
-        f.new, f.active, f.x, f.y = true, true, nil, nil
+        f.new, f.active = true, true
       end
     elseif (code == ABS_MT_POSITION_X or code == ABS_MT_POSITION_Y) then
       local f = finger(slot)
