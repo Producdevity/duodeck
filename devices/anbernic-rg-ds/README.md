@@ -109,4 +109,5 @@ Steam asks NetworkManager for the connection state and waits 10 s at login when 
 Costs: NetworkManager uses about 37 MB resident (23 MB PSS) and adds 1 to 2 s to userspace boot time. DHCP uses
 NetworkManager's own client, so the lease address changes once (192.168.178.111 to .110 on the test network). During
 DuoDeck's sleep NetworkManager takes Wi-Fi down (logind's sleep signal) and brings it back about 4 s after the wake
-press, so SSH is not reachable while the device sleeps.
+press, so SSH is not reachable while the device sleeps. DuoDeck keeps this: the radio uses no power while asleep, and
+Steam is back online seconds after the wake.
