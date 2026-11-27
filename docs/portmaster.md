@@ -37,7 +37,17 @@ In some test sessions with the port on, Steam's Library showed "Cannot read prop
 - **Steam's environment.** Both wrappers drop Steam's `LD_LIBRARY_PATH` and `LD_PRELOAD`, as `duodeck-love` does.
 - **Graphics.** Ports draw into gamescope through Xwayland. PortMaster's default for OpenGL ports is gl4es on GBM
   (`LIBGL_FB=4`), which needs the DRM device that gamescope holds, so `libgl_DuoDeck.txt` leaves gl4es off and ports use
-  Mesa's OpenGL, as on ROCKNIX.
+  Mesa's OpenGL, as on ROCKNIX. `duodeck-port` sets `LD_LIBRARY_PATH` to `/usr/lib/duodeck/mesa-nollvm/lib`, a Mesa
+  built without LLVM; the system Mesa stays as it is for everything else.
+- **Mesa without LLVM.** PortMaster's Mono runtime exports the LLVM it was built with (15,000 `LLVM*` and LLVM data
+  symbols in `mono-sgen`). With Arch's Mesa, its `libLLVM.so.23` binds to Mono's copies when it loads and crashes
+  (`SIGSEGV` in `SDL_CreateWindow`). `duodeck-mesa-nollvm` (`packages/duodeck-mesa-nollvm`) is the same Mesa version
+  built with only Panfrost and softpipe and no LLVM: `libGLX_mesa`, `libEGL_mesa`, `libgbm` and its own
+  `libgallium-<version>-duodeck-nollvm.so`. glvnd's `libGL` and `libEGL` find these by name, so `LD_LIBRARY_PATH`
+  selects them. Panfrost's built-in shaders are OpenCL C, so the build first makes Mesa's shader compilers with LLVM,
+  then builds the libraries with those and without LLVM. The package also patches Mesa to skip `GL_GENERATE_MIPMAP`
+  for ASTC textures: Mesa cannot encode ASTC, its software path then treats the ASTC image as uncompressed and
+  overruns its buffers (`glGenerateMipmap` already rejects ASTC).
 - **Controls.** Steam Input stays on for port shortcuts: ports see Steam's virtual controller, which is in SDL's
   controller database, and PortMaster's `gptokeyb` works with it.
 - **Controller mappings.** PortMaster does not know DuoDeck's controllers, so `get_controls` would put its whole
@@ -59,19 +69,20 @@ Checked on 2026-11-27 with PortMaster 2026.11.17-0700, each started from its Ste
 |---|---|
 | PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it runs the sync. |
 | GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request`. |
-| The Swapper | Its first-run setup (PortMaster's patcher, ASTC textures) completes, and Mono starts from its squashfuse mount. The game then crashes creating its window, see below. |
+| The Swapper | Its first-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes; see below. |
 | DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied. |
 
-Stopping GreenOvercast from Steam ended it, and Steam showed it as no longer running. After The Swapper crashed, no
-`squashfuse` mount was left. Sound was not checked.
+Stopping GreenOvercast and The Swapper from Steam ended them, and Steam showed them as no longer running, with no
+`squashfuse` mount left. GreenOvercast was checked again with the Mesa without LLVM, started directly instead of from
+Steam: it draws its service menu. Sound was not checked.
 
 ## Limits
 
-- **Mono ports crash when they start OpenGL.** PortMaster's Mono runtime exports the LLVM it was built with (15,000
-  `LLVM*` and LLVM data symbols in `mono-sgen`). Arch's Mesa loads its own `libLLVM.so.23`, whose start-up code then
-  binds to Mono's copies and crashes (`SIGSEGV` in `SDL_CreateWindow`, under `glXChooseVisual` and `dlopen` of
-  `libLLVM`). Presumably the CFWs PortMaster targets build Mesa without LLVM; that was not checked. Fixing it needs a
-  Mesa without LLVM, or a Mono without exported LLVM symbols.
+- **The Swapper draws its text as blank boxes.** The port's `libtexture_astc.so` replaces texture uploads with ASTC
+  images from its cache, level 0 only, and the game asks for its other mipmap levels with `GL_GENERATE_MIPMAP`. Mesa
+  cannot make ASTC mipmaps, so these textures stay incomplete. Its font and detail textures, which the port already
+  leaves uncompressed under gl4es, show it: with those left uncompressed the menu text draws correctly. The fix
+  belongs in the port; with the port's ASTC hook off, the whole menu draws correctly.
 - Only aarch64 ports. 32-bit (armhf) ports need a 32-bit userland, which DuoDeck does not have.
 - Ports that bring their own SDL built for KMSDRM only, or that draw with gl4es on GBM regardless of `libgl_*.txt`,
   cannot draw inside gamescope.

@@ -6,7 +6,9 @@
 script=$1
 [ -f "$script" ] || { echo "duodeck-port: no launch script: $script" >&2; exit 1; }
 shift
-unset LD_PRELOAD LD_LIBRARY_PATH
+unset LD_PRELOAD
+# Mesa without LLVM: PortMaster's Mono exports its own LLVM symbols, which crash the system Mesa's libLLVM
+export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib
 export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
 DUODECK_PORT_MOUNTS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.XXXXXX") || exit 1
 export DUODECK_PORT_MOUNTS
