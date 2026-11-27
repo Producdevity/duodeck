@@ -90,7 +90,26 @@ Checked on 2026-11-27 with PortMaster 2026.11.17-0700, each started from its Ste
 
 Stopping GreenOvercast and The Swapper from Steam ended them, and Steam showed them as no longer running, with no
 `squashfuse` mount left. GreenOvercast was checked again with the Mesa without LLVM, started directly instead of from
-Steam: it draws its service menu. Sound was not checked.
+Steam: it draws its service menu.
+
+### Sound
+
+Checked on 2026-11-27 on the internal speaker (`alsa_output.platform-sound.HiFi__Speaker__sink`, volume 50 %), each
+port started from its Steam shortcut. The level is the RMS and peak (of 32767) of the default sink's monitor, which
+comes before the sink volume.
+
+| Port | Audio stream | Level | Result |
+|---|---|---|---|
+| PortMaster | `python3.14` (pugwash through SDL2_mixer), SDL's PipeWire driver, not corked | RMS 720-820, peak 9300-9900 (menu music, steady) | Plays |
+| The Swapper | `mono-sgen` (SDL's PipeWire driver), not corked | RMS 1900-3400, peak 7000-11000 (menu music) | Plays; the stream shows up after about 40 s, once the game is at its menu |
+| GreenOvercast | `webrtc_stream.aarch64` (SDL), not corked | RMS 0, peak 0, also while moving through the menu | Stream opens and is silent: it has no menu sounds and is not signed in |
+
+Every port's stream goes through Steam's per-game audio group (`pw-audio-namespace`) into the speaker sink, with no
+errors in the port logs. None of the launch scripts sets `SDL_AUDIODRIVER`; SDL (sdl2-compat over SDL3) picks PipeWire.
+A tone played as `steam` through ALSA's `default` and `pipewire` devices, `paplay`, and SDL with the `pipewire`,
+`pulseaudio` and `alsa` drivers reached the sink every time, so ports that bring their own audio setup are covered. The
+sink counted four underruns since boot and none while The Swapper played for 30 s. Whether the speaker itself is
+audible was not checked by ear.
 
 ## Limits
 
