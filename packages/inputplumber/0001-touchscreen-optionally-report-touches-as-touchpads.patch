@@ -1,0 +1,151 @@
+Subject: [PATCH] touchscreen: optionally report touches as touchpads
+
+A touchscreen source can now drive touchpads instead: with the source config
+option touchscreen.touchpads set to a list of touchpad names, the touch in
+slot N becomes motion on the touchpad named by entry N (LeftPad, RightPad or
+CenterPad), and touches in other slots are dropped.
+
+This lets one evdev multitouch device, for example a uinput device fed by a
+program that splits a real touchscreen into pad areas, move both trackpads of
+a Steam Deck target independently.
+---
+diff --git a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+index 461be3d..cc893b7 100644
+--- a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
++++ b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+@@ -268,6 +268,14 @@
+         "override_source_size": {
+           "description": "If true, the source device will use the width/height defined in this configuration instead of the size advertised by the device itself. Defaults to false.",
+           "type": "boolean"
++        },
++        "touchpads": {
++          "description": "If set, touches are reported as touchpad motion instead of touchscreen motion: the touch in slot N moves the touchpad named by entry N. Touches in other slots are dropped.",
++          "type": "array",
++          "items": {
++            "type": "string",
++            "enum": ["LeftPad", "RightPad", "CenterPad"]
++          }
+         }
+       }
+     },
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index 4a8477d..6fd02b5 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -307,6 +307,11 @@ pub struct TouchscreenConfig {
+     /// instead of the size advertised by the device itself.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub override_source_size: Option<bool>,
++    /// If set, touches are reported as touchpad motion instead of touchscreen
++    /// motion: the touch in slot N moves the touchpad named by entry N (one of
++    /// ["LeftPad", "RightPad", "CenterPad"]). Touches in other slots are dropped.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub touchpads: Option<Vec<String>>,
+ }
+ 
+ #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+diff --git a/src/input/source/evdev/touchscreen.rs b/src/input/source/evdev/touchscreen.rs
+index ae8d8b5..8e7274c 100644
+--- a/src/input/source/evdev/touchscreen.rs
++++ b/src/input/source/evdev/touchscreen.rs
+@@ -11,7 +11,7 @@ use nix::fcntl::{FcntlArg, OFlag};
+ 
+ use crate::config::capability_map::CapabilityMapConfigV2;
+ use crate::config::TouchscreenConfig;
+-use crate::input::capability::Touch;
++use crate::input::capability::{Touch, Touchpad};
+ use crate::input::event::evdev::translator::EventTranslator;
+ use crate::input::event::value::InputValue;
+ use crate::{
+@@ -93,8 +93,22 @@ impl TouchState {
+     }
+ 
+     /// Convert the touch into an InputPlumber event with the given touch index
+-    fn to_native_event(&self, idx: u8) -> NativeEvent {
+-        NativeEvent::new(Capability::Touchscreen(Touch::Motion), self.to_value(idx))
++    fn to_native_event(&self, cap: Capability, idx: u8) -> NativeEvent {
++        NativeEvent::new(cap, self.to_value(idx))
++    }
++}
++
++type TouchpadKind = fn(Touch) -> Touchpad;
++
++fn touchpad_kind(name: &str) -> Option<TouchpadKind> {
++    match name {
++        "LeftPad" => Some(Touchpad::LeftPad),
++        "RightPad" => Some(Touchpad::RightPad),
++        "CenterPad" => Some(Touchpad::CenterPad),
++        _ => {
++            log::warn!("Unknown touchpad name in touchscreen config: {name}");
++            None
++        }
+     }
+ }
+ 
+@@ -108,6 +122,8 @@ pub struct TouchscreenEventDevice {
+     touch_state: [TouchState; 10], // NOTE: Max of 10 touch inputs
+     dirty_states: HashSet<usize>,
+     last_touch_idx: usize,
++    /// Touchpad that each touch slot drives, if touches are reported as touchpads
++    touchpads: Option<Vec<Option<TouchpadKind>>>,
+ }
+ 
+ impl TouchscreenEventDevice {
+@@ -182,6 +198,12 @@ impl TouchscreenEventDevice {
+             };
+         log::debug!("Configured touchscreen orientation: {orientation:?}");
+ 
++        let touchpads = config
++            .as_ref()
++            .and_then(|c| c.touchpads.as_ref())
++            .map(|names| names.iter().map(|name| touchpad_kind(name)).collect());
++        log::debug!("Configured touchscreen touchpads: {:?}", config.as_ref().and_then(|c| c.touchpads.as_ref()));
++
+         // Create an event translator if a capability map was given
+         let translator = capability_map.map(|map| EventTranslator::new(&map, axes_info.clone()));
+ 
+@@ -193,6 +215,7 @@ impl TouchscreenEventDevice {
+             touch_state: Default::default(),
+             dirty_states: HashSet::with_capacity(10),
+             last_touch_idx: 0,
++            touchpads,
+         })
+     }
+ 
+@@ -215,9 +238,17 @@ impl TouchscreenEventDevice {
+                         continue;
+                     };
+ 
++                    let cap = match self.touchpads.as_ref() {
++                        None => Capability::Touchscreen(Touch::Motion),
++                        Some(pads) => match pads.get(idx).copied().flatten() {
++                            Some(pad) => Capability::Touchpad(pad(Touch::Motion)),
++                            None => continue,
++                        },
++                    };
++
+                     // Rotate values based on config
+                     let rotated_touch = touch.rotate(self.orientation);
+-                    let event = rotated_touch.to_native_event(idx as u8);
++                    let event = rotated_touch.to_native_event(cap, idx as u8);
+                     events.push(event);
+                 }
+ 
+@@ -377,7 +408,16 @@ impl SourceInputDevice for TouchscreenEventDevice {
+ 
+     /// Returns the possible input events this device is capable of emitting
+     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
+-        Ok(vec![Capability::Touchscreen(Touch::Motion)])
++        let Some(pads) = self.touchpads.as_ref() else {
++            return Ok(vec![Capability::Touchscreen(Touch::Motion)]);
++        };
++        let mut caps: Vec<Capability> = pads
++            .iter()
++            .flatten()
++            .map(|pad| Capability::Touchpad(pad(Touch::Motion)))
++            .collect();
++        caps.dedup();
++        Ok(caps)
+     }
+ }
+ 

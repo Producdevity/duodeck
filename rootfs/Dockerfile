@@ -23,11 +23,12 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       sdl2_ttf sdl2_image sdl2_mixer squashfuse python-pillow \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
-# performance overlay, and Mesa without LLVM for PortMaster ports (docs/portmaster.md). A repository update must not
-# replace the patched gamescope.
+# performance overlay, Mesa without LLVM for PortMaster ports (docs/portmaster.md) and InputPlumber with the bottom
+# screen's trackpads (packages/inputplumber). A repository update must not replace the patched gamescope or
+# InputPlumber.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
- && sed -i '/^\[options\]/a IgnorePkg = gamescope' /etc/pacman.conf \
+ && sed -i '/^\[options\]/a IgnorePkg = gamescope inputplumber' /etc/pacman.conf \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /tmp/packages /var/cache/pacman/pkg/*
 # The tarball ships accounts with well-known passwords. Login is by SSH key only.
 RUN userdel -r alarm && usermod -p '!' root

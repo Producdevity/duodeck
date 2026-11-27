@@ -1,0 +1,19 @@
+Subject: [PATCH] manager: manage the DuoDeck Touchpads virtual device
+
+InputPlumber skips virtual evdev devices unless they are on a whitelist.
+DuoDeck's bottom-screen app creates a uinput touchscreen named
+"DuoDeck Touchpads" whose touches are meant for the virtual Steam Deck's
+trackpads, so it must be managed like a real source device.
+---
+diff --git a/src/input/manager.rs b/src/input/manager.rs
+index 2f15628..596ceab 100644
+--- a/src/input/manager.rs
++++ b/src/input/manager.rs
+@@ -60,6 +60,7 @@ const VIRT_DEVICE_WHITELIST: &[&str] = &[
+     "Sunshine gamepad (virtual) motion sensors",
+     "Sunshine Nintendo (virtual) pad",
+     "MSI WMI hotkeys",
++    "DuoDeck Touchpads",
+ ];
+ 
+ #[derive(Error, Debug)]
