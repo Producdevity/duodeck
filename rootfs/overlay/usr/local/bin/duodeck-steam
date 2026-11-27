@@ -35,6 +35,14 @@ cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
 [ -n "$CDP_PORT" ] && cef+=(-cef-enable-debugging -devtools-port "$CDP_PORT")
 [ -n "$STEAM_UI_SCALE" ] && /usr/local/bin/duodeck-steam-ui-scale "$root" "$STEAM_UI_SCALE" >>"$log" 2>&1
 cd "$root" || exit 1
+# Steam's SteamOS start-up movie is 1920x1200 VP9 at 60 fps, decoded on the CPU while Steam is still loading. Steam
+# plays a file of the same name from config/uioverrides instead.
+movie=$root/config/uioverrides/movies/steam_os_startup.webm black=/usr/share/duodeck/steam-startup-black.webm
+if [ "$BLACK_STARTUP_MOVIE" = 1 ]; then
+  [ -e "$movie" ] || { mkdir -p "${movie%/*}" && cp "$black" "$movie"; }
+elif cmp -s "$black" "$movie"; then
+  rm -f "$movie"
+fi
 export PATH=/usr/lib/duodeck/steam-shims:$PATH
 # On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps. Night mode is drawn by that
 # pass, so the pass is off only while Night mode is.
@@ -46,18 +54,33 @@ xprop -root -spy GAMESCOPE_COLOR_NIGHT_MODE | while read -r line; do
 done >/dev/null 2>&1 &
 # duodeck-steam-restart leaves this file and asks Steam to quit
 restart=/run/user/$(id -u)/duodeck-steam-restart
+verify=()
 while :; do
   rm -f "$restart"
   # Steam's shortcuts and collections are only edited while it is not running
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-ports-sync >>"$log" 2>&1
-  echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} $STEAM_EXTRA_ARGS" >>"$log"
+  echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words
   # shellcheck disable=SC2086
   "$root/steamrtarm64/steam" -clientbeta "$(cat "$root/package/beta")" "${ui[@]}" \
-    -no-cef-sandbox -cef-ozone-platform=x11 "${cef[@]}" $STEAM_EXTRA_ARGS >>"$log" 2>&1
+    -no-cef-sandbox -cef-ozone-platform=x11 "${cef[@]}" "${verify[@]}" $STEAM_EXTRA_ARGS >>"$log" 2>&1
   rc=$?
+  verify=()
   echo "== $(date -u +%FT%TZ) steam exited rc=$rc" >>"$log"
-  [ "$rc" = 42 ] || [ -e "$restart" ] || break
+  [ "$rc" = 42 ] || [ -e "$restart" ] && continue
+  # Steam sometimes segfaults in SDL's joystick scan while it starts. Restarting it here instead of the whole session
+  # skips gamescope's restart, and -noverifyfiles skips the checksum pass over all of Steam's executables (26 s) that
+  # follows a crash; the start before it checked their sizes. A third crash within ten minutes ends the session,
+  # and the next start then checks everything. SIGTERM is not a crash: duodeck-session-stop sends it.
+  case $rc in
+    132 | 134 | 135 | 136 | 139) # SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV
+      now=$(date +%s)
+      crashes=$(printf '%s\n%s\n' "$crashes" "$now" | awk -v now="$now" '$1 > now - 600')
+      verify=(-noverifyfiles)
+      [ "$(echo "$crashes" | wc -l)" -lt 3 ] && continue
+      ;;
+  esac
+  break
 done
 # Steam's power menu leaves a sentinel and exits (from SteamOSXX's run-steam.sh). logind lets the steam user's
 # session reboot and power off.
