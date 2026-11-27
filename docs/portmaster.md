@@ -6,19 +6,14 @@ Steam's session. Nothing from PortMaster is in the image; `duodeck-portmaster` d
 
 ## Use
 
-1. Add PortMaster to Steam once, with Steam's debugging port on (see below), as root:
-   `runuser -u steam -- duodeck-ports-sync`. This creates the **PortMaster** shortcut and collection.
+1. PortMaster is in Steam's library, in the **PortMaster** collection, from the first Steam start after the Steam
+   account has signed in.
 2. Start PortMaster from Steam. The first start downloads it, then its port list and images.
 3. Install ports in PortMaster, or copy port zips to `/roms/ports/PortMaster/autoinstall/` and start PortMaster.
    Put game files where the port's instructions say, under `/roms/ports/<port>/`.
-4. When PortMaster quits it runs `duodeck-ports-sync`, which gives every installed port a Steam shortcut in the
-   **PortMaster** collection, with artwork from the port's `cover` and `screenshot` images.
-
-`duodeck-ports-sync` talks to Steam through its debugging port, which is off by default: set `CDP_PORT=8080` in
-`/etc/duodeck/session.conf` and restart `steam-session`. Without it, PortMaster runs, but its exit skips the sync.
-In some test sessions with the port on, Steam's Library showed "Cannot read properties of undefined (reading
-'values')" until Steam was restarted; the cause was not found. With the port off, the Library showed the
-**PortMaster** collection normally.
+4. Quit PortMaster. If ports were installed or removed, Steam restarts (about a minute here) and comes back with a
+   shortcut for every installed port in the **PortMaster** collection, with artwork from the port's `cover` and
+   `screenshot` images. Ports added or removed outside PortMaster show up at the next Steam start.
 
 ## How it works
 
@@ -57,9 +52,30 @@ In some test sessions with the port on, Steam's Library showed "Cannot read prop
   PortMaster's `pm_finish` restarts ArkOS's `oga_events` service; the `systemctl` shim adds `--no-ask-password`, so
   that does not wait for a password and keep the game running in Steam.
 
-Shortcuts made by `duodeck-ports-sync` run `duodeck-port "/roms/ports/<Port>.sh"` and are recognised by that command
-line, so other shortcuts and collections are left alone. A shortcut whose script is gone is removed. Artwork is
-written again only when the port's images change (`~/.local/share/duodeck/ports-sync.json`).
+### Steam shortcuts
+
+Steam reads its shortcuts, artwork and collections when it starts and overwrites those files with its own copy, so
+`duodeck-ports-sync` edits them only while Steam is not running: `duodeck-steam` runs it before every Steam start.
+When PortMaster quits, `duodeck-portmaster` runs `duodeck-ports-sync --check`, which only reads; if Steam is out of
+date it runs `duodeck-steam-restart`, which asks Steam to quit (`steam -shutdown`) and leaves a flag that makes
+`duodeck-steam` start it again instead of ending the session. Steam's debugging port is not needed.
+
+For the account that signed in last (`config/loginusers.vdf`), under `userdata/<account>/config/`:
+
+- `shortcuts.vdf`: one entry per port, recognised by its command line `duodeck-port "/roms/ports/<Port>.sh"` (and
+  `duodeck-portmaster` for PortMaster). Other entries are kept byte for byte. A shortcut whose script is gone is
+  removed, with its artwork.
+- `grid/<appid>p.png`, `_hero.png`, `_logo.png` and `<appid>.png`: the artwork, written again only when the port's
+  images change (`~/.local/share/duodeck/ports-sync.json`). Icons are in `~/.local/share/duodeck/icons/`.
+- `localconfig.vdf`, `WebStorage` > `user-collections`: Steam keeps non-Steam shortcuts out of the synced part of a
+  collection and lists them here, per machine. Only the **PortMaster** collection's list changes.
+- `cloudstorage/cloud-storage-namespace-1.json`: Steam's local copy of the synced collections. It is changed only
+  when no **PortMaster** collection exists: the new collection is added without a server version and its key is
+  listed in `cloud-storage-namespace-1.modified.json`, as Steam does with collections changed offline, so Steam
+  merges it with the server's copy and uploads it when it connects. If Steam has not synced this storage on the
+  device yet, the collection waits for the next start.
+
+Each edited file is copied to `~/.local/share/duodeck/ports-sync-backup/` first, as it was before the last sync.
 
 ## Ports checked
 
@@ -67,7 +83,7 @@ Checked on 2026-11-27 with PortMaster 2026.11.17-0700, each started from its Ste
 
 | Port | Result |
 |---|---|
-| PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it runs the sync. |
+| PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it restarts Steam when ports changed. |
 | GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request`. |
 | The Swapper | Its first-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes; see below. |
 | DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied. |

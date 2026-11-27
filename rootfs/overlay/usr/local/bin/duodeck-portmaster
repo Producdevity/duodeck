@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs PortMaster in the Steam session (Steam shortcut target). The first start downloads PortMaster's latest release
-# from its GitHub page into /roms/ports, where PortMaster's own scripts look for it. Afterwards duodeck-ports-sync
-# brings Steam's PortMaster shortcuts up to date.
+# from its GitHub page into /roms/ports, where PortMaster's own scripts look for it. When PortMaster quits and
+# Steam's PortMaster shortcuts are out of date, Steam restarts, and duodeck-ports-sync updates them before it starts.
 ports=/roms/ports
 pm=$ports/PortMaster
 url=https://github.com/PortsMaster/PortMaster-GUI/releases/latest/download/PortMaster.zip
@@ -20,5 +20,6 @@ cp -f /usr/lib/duodeck/portmaster/mod_DuoDeck.txt /usr/lib/duodeck/portmaster/li
 cd "$pm" || exit 1
 bash ./PortMaster.sh
 rc=$?
-/usr/local/bin/duodeck-ports-sync --if-steam-reachable
+/usr/local/bin/duodeck-ports-sync --check >/dev/null
+[ $? = 1 ] && /usr/local/bin/duodeck-steam-restart
 exit $rc

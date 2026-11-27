@@ -2,13 +2,17 @@
 """Makes Steam match the PortMaster ports in /roms/ports: one non-Steam shortcut per port launch script (and one
 for PortMaster), all in the "PortMaster" collection, with artwork made from each port's cover and screenshot.
 
-  duodeck-ports-sync [--if-steam-reachable] [--dry-run]
+  duodeck-ports-sync            changes Steam's files; refuses while Steam runs (duodeck-steam runs it first)
+  duodeck-ports-sync --check    exits 1 if Steam's files need changes, 0 if not, 2 on errors; reads only
+  duodeck-ports-sync --dry-run  prints the changes
 
-Runs as the steam user while Steam runs with its debugging port on (CDP_PORT in /etc/duodeck/session.conf), and
-changes Steam through Steam's own SharedJSContext API, as the library UI does. Only shortcuts that start
+Runs as the steam user, for the Steam account that logged in last. It edits that account's shortcuts.vdf, its
+grid artwork, the collection's list of shortcuts in localconfig.vdf (Steam keeps shortcuts out of the synced part
+of a collection) and, only to create the collection, Steam's local copy of its cloud storage, where the new key is
+marked as modified as Steam marks its own offline edits, so Steam uploads it. Only shortcuts that start
 duodeck-port or duodeck-portmaster are added, changed or removed; other shortcuts and collections are left alone.
---if-steam-reachable exits quietly when the debugging port is off."""
-import base64, hashlib, io, json, os, socket, struct, sys, urllib.parse, urllib.request
+Each edited Steam file is copied to ~/.local/share/duodeck/ports-sync-backup first."""
+import fcntl, hashlib, io, json, os, random, re, shutil, string, struct, sys, time, zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -16,89 +20,15 @@ PORTS = Path("/roms/ports")
 PORT_EXE = "/usr/local/bin/duodeck-port"
 PM_EXE = "/usr/local/bin/duodeck-portmaster"
 COLLECTION = "PortMaster"
-STATE = Path.home() / ".local/share/duodeck/ports-sync.json"
+STEAM = Path.home() / ".local/share/Steam"
+DATA = Path.home() / ".local/share/duodeck"
+STATE = DATA / "ports-sync.json"
+BACKUP = DATA / "ports-sync-backup"
 ART_VERSION = 1
 # Steam's custom artwork types: portrait capsule, hero, logo, wide capsule
 CAPSULE, HERO, LOGO, WIDE = 0, 1, 2, 3
-
-
-def session_port():
-    try:
-        for line in open("/etc/duodeck/session.conf"):
-            if line.startswith("CDP_PORT="):
-                return line.split("=", 1)[1].strip().strip('"')
-    except OSError:
-        pass
-    return ""
-
-
-class Steam:
-    """Just enough of the DevTools protocol to evaluate JavaScript in Steam's SharedJSContext."""
-
-    def __init__(self, port):
-        pages = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json" % port, timeout=10))
-        url = next((p["webSocketDebuggerUrl"] for p in pages
-                    if p.get("title") == "SharedJSContext" and "webSocketDebuggerUrl" in p), None)
-        if not url:
-            raise OSError("Steam has no SharedJSContext page")
-        u = urllib.parse.urlparse(url)
-        self.s = socket.create_connection((u.hostname, u.port), timeout=60)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                        "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (u.path, u.netloc, key)).encode())
-        self.buf = b""
-        while b"\r\n\r\n" not in self.buf:
-            self.buf += self.s.recv(4096)
-        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
-        if b" 101 " not in head.split(b"\r\n")[0]:
-            raise OSError(head.decode(errors="replace"))
-        self.next = 0
-
-    def _read(self, n):
-        while len(self.buf) < n:
-            chunk = self.s.recv(65536)
-            if not chunk:
-                raise OSError("connection closed")
-            self.buf += chunk
-        out, self.buf = self.buf[:n], self.buf[n:]
-        return out
-
-    def _send(self, text):
-        data, mask = text.encode(), os.urandom(4)
-        n = len(data)
-        head = bytes([0x81, 0x80 | (n if n < 126 else 126 if n < 65536 else 127)])
-        if n >= 126:
-            head += struct.pack(">H" if n < 65536 else ">Q", n)
-        self.s.sendall(head + mask + bytes(c ^ mask[i % 4] for i, c in enumerate(data)))
-
-    def _message(self):
-        data = b""
-        while True:
-            first, second = self._read(2)
-            n = second & 0x7f
-            if n >= 126:
-                n = struct.unpack(">H" if n == 126 else ">Q", self._read(2 if n == 126 else 8))[0]
-            payload = self._read(n)
-            if first & 0x0f in (0, 1):
-                data += payload
-                if first & 0x80:
-                    return json.loads(data)
-
-    def js(self, body, **args):
-        """Runs body as an async function with args as its JSON arguments and returns its JSON result."""
-        expr = "(async (a) => { %s })(%s).then(r => JSON.stringify(r === undefined ? null : r))" % (
-            body, json.dumps(args))
-        self.next += 1
-        self._send(json.dumps({"id": self.next, "method": "Runtime.evaluate",
-                               "params": {"expression": expr, "awaitPromise": True, "returnByValue": True}}))
-        while True:
-            m = self._message()
-            if m.get("id") == self.next:
-                break
-        result = m.get("result", {})
-        if "error" in m or "exceptionDetails" in result:
-            raise RuntimeError(json.dumps(m.get("error") or result["exceptionDetails"])[:500])
-        return json.loads(result["result"]["value"])
+GRID_SUFFIX = {CAPSULE: "p", HERO: "_hero", LOGO: "_logo", WIDE: ""}
+STEAMID64_BASE = 76561197960265728
 
 
 def quote(path):
@@ -231,125 +161,366 @@ def fingerprint(port):
     return h.hexdigest()
 
 
-JS_DETAILS = """
-const details = id => new Promise(resolve => {
-  const h = SteamClient.Apps.RegisterForAppDetails(id, d => { h.unregister(); resolve(d); });
-});
-const unquote = s => (s || '').replace(/^"|"$/g, '');
-"""
+def steam_user():
+    """config directory of the account in loginusers.vdf with the latest timestamp, or None."""
+    try:
+        text = (STEAM / "config/loginusers.vdf").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    users = []
+    for steamid, body in re.findall(r'"(\d{17})"\s*\{([^{}]*)\}', text):
+        stamp = re.search(r'"timestamp"\s+"(\d+)"', body)
+        users.append((int(stamp.group(1)) if stamp else 0, int(steamid) - STEAMID64_BASE))
+    if not users:
+        return None
+    cfg = STEAM / "userdata" / str(max(users)[1]) / "config"
+    return cfg if cfg.is_dir() else None
 
-JS_SHORTCUTS = JS_DETAILS + """
-const ours = new Set(a.exes), out = [];
-for (const app of appStore.allApps.filter(app => app.app_type === 1073741824)) {
-  const d = await details(app.appid);
-  if (ours.has(unquote(d.strShortcutExe)))
-    out.push({appid: app.appid, name: app.display_name, exe: unquote(d.strShortcutExe),
-              args: d.strShortcutLaunchOptions || '', start: unquote(d.strShortcutStartDir)});
-}
-return out;
-"""
 
-# AddShortcut takes the name from the executable's file name and ignores its other arguments
-JS_ADD = """
-const appid = await SteamClient.Apps.AddShortcut(a.name, a.exe, '', '');
-SteamClient.Apps.SetShortcutName(appid, a.name);
-SteamClient.Apps.SetShortcutStartDir(appid, '"' + a.start + '"');
-SteamClient.Apps.SetShortcutLaunchOptions(appid, a.args);
-return appid;
-"""
+def steam_running():
+    uid = os.getuid()
+    for proc in Path("/proc").iterdir():
+        try:
+            if proc.name.isdigit() and proc.stat().st_uid == uid and \
+                    (proc / "comm").read_text().strip() in ("steam", "steamwebhelper"):
+                return True
+        except OSError:
+            pass
+    return False
 
-JS_UPDATE = """
-SteamClient.Apps.SetShortcutName(a.appid, a.name);
-SteamClient.Apps.SetShortcutStartDir(a.appid, '"' + a.start + '"');
-SteamClient.Apps.SetShortcutLaunchOptions(a.appid, a.args);
-"""
 
-JS_ART = """
-if (a.data) await SteamClient.Apps.SetCustomArtworkForApp(a.appid, a.data, 'png', a.type);
-else await SteamClient.Apps.ClearCustomArtworkForApp(a.appid, a.type);
-"""
+# shortcuts.vdf is binary KeyValues: type byte, NUL-terminated name, value; 0x08 ends a map
+def vdf_load(data, i=0):
+    items = []
+    while True:
+        kind = data[i]
+        i += 1
+        if kind == 8:
+            return items, i
+        end = data.index(0, i)
+        name, i = data[i:end], end + 1
+        if kind == 0:
+            value, i = vdf_load(data, i)
+        elif kind == 1:
+            end = data.index(0, i)
+            value, i = data[i:end], end + 1
+        elif kind == 2:
+            value, i = struct.unpack_from("<I", data, i)[0], i + 4
+        else:
+            raise ValueError("shortcuts.vdf: unsupported field type %d" % kind)
+        items.append([kind, name, value])
 
-JS_ICON = "SteamClient.Apps.SetShortcutIcon(a.appid, a.path);"
 
-# collectionStore.userCollections can throw for a while after Steam starts, so the stored collections are searched
-JS_COLLECTION = """
-let c = Array.from(collectionStore.collectionsFromStorage.values()).find(c => c.displayName === a.name);
-if (!c) {
-  c = collectionStore.NewUnsavedCollection(a.name, undefined, []);
-  await c.Save();
-}
-const apps = a.appids.map(id => appStore.GetAppOverviewByAppID(id)).filter(o => o && !c.apps.has(o.appid));
-if (apps.length) {
-  c.AsDragDropCollection().AddApps(apps);
-  await c.Save();
-}
-return {id: c.id, added: apps.length, size: c.apps.size};
-"""
+def vdf_dump(items):
+    out = b""
+    for kind, name, value in items:
+        out += bytes([kind]) + name + b"\0"
+        out += vdf_dump(value) if kind == 0 else value + b"\0" if kind == 1 else struct.pack("<I", value)
+    return out + b"\x08"
+
+
+def field(entry, name):
+    name = name.encode() if isinstance(name, str) else name
+    return next((item for item in entry if item[1].lower() == name.lower()), None)
+
+
+def get(entry, name, default=b""):
+    item = field(entry, name)
+    return item[2] if item else default
+
+
+def put(entry, kind, name, value):
+    item = field(entry, name)
+    if item:
+        item[2] = value
+    else:
+        entry.append([kind, name, value])
+
+
+def new_shortcut(appid, name, exe, start, args):
+    s = lambda name, value: [1, name, value.encode()]
+    n = lambda name, value: [2, name, value]
+    return [n(b"appid", appid), s(b"AppName", name), s(b"Exe", quote(exe)), s(b"StartDir", quote(start)),
+            s(b"icon", ""), s(b"ShortcutPath", ""), s(b"LaunchOptions", args), n(b"IsHidden", 0),
+            n(b"AllowDesktopConfig", 1), n(b"AllowOverlay", 1), n(b"OpenVR", 0), n(b"Devkit", 0),
+            s(b"DevkitGameID", ""), n(b"DevkitOverrideAppID", 0), n(b"LastPlayTime", 0), s(b"FlatpakAppID", ""),
+            s(b"sortas", ""), [0, b"tags", []]]
+
+
+def unquote(value):
+    value = value.decode(errors="surrogateescape")
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] == '"' else value
+
+
+# Text KeyValues (localconfig.vdf)
+TOKEN = re.compile(rb'\s+|//[^\n]*|"(?:\\.|[^"\\])*"|[{}]')
+
+
+def text_vdf_find(text, path):
+    """(start, end) of the string value at path, or None, and the offset of the '}' closing the block that holds
+    it, or None."""
+    path = [p.lower() for p in path]
+    stack, key, value, close, pos = [], None, None, None, 0
+    for m in TOKEN.finditer(text):
+        if m.start() != pos:
+            break
+        pos, tok = m.end(), m.group()
+        if tok[:1].isspace() or tok.startswith(b"//"):
+            continue
+        if tok == b"{":
+            if key is None:
+                raise ValueError("localconfig.vdf: block without a name")
+            stack.append(key)
+            key = None
+        elif tok == b"}":
+            if key is not None or not stack:
+                raise ValueError("localconfig.vdf: unexpected }")
+            if stack == path[:-1] and close is None:
+                close = m.start()
+            stack.pop()
+        elif key is None:
+            key = tok[1:-1].decode(errors="replace").lower()
+        else:
+            if stack == path[:-1] and key == path[-1]:
+                value = (m.start() + 1, m.end() - 1)
+            key = None
+    if pos != len(text) or stack or key is not None:
+        raise ValueError("localconfig.vdf: cannot parse")
+    return value, close
+
+
+def vdf_unescape(raw):
+    return re.sub(rb'\\(.)', lambda m: {b"n": b"\n", b"t": b"\t"}.get(m.group(1), m.group(1)), raw, flags=re.S)
+
+
+def vdf_escape(raw):
+    return raw.replace(b"\\", b"\\\\").replace(b'"', b'\\"').replace(b"\n", b"\\n").replace(b"\t", b"\\t")
+
+
+def local_collections(text):
+    """Steam's per-machine part of the user collections: {collection id: {id, added, removed}} of shortcuts."""
+    span, _ = text_vdf_find(text, ["UserLocalConfigStore", "WebStorage", "user-collections"])
+    return json.loads(vdf_unescape(text[span[0]:span[1]])) if span else {}
+
+
+def set_local_collections(text, value):
+    raw = vdf_escape(json.dumps(value, separators=(",", ":")).encode())
+    span, close = text_vdf_find(text, ["UserLocalConfigStore", "WebStorage", "user-collections"])
+    if span:
+        return text[:span[0]] + raw + text[span[1]:]
+    if close is not None:
+        line = text.rfind(b"\n", 0, close) + 1
+        return text[:line] + b'\t\t"user-collections"\t\t"' + raw + b'"\n' + text[line:]
+    _, close = text_vdf_find(text, ["UserLocalConfigStore", "WebStorage"])
+    if close is None:
+        raise ValueError("localconfig.vdf has no UserLocalConfigStore")
+    line = text.rfind(b"\n", 0, close) + 1
+    return (text[:line] + b'\t"WebStorage"\n\t{\n\t\t"user-collections"\t\t"' + raw + b'"\n\t}\n' + text[line:])
+
+
+def cloud_collection(cfg):
+    """Id of the collection named COLLECTION in Steam's copy of its cloud storage; "" if there is none, None if
+    Steam has not synced that storage here yet."""
+    storage = cfg / "cloudstorage"
+    try:
+        versions = dict(json.loads((storage / "cloud-storage-namespaces.json").read_text()))
+        entries = json.loads((storage / "cloud-storage-namespace-1.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if versions.get(1) in (None, "0"):
+        return None
+    for key, entry in entries:
+        if key.startswith("user-collections.") and not entry.get("is_deleted") and entry.get("value"):
+            try:
+                value = json.loads(entry["value"])
+            except ValueError:
+                continue
+            if value.get("name") == COLLECTION and value.get("id"):
+                return value["id"]
+    return ""
+
+
+def create_cloud_collection(cfg, write):
+    """Adds the collection as Steam's client does while offline: an entry without a server version, listed in the
+    namespace's modified keys, which Steam merges with the server's copy and uploads when it next connects."""
+    storage = cfg / "cloudstorage"
+    path, modified = storage / "cloud-storage-namespace-1.json", storage / "cloud-storage-namespace-1.modified.json"
+    text = path.read_text()
+    entries = json.loads(text)
+    ids = {e.get("key") for _, e in entries}
+    while True:
+        cid = "uc-" + "".join(random.choice(string.ascii_letters + string.digits) for _ in range(12))
+        if "user-collections." + cid not in ids:
+            break
+    key = "user-collections." + cid
+    stamp = max([int(time.time())] + [e.get("timestamp", 0) for _, e in entries])
+    entry = {"key": key, "timestamp": stamp,
+             "value": json.dumps({"id": cid, "name": COLLECTION, "added": [], "removed": []}, separators=(",", ":")),
+             "conflictResolutionMethod": "custom", "strMethodId": "union-collections"}
+    body = text.rstrip()
+    if not body.endswith("]"):
+        raise ValueError("cloud-storage-namespace-1.json: unexpected format")
+    item = json.dumps([key, entry], separators=(",", ":"), ensure_ascii=False)
+    text = body[:-1] + ("," if entries else "") + item + "]"
+    try:
+        keys = json.loads(modified.read_text())
+    except FileNotFoundError:
+        keys = []
+    write(path, text.encode())
+    write(modified, json.dumps(keys + [key], separators=(",", ":")).encode())
+    return cid
+
+
+def writer(cfg):
+    done = set()
+
+    def write(path, data):
+        if path.exists() and path not in done:
+            backup = BACKUP / path.relative_to(cfg.parent.parent)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, backup)
+        done.add(path)
+        tmp = path.with_name(path.name + ".duodeck-tmp")
+        tmp.write_bytes(data)
+        if path.exists():
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    return write
+
+
+def members(current, keep, present):
+    """The collection's shortcuts: its current ones that still exist, in their order, then new ports."""
+    added = [a for a in current.get("added", []) if a in present]
+    return added + [a for a in keep if a not in added]
 
 
 def main():
-    quiet = "--if-steam-reachable" in sys.argv
-    dry = "--dry-run" in sys.argv
-    port = os.environ.get("CDP_PORT") or session_port()
-    try:
-        if not port:
-            raise OSError("CDP_PORT is empty in /etc/duodeck/session.conf")
-        steam = Steam(port)
-    except OSError as e:
-        if quiet:
-            return 0
-        sys.exit("duodeck-ports-sync: Steam's debugging port is not reachable (%s)" % e)
+    check, dry = "--check" in sys.argv, "--dry-run" in sys.argv
+    cfg = steam_user()
+    if not cfg:
+        print("duodeck-ports-sync: no Steam account has logged in yet")
+        return 0
+    DATA.mkdir(parents=True, exist_ok=True)
+    lock = open(DATA / "ports-sync.lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
 
-    wanted = find_ports()
-    have = steam.js(JS_SHORTCUTS, exes=[PORT_EXE, PM_EXE])
+    path = cfg / "shortcuts.vdf"
+    raw = path.read_bytes() if path.exists() else b"\0shortcuts\0\x08\x08"
+    root, end = vdf_load(raw)
+    if end != len(raw) or vdf_dump(root) != raw or len(root) != 1 or root[0][1].lower() != b"shortcuts":
+        raise ValueError("%s has an unexpected layout, not changing it" % path)
+    items = root[0][2]
     try:
         state = json.loads(STATE.read_text())
     except (OSError, ValueError):
         state = {}
-    key = lambda s: (s["exe"], s["args"])
-    by_key = {key(s): s for s in have}
-    keep = set()
-    for p in wanted:
-        cur = by_key.get(key(p))
-        if cur is None:
-            print("add", p["name"])
-            if dry:
-                continue
-            appid = steam.js(JS_ADD, name=p["name"], exe=p["exe"], args=p["args"], start=p["start"])
+    grid = cfg / "grid"
+    changes, art_todo = [], []
+
+    ours = {}
+    for item in items:
+        exe = unquote(get(item[2], "Exe"))
+        if exe in (PORT_EXE, PM_EXE):
+            ours[(exe, get(item[2], "LaunchOptions").decode(errors="surrogateescape"))] = item
+    used = {get(item[2], "appid", 0) for item in items}
+    keep = []
+    for p in find_ports():
+        item = ours.pop((p["exe"], p["args"]), None)
+        if item is None:
+            appid = zlib.crc32((quote(p["exe"]) + p["name"]).encode()) | 0x80000000
+            while appid in used:
+                appid = 0x80000000 | (appid + 1) & 0xffffffff
+            used.add(appid)
+            item = [0, b"", new_shortcut(appid, p["name"], p["exe"], p["start"], p["args"])]
+            items.append(item)
+            changes.append("add %s" % p["name"])
         else:
-            appid = cur["appid"]
-            if (cur["name"], cur["start"]) != (p["name"], p["start"]):
-                print("update", p["name"])
-                if not dry:
-                    steam.js(JS_UPDATE, appid=appid, name=p["name"], args=p["args"], start=p["start"])
-        keep.add(appid)
-        stamp = fingerprint(p)
-        if dry or state.get(str(appid)) == stamp:
-            continue
+            appid = get(item[2], "appid", 0)
+            if (get(item[2], "AppName").decode(errors="replace"), unquote(get(item[2], "StartDir"))) != \
+                    (p["name"], p["start"]):
+                put(item[2], 1, b"AppName", p["name"].encode())
+                put(item[2], 1, b"StartDir", quote(p["start"]).encode())
+                changes.append("update %s" % p["name"])
+        keep.append(appid)
+        if state.get(str(appid)) != fingerprint(p) or \
+                (p["cover"] or p.get("scene")) and not (grid / ("%dp.png" % appid)).exists():
+            art_todo.append((appid, item[2], p))
+            changes.append("artwork %s" % p["name"])
+    removed = []
+    for item in ours.values():
+        removed.append(get(item[2], "appid", 0))
+        items.remove(item)
+        changes.append("remove %s" % get(item[2], "AppName").decode(errors="replace"))
+    present = {get(item[2], "appid", 0) for item in items}
+
+    local_path = cfg / "localconfig.vdf"
+    local = local_path.read_bytes() if local_path.exists() else None
+    collections = local_collections(local) if local is not None else {}
+    cid = cloud_collection(cfg)
+    if cid is None or local is None:
+        print("duodeck-ports-sync: Steam has not synced its collections here yet, leaving the collection for later")
+    elif cid == "":
+        changes.append("create collection %s with %d shortcuts" % (COLLECTION, len(keep)))
+    else:
+        current = collections.get(cid, {})
+        if members(current, keep, present) != current.get("added"):
+            changes.append("collection %s: %d shortcuts" % (COLLECTION, len(members(current, keep, present))))
+
+    if check:
+        return 1 if changes else 0
+    if not dry and changes:
+        for _ in range(30):
+            if not steam_running():
+                break
+            time.sleep(0.5)
+        else:
+            raise OSError("Steam is running; its files are only changed while it is not")
+    for line in changes:
+        print(line)
+    if dry or not changes:
+        return 0
+
+    write = writer(cfg)
+    for i, item in enumerate(items):
+        item[1] = str(i).encode()
+    for appid, entry, p in art_todo:
         images = art(p)
-        for kind in (CAPSULE, HERO, LOGO, WIDE):
+        grid.mkdir(parents=True, exist_ok=True)
+        for kind, suffix in GRID_SUFFIX.items():
+            target = grid / ("%d%s.png" % (appid, suffix))
             if kind in images:
-                steam.js(JS_ART, appid=appid, type=kind, data=base64.b64encode(images[kind]).decode())
+                target.write_bytes(images[kind])
+            else:
+                target.unlink(missing_ok=True)
         if "icon" in images:
-            icon = STATE.parent / "icons" / ("%d.png" % appid)
+            icon = DATA / "icons" / ("%d.png" % appid)
             icon.parent.mkdir(parents=True, exist_ok=True)
             icon.write_bytes(images["icon"])
-            steam.js(JS_ICON, appid=appid, path=str(icon))
-        print("artwork", p["name"])
-        state[str(appid)] = stamp
-    for s in have:
-        if s["appid"] not in keep:
-            print("remove", s["name"])
-            if not dry:
-                steam.js("SteamClient.Apps.RemoveShortcut(a.appid);", appid=s["appid"])
-                state.pop(str(s["appid"]), None)
-    if not dry:
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(state, indent=1))
-        r = steam.js(JS_COLLECTION, name=COLLECTION, appids=sorted(keep))
-        print("collection %s: %d added, %d apps" % (COLLECTION, r["added"], r["size"]))
+            put(entry, 1, b"icon", str(icon).encode())
+        state[str(appid)] = fingerprint(p)
+    for appid in removed:
+        for suffix in GRID_SUFFIX.values():
+            (grid / ("%d%s.png" % (appid, suffix))).unlink(missing_ok=True)
+        (DATA / "icons" / ("%d.png" % appid)).unlink(missing_ok=True)
+        state.pop(str(appid), None)
+    data = vdf_dump(root)
+    if data != raw:
+        write(path, data)
+    if cid is not None and local is not None:
+        if cid == "":
+            cid = create_cloud_collection(cfg, write)
+        current = collections.get(cid, {"id": cid, "added": [], "removed": []})
+        if members(current, keep, present) != current.get("added"):
+            collections[cid] = dict(current, added=members(current, keep, present))
+            write(local_path, set_local_collections(local, collections))
+    STATE.write_text(json.dumps(state, indent=1))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, IndexError, struct.error) as e:
+        # 1 means "changes needed" to --check
+        print("duodeck-ports-sync: %s" % e, file=sys.stderr)
+        sys.exit(2)

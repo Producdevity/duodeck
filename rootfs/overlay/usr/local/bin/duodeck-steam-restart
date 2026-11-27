@@ -1,0 +1,5 @@
+#!/bin/bash
+# Asks the running Steam to quit. duodeck-steam then starts it again, running duodeck-ports-sync first.
+root=$HOME/.local/share/Steam
+touch "/run/user/$(id -u)/duodeck-steam-restart" || exit 1
+LD_LIBRARY_PATH=$root/steamrtarm64 exec "$root/steamrtarm64/steam" -shutdown
