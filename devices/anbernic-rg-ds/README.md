@@ -31,7 +31,9 @@ DualSense.
 
 - Audio: RK817 codec (ALSA card `rk817_ext`).
 - Wi-Fi: Realtek RTL8821CS on SDIO (`rtw88_8821cs`).
-- Sleep: the kernel offers `s2idle` and `deep`.
+- Sleep: the kernel offers `s2idle` and `deep`; DuoDeck uses neither yet. Steam's Sleep, idle sleep and closing the
+  lid turn both backlights off and freeze the screen's login session (gamescope, Steam and the game). The power
+  button or opening the lid wakes it. With Balatro running, the CPUs went from 54 % to 3 % busy.
 
 ## GPU drivers
 
