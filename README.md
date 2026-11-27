@@ -50,6 +50,8 @@ DuoDeck builds on [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (GPL-
 Files taken from it keep their original notices. `duodeck-steam-ui-scale` is adapted from
 [DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0). The kernel configuration, patches, device tree, panel driver
 and bootloader come from [ROCKNIX](https://github.com/ROCKNIX/distribution).
+Steam's performance overlay is drawn by [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT), built in
+`packages/mangohud`.
 
 ## License
 

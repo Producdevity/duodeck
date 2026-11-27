@@ -21,8 +21,8 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       libsecret gdk-pixbuf2 pango cairo libpng libjpeg-turbo libvdpau libsm libice unzip zstd bubblewrap \
       xorg-xwayland xorg-xprop lsof which love \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
-# Our own builds: gamescope patched for PanVK on this GPU, and gtk2, which Steam needs. A repository update must
-# not replace the patched gamescope.
+# Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, and MangoHud for Steam's
+# performance overlay. A repository update must not replace the patched gamescope.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
  && sed -i '/^\[options\]/a IgnorePkg = gamescope' /etc/pacman.conf \

@@ -12,5 +12,14 @@ if [ "$SECOND_SCREEN" = 1 ] && [ -f /etc/duodeck/touch-panels ]; then
     break
   done </etc/duodeck/touch-panels
 fi
+overlay=()
+if [ "$PERF_OVERLAY" = 1 ] && command -v mangoapp >/dev/null; then
+  # Steam writes the level picked in Quick Access > Performance to this file, and gamescope's mangoapp draws it.
+  export MANGOHUD_CONFIGFILE=$XDG_RUNTIME_DIR/mangohud.conf
+  echo no_display >"$MANGOHUD_CONFIGFILE"
+  export STEAM_USE_MANGOAPP=1 STEAM_MANGOAPP_PRESETS_SUPPORTED=1 STEAM_MANGOAPP_HORIZONTAL_SUPPORTED=1
+  export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
+  overlay=(--mangoapp)
+fi
 exec gamescope --backend drm -O "$MAIN_OUTPUT" "${screens[@]}" -W 640 -H 480 -r 60 -e --xwayland-count 2 \
-  --hide-cursor-delay 3000 --default-touch-mode 4 -- /usr/local/bin/duodeck-steam
+  --hide-cursor-delay 3000 --default-touch-mode 4 "${overlay[@]}" -- /usr/local/bin/duodeck-steam

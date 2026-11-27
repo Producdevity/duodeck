@@ -1,0 +1,32 @@
+# MangoHud with mangoapp, the performance overlay gamescope draws for Steam's Quick Access > Performance.
+# Based on Arch Linux's extra/mangohud, which Arch Linux ARM does not ship. The NVIDIA and mangoplot parts are left out.
+_pkgname=MangoHud
+pkgname=mangohud
+pkgver=0.8.4
+pkgrel=1
+pkgdesc='Vulkan and OpenGL overlay for FPS, CPU and GPU load, and mangoapp for gamescope'
+arch=(aarch64)
+url='https://github.com/flightlessmango/MangoHud'
+license=(MIT)
+makedepends=(cmocka git glslang libxrandr meson python-mako vulkan-headers)
+depends=(dbus fmt glfw libglvnd libx11 libxkbcommon vulkan-icd-loader wayland)
+source=("$pkgname-$pkgver.tar.xz::https://github.com/flightlessmango/MangoHud/releases/download/v$pkgver/$_pkgname-v$pkgver-Source.tar.xz")
+b2sums=('06bdfcd26e14ff544e4dea4e39b8f7da6119d87fc7e14f381cf8c47bba69508a4768b8584600424adb8ca2a2f6f4c2d84d63683addeb83bd0dd9a1e055febdb8')
+
+prepare() {
+  cd "$_pkgname-v$pkgver"
+  sed -i "s/  cmocka = subproject('cmocka')//g" meson.build
+  sed -i "s/cmocka_dep = cmocka.get_variable('cmocka_dep')/cmocka_dep = dependency('cmocka')/g" meson.build
+}
+
+build() {
+  arch-meson "$_pkgname-v$pkgver" build -Dmangoapp=true -Dmangohudctl=true -Dmangoplot=disabled \
+    -Dwith_xnvctrl=disabled -Dtests=disabled
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "$pkgdir"
+  install -Dm644 "$srcdir/$_pkgname-v$pkgver/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname/"
+  rm -f "$pkgdir/usr/lib/libimgui.a"
+}
