@@ -41,6 +41,5 @@ COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service \
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
  && systemctl disable systemd-networkd-wait-online.service \
- && systemctl mask systemd-firstboot.service sleep.target suspend.target hibernate.target \
-      hybrid-sleep.target suspend-then-hibernate.target \
+ && systemctl mask systemd-firstboot.service hibernate.target hybrid-sleep.target suspend-then-hibernate.target \
  && rm -f /etc/ssh/ssh_host_*

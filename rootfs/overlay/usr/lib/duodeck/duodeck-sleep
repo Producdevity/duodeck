@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""duodeck-sleep: turns the backlights off until the power button is pressed. "duodeck-sleep wake" turns them on.
+
+Run by DuoDeck's systemd-suspend.service. The kernel is not suspended."""
+import glob, os, select, struct, sys
+
+EV_KEY, KEY_POWER = 1, 116
+EVENT = struct.Struct("llHHi")
+
+
+def backlights(power):
+    for path in glob.glob("/sys/class/backlight/*/bl_power"):
+        with open(path, "w") as f:
+            f.write("%d\n" % power)
+
+
+def has_power_key(path):
+    words = open(path + "/device/capabilities/key").read().split()
+    bits = 8 * struct.calcsize("l")
+    word = KEY_POWER // bits
+    return len(words) > word and bool(int(words[-1 - word], 16) >> (KEY_POWER % bits) & 1)
+
+
+def main():
+    if sys.argv[1:] == ["wake"]:
+        backlights(0)
+        return
+    buttons = [os.open("/dev/input/" + os.path.basename(p), os.O_RDONLY)
+               for p in glob.glob("/sys/class/input/event*") if has_power_key(p)]
+    if not buttons:
+        sys.exit("no input device has a power key; not turning the screens off")
+    backlights(4)
+    # Wake on release, so that the same press cannot reach whatever runs next.
+    pressed = set()
+    while True:
+        for fd in select.select(buttons, [], [])[0]:
+            data = os.read(fd, EVENT.size * 64)
+            for _, _, kind, code, value in EVENT.iter_unpack(data):
+                if kind == EV_KEY and code == KEY_POWER:
+                    if value == 1:
+                        pressed.add(fd)
+                    elif value == 0 and fd in pressed:
+                        return
+
+
+if __name__ == "__main__":
+    main()

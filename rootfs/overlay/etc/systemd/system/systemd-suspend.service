@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Replaces systemd's unit of the same name: "suspend" turns the screens off until the power button and never
+# suspends the kernel. It must stay a full unit, not a drop-in, so that systemd-sleep cannot run. If this file is
+# removed, mask sleep.target and suspend.target again, or systemd's own unit will suspend for real.
+[Unit]
+Description=DuoDeck sleep (screens off until the power button)
+DefaultDependencies=no
+Requires=sleep.target
+After=sleep.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+ExecStart=/usr/lib/duodeck/duodeck-sleep
+ExecStopPost=/usr/lib/duodeck/duodeck-sleep wake
