@@ -1,7 +1,7 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with seven patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
-the seventh drives its second screen.
+Arch's gamescope 3.17.0 with eight patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+the last two drive its second screen.
 
 | Patch | Why |
 | --- | --- |
@@ -12,6 +12,7 @@ the seventh drives its second screen.
 | `0005` locks around closing the display device | At exit one thread closed the KMS device through libseat while another was reading the same seatd socket, so gamescope could abort or hang. |
 | `0006` turns the blank overlay layer off | In a DRM session gamescope keeps a transparent full-screen layer above the game so the Steam overlay appears without a stutter. The RK3568 display hardware cannot show that pair directly, so every frame was composited. `gamescopectl paint_blank_overlay 1` restores the layer. |
 | `0007` shows one window on a second display | The DRM backend drives one connector. `--secondary-output` gives the other panel to one window. See [Second screen](#second-screen). |
+| `0008` lets a companion window have the second display | A program marked as a companion gets the panel even when it is alone and on Steam's own X server. See [Companion window](#companion-window). |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -164,6 +165,31 @@ gamescope --backend drm -O DSI-2 --secondary-output DSI-1 --secondary-touch fe5e
 - Internally gamescope leases the connector, its CRTC and two planes to itself, so the main output's code never
   uses them.
 - Both windows overlap on the same X screen. gamescope raises the touched one before it delivers a touch.
+
+### Companion window
+
+For a program that only exists to run on the second screen, such as the bottom-screen app
+(`rootfs/overlay/usr/share/duodeck/bottom-screen`). Added in `0008`, package 1.7.
+
+| | |
+| --- | --- |
+| Mark | The window's `WM_CLASS` class is `DuoDeckCompanion` (the second string of `WM_CLASS`; the first is free). gamescope reads it when the window is mapped and when `WM_CLASS` changes. SDL3 takes the class from `SDL_APP_ID`, SDL2 from `SDL_VIDEO_X11_WMCLASS`; set both. |
+| Eligible | Alone in its process or not, and on any Xwayland server, Steam's included. The title does not matter. |
+| Priority | A window that matches `--secondary-title` and is not a companion, as before (newest first, only if its process keeps another window for the main screen, not on the first server), has the display. A companion has it while there is none. When the game's window goes, the newest companion returns. |
+| Main screen | A companion never takes part in main-screen focus, with or without a second output. It cannot cover Steam or a game. |
+| Touch | As for any window on the second display: touches on that panel go to the window, so a companion gets them only while it has the display, and no companion receives touches meant for the main screen. |
+
+The log line `window 0x... 'title' (companion) goes to the second display` shows when a companion takes the panel.
+
+Tested with package 3.17.0-1.7 in the Steam session on the RG DS (`SECOND_SCREEN=1`, the bottom-screen app):
+
+| Check | Result |
+| --- | --- |
+| Companion alone | `window 0x... 'DuoDeck Bottom' (companion) goes to the second display`; `video_port0` (`DSI-1`) scanned out the app's buffer on `Cluster0`, Steam kept `Cluster1` on `video_port1`. The window's `WM_CLASS` read `"love", "DuoDeckCompanion"` on Steam's server `:0`. |
+| Main screen | Steam stayed focused (`GAMESCOPE_FOCUSED_APP` 769) and a screenshot of the main screen showed the home page with nothing of the app on it. |
+| Touch | Taps injected into the `DSI-1` touch device (`fe5e0000.i2c`) switched the app's pages and pressed its buttons; brightness and volume changed and were put back. |
+| Game window | `twowin` (a game-like client with a main and a `Secondary` window) on the game's server: the `Secondary` window took `DSI-1` (`Cluster0` buffer changed, no `(companion)` in the log line); 12 s later, when it exited, the companion took the panel back. The main window did not change Steam's focus or the main screen's plane. |
+| Restart | `steam-session` restarted twice with the app running; it came back each time. |
 
 ### Display planes
 
