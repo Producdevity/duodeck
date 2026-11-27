@@ -1,0 +1,3 @@
+# The bottom screen's trackpads (/usr/share/duodeck/bottom-screen/pads.lua) are a touchscreen that only InputPlumber
+# should read. gamescope would otherwise map it to the main screen and send its touches to Steam as well.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="DuoDeck Touchpads", ENV{LIBINPUT_IGNORE_DEVICE}="1"

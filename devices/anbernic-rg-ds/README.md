@@ -29,6 +29,12 @@ DualSense. DuoDeck merges them into a virtual Steam Deck controller instead, a U
 reads through hidraw. `hid-generic` drives it: `hid-steam` is blacklisted, because it removed and re-added its evdev
 nodes each time Steam opened or closed the hidraw node, and Steam's joystick scan crashed now and then on that.
 
+The bottom touch panel can stand in for the Deck's two trackpads: while the bottom-screen app's Trackpads page is
+shown, a helper turns touches on its two pads into a uinput touchscreen, `DuoDeck Touchpads`, which InputPlumber
+(patched, [packages/inputplumber](../../packages/inputplumber/README.md)) takes as a fifth source and passes to the
+Deck's trackpads. The capability map `duodeck_touchpads.yaml` turns its `BTN_0` and `BTN_1` into the pads' clicks. See
+[docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads).
+
 ## Other hardware
 
 - Audio: RK817 codec (ALSA card `rk817_ext`).

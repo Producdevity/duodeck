@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+# Clicks of the two trackpads drawn on the bottom screen. The positions come through the touchscreen source itself.
+# A click also sends full force, as a Deck trackpad pressed down does.
+version: 2
+kind: CapabilityMap
+name: DuoDeck Touchpads
+id: duodeck_touchpads
+
+mapping:
+  - name: Left pad click
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN0, value_type: button }
+    target_event:
+      touchpad: { name: LeftPad, touch: { button: Press } }
+  - name: Right pad click
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN1, value_type: button }
+    target_event:
+      touchpad: { name: RightPad, touch: { button: Press } }
+  - name: Left pad force
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN0, value_type: trigger }
+    target_event:
+      gamepad: { trigger: { name: LeftTouchpadForce } }
+  - name: Right pad force
+    source_events:
+      - evdev: { event_type: KEY, event_code: BTN1, value_type: trigger }
+    target_event:
+      gamepad: { trigger: { name: RightTouchpadForce } }
