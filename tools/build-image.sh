@@ -1,7 +1,9 @@
 #!/bin/bash
 # Assembles out/<device>/duodeck-<device>.img from the bootloader, our kernel and out/rootfs.tar.
 #   tools/build-image.sh [device]
-# SSH_KEY (default ~/.ssh/id_ed25519.pub) is the public key allowed to log in as root.
+# SSH_KEY (default ~/.ssh/id_ed25519.pub) is the public key allowed to log in as root; SSH_KEY= (empty) builds an
+# image without one, where sshd stays off until a key is added (docs/install.md#ssh).
+# DUODECK_VERSION (default dev) is written to /etc/duodeck-release.
 # Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents
 # (grown to the card on first boot).
 set -euo pipefail
@@ -10,14 +12,17 @@ DEVICE_NAME=${1:-anbernic-rg-ds}
 . "devices/$DEVICE_NAME/device.conf"
 
 if [ ! -f /.dockerenv ]; then
-  key=${SSH_KEY:-$HOME/.ssh/id_ed25519.pub}
-  grep -qE '^(ssh|ecdsa)-' "$key" || { echo "$key is not a public key"; exit 1; }
+  key=${SSH_KEY-$HOME/.ssh/id_ed25519.pub} pubkey=
+  if [ -n "$key" ]; then
+    grep -qE '^(ssh|ecdsa)-' "$key" || { echo "$key is not a public key"; exit 1; }
+    pubkey=$(cat "$key")
+  fi
   for f in out/rootfs.tar "out/$DEVICE_NAME/kernel/modules.tar" "cache/$DEVICE_NAME/uboot.bin"; do
     [ -f "$f" ] || { echo "missing $f"; exit 1; }
   done
   docker build -q --platform linux/arm64 -t duodeck-image-builder -f kernel/Dockerfile.image kernel >/dev/null
-  exec docker run --rm --platform linux/arm64 -e SSH_PUBKEY="$(cat "$key")" -v "$PWD:/src" -w /src \
-    duodeck-image-builder tools/build-image.sh "$DEVICE_NAME"
+  exec docker run --rm --platform linux/arm64 -e SSH_PUBKEY="$pubkey" -e DUODECK_VERSION="${DUODECK_VERSION:-dev}" \
+    -v "$PWD:/src" -w /src duodeck-image-builder tools/build-image.sh "$DEVICE_NAME"
 fi
 
 BOOT_UUID=d0d0dec0-0001-4b00-8000-000000000001
@@ -44,9 +49,12 @@ cat > $work/root/etc/fstab <<FSTAB
 PARTUUID=$ROOT_UUID / ext4 rw,noatime,x-systemd.growfs 0 1
 PARTUUID=$BOOT_UUID /boot vfat rw,noatime,umask=0077,nofail 0 2
 FSTAB
+echo "$DUODECK_VERSION" > $work/root/etc/duodeck-release
 install -d -m 700 $work/root/root/.ssh
-printf '%s\n' "$SSH_PUBKEY" > $work/root/root/.ssh/authorized_keys
-chmod 600 $work/root/root/.ssh/authorized_keys
+if [ -n "$SSH_PUBKEY" ]; then
+  printf '%s\n' "$SSH_PUBKEY" > $work/root/root/.ssh/authorized_keys
+  chmod 600 $work/root/root/.ssh/authorized_keys
+fi
 
 echo "== boot partition"
 cp "$kernel/Image" $work/boot/KERNEL

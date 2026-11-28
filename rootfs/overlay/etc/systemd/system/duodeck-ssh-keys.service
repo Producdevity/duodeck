@@ -1,0 +1,12 @@
+[Unit]
+Description=Import SSH keys from /boot/authorized_keys
+ConditionPathExists=/boot/authorized_keys
+RequiresMountsFor=/boot /root
+Before=sshd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duodeck-ssh-keys
+
+[Install]
+WantedBy=multi-user.target

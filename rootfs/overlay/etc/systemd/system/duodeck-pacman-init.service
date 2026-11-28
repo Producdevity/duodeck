@@ -1,0 +1,12 @@
+# The image ships no pacman keyring: one made at build time would give every card the same local master key.
+[Unit]
+Description=Create the pacman keyring
+ConditionPathExists=!/etc/pacman.d/gnupg/trustdb.gpg
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pacman-key --init
+ExecStart=/usr/bin/pacman-key --populate archlinuxarm
+
+[Install]
+WantedBy=multi-user.target

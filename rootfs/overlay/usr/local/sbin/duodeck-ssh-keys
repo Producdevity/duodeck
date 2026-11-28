@@ -1,0 +1,12 @@
+#!/bin/sh
+# Adds the public keys in /boot/authorized_keys to root's and removes the file. sshd starts once root has a key.
+set -eu
+src=/boot/authorized_keys
+umask 077
+mkdir -p /root/.ssh
+keys=$(sed 's/\r$//' "$src" | grep -E '^(ssh-|ecdsa-|sk-)' || true)
+[ -n "$keys" ] || { echo "no public key in $src"; rm -f "$src"; exit 0; }
+printf '%s\n' "$keys" | while IFS= read -r k; do
+  grep -qxF "$k" /root/.ssh/authorized_keys 2>/dev/null || printf '%s\n' "$k" >> /root/.ssh/authorized_keys
+done
+rm "$src"
