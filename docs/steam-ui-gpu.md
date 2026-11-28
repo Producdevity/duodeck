@@ -1,12 +1,17 @@
 # Steam UI on the GPU
 
 **Decision: keep `CEF_GPU=1` (the default).** Steam's web UI (steamwebhelper) draws on the GPU through Panfrost.
-`CEF_GPU=0` in `/etc/duodeck/session.conf` switches it back to software rendering (SwiftShader); restart
-`steam-session.service` after changing it.
+`CEF_GPU=0` in `/etc/duodeck/session.conf` switches it back to software rendering (SwiftShader); also clear
+`WEBHELPER_EXTRA_ARGS`, and restart `steam-session.service` after changing it.
 
 GPU rendering gives the full-screen UI 1.7 to 2.2 times the frames and video 2.4 times. Games run the same, memory use
 is the same or lower, and start-up takes as long. With software rendering, Quick Access over a game blacks out the
 rest of the screen. One cost remains: moving through Quick Access itself is about a third less smooth with the GPU.
+
+**Decision: run the web helper with `--use-angle=gles`** (`WEBHELPER_EXTRA_ARGS` in `session.conf`). Chromium then
+draws through OpenGL ES instead of desktop OpenGL. The home screen gains about 8 % frames, the library and Quick
+Access on the home screen about 6 %. Over a game the change stays inside the spread. No other switch tested beat
+the spread on more than one screen. See [Web helper flags](#web-helper-flags).
 
 ## Measured
 
@@ -103,3 +108,88 @@ GPU on, 30 s per run, each from a fresh session:
   reconciled.
 - The Night mode tint itself: the screenshots do not show it.
 - Steam's Media page had no recordings, so a test video was put into the page instead.
+
+## Web helper flags
+
+Measured 2026-11-28, same device and software as above, GPU on. Each run starts a fresh Steam session with the flags
+in `WEBHELPER_EXTRA_ARGS`, waits 75 s after sign-in, then measures:
+
+- Home: D-pad left and right, 30 s. Library: All Games, D-pad down and up, 30 s. Frames on screen per s, from
+  gamescope.
+- Quick Access on the home screen: D-pad, 20 s. Frames on screen per s, and `requestAnimationFrame` in the menu.
+- Quick Access over Balatro at its main menu: game fps with the menu open and still, then game fps and menu
+  frames while moving through the menu.
+
+Per-thread CPU and per-process GPU time were sampled in the same windows. The absolute numbers are a little below the
+tables above, which ran without those samplers; compare within this section only. Variants were run alternating with
+their reference.
+
+### Where the frame time goes
+
+Home screen, D-pad, default flags. The four cores are 83-85 % busy.
+
+- The web helper's GPU process main thread is busy 97 % of the time (Chrome trace). Each frame draws about 12
+  render passes at about 3 ms each, waits 6-7 ms for vsync parameters from X, and flushes tile raster. Inside it,
+  about 35 % is kernel time (Panfrost job submission and buffer object create, map and unmap), 27 % Mesa, 16 % Skia
+  and 7 % ANGLE.
+- The page's main thread is busy 74 %. One main frame takes about 67 ms; 42 ms of that is style recalculation that
+  Steam's own scripts force inside animation-frame callbacks. In the library it is busy 98 %.
+- From a frame reaching the GPU process to its swap takes 130-140 ms, so the GPU process is what limits the frames
+  on screen.
+- The render passes come from Steam's CSS: 12 backdrop blurs (two of 8 px over large areas, ten of 100 px),
+  13 elements with blur, saturate and brightness filters, 11 multiply blends, 3 masks and 44 opacity groups on the
+  home page. Command-line switches cannot change that.
+- Quick Access over a game: the game drops from 34 to about 28 fps with the menu open and still, and to about 22 fps
+  while moving through it. Balatro's own GPU fragment work then falls from 96 % to 78 % busy while the menu and
+  Xwayland take GPU time. gamescope composites the menu on the GPU because the display has one plane that can take
+  the menu's AFBC buffer (see `packages/gamescope/README.md`).
+
+### Results
+
+Frames on screen per s, one value per run. QAM is Quick Access.
+
+| Flags | Home | Library | QAM on home | QAM over Balatro: game fps / menu frames |
+| --- | --- | --- | --- | --- |
+| None (default, desktop OpenGL) | 10.2-11.1, mean 10.6 (7 runs) | 9.1-9.6, mean 9.3 | 18.0-19.3, mean 18.7 | 21.7-22.9, mean 22.4 / 8.9-9.6 (4 runs) |
+| `--use-angle=gles` | 11.0-11.9, mean 11.4 (10 runs) | 9.4-10.7, mean 9.9 | 19.2-20.7, mean 19.8 | 22.5-22.9, mean 22.7 / 8.9-10.7 (7 runs) |
+| `--use-gl=egl` | 5.8 | 5.0 | 7.4 | Chromium falls back to software (SwiftShader) |
+| `--disable-frame-rate-limit` | 8.9 | 6.7 | 13.5 | CPU 93 %; worse |
+| `--use-angle=gles` and `mesa_glthread=true` | 11.8 | 10.0 | 19.8 | |
+| `--use-angle=gles` and `--disable-gpu-vsync` | 11.2 | 10.0 | 19.3 | 21.9 / 10.2 |
+| `--use-angle=gles` and `--disable-smooth-scrolling` | 11.6 | 9.9 | 20.3 | |
+| `--use-angle=gles`, web helper at nice -5 | 11.2 | 9.7 | 18.0 | |
+| `--use-angle=gles` and `--disable-gpu-rasterization` | 11.5-13.3, mean 12.1 (4 runs) | 9.5-10.1, mean 9.8 | 20.0-20.9, mean 20.5 | 22.4, 22.4 / 11.1, 11.5 (2 runs) |
+| same, plus `--num-raster-threads=3` | 11.5 | 9.8 | 19.9 | |
+| same, plus `--enable-zero-copy` | 11.2 | 9.7 | 20.6 | |
+
+`mesa_glthread=true` on the default flags gave 11.1 on the home screen, inside the spread.
+
+Quick Access on the home screen straight after start-up (no library page behind it), three alternating pairs:
+
+| Flags | Frames on screen | Menu frames | QAM over Balatro, still: game fps | Moving: game fps / menu frames |
+| --- | --- | --- | --- | --- |
+| `--use-angle=gles` | 27.2, 29.0, 28.1 | 32.9, 33.2, 32.2 | 28.3, 27.9, 27.7 | 22.7, 22.2, 23.5 / 9.2, 10.1, 9.4 |
+| `--use-angle=gles` and `--disable-gpu-rasterization` | 29.7, 31.3, 29.6 | 36.2, 36.4, 35.8 | 28.0, 27.9, 27.4 | 21.9, 22.4, 22.5 / 9.2, 10.3, 11.6 |
+
+- ANGLE on OpenGL ES is the only change that beat the spread on the home screen, and it is not worse anywhere.
+- CPU raster (`--disable-gpu-rasterization`) on top of it beats the spread only for Quick Access on the home screen
+  (about 10 % more menu frames). The home screen and the library stay inside the spread, and over a game it changes
+  nothing. It is not shipped: it helps one screen only, and in a single robustness run with it video showed 18.8
+  frames per s and the home screen 11.9 (19.4 and 12.9 without it). It rendered correctly and survived the same
+  GPU process kill and sleep checks.
+- Steam's Reduce Motion setting (Accessibility) made no difference on the home screen (on 11.6, 12.6; off 12.7,
+  12.3) or in the library.
+- CPU use of all four cores stays within 2 points of the default flags in every window (home 82 %, library 79 %).
+
+### Robustness, `--use-angle=gles`
+
+- Home, library, Quick Access, the on-screen keyboard, the Media page and video render correctly. Chromium reports
+  `ANGLE_OPENGLES` with GPU compositing and GPU raster on.
+- 640x360 video in the page: 19.4 frames shown per s (16.5-16.7 with the default flags, table above).
+- Home screen D-pad without the samplers: 12.9 frames per s.
+- Killing the web helper's GPU process: Chromium started a new one on ANGLE OpenGL ES; D-pad 11.9 frames per s.
+- Sleep on the home screen and wake with the power key: the UI draws normally; D-pad 12.5 frames per s.
+- No kernel GPU messages other than Panfrost's memory shrinker, which also appears with the default flags. No core
+  dumps, no service restarts, no failed units.
+- With `CEF_GPU=0` the flag makes the GPU process crash twice at start; Chromium then uses SwiftShader as before
+  (home screen 5.6 frames per s with the samplers). `session.conf` says to clear it in that case.
