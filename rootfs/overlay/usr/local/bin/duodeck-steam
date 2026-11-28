@@ -44,11 +44,25 @@ fi
 cd "$root" || exit 1
 # Steam's SteamOS start-up movie is 1920x1200 VP9 at 60 fps, decoded on the CPU while Steam is still loading. Steam
 # plays a file of the same name from config/uioverrides instead.
-movie=$root/config/uioverrides/movies/steam_os_startup.webm black=/usr/share/duodeck/steam-startup-black.webm
-if [ "$BLACK_STARTUP_MOVIE" = 1 ]; then
-  [ -e "$movie" ] || { mkdir -p "${movie%/*}" && cp "$black" "$movie"; }
-elif cmp -s "$black" "$movie"; then
-  rm -f "$movie"
+# A file there that DuoDeck did not put there is kept; .duodeck-movie holds the checksum of the one it did.
+movie=$root/config/uioverrides/movies/steam_os_startup.webm stamp=$root/config/uioverrides/movies/.duodeck-movie
+black=/usr/share/duodeck/steam-startup-black.webm duo=/usr/share/duodeck/steam-startup-duodeck.webm
+# session.conf from before STARTUP_MOVIE: BLACK_STARTUP_MOVIE=0 asked for Steam's own movie.
+[ -z "$STARTUP_MOVIE" ] && [ "$BLACK_STARTUP_MOVIE" = 0 ] && STARTUP_MOVIE=steam
+case ${STARTUP_MOVIE:-duodeck} in
+  black) src=$black ;;
+  steam) src= ;;
+  *) src=$duo ;;
+esac
+if [ ! -e "$movie" ] || cmp -s "$movie" "$black" || cmp -s "$movie" "$duo" ||
+   [ "$(cat "$stamp" 2>/dev/null)" = "$(cksum <"$movie")" ]; then
+  if [ -z "$src" ]; then
+    rm -f "$movie" "$stamp"
+  else
+    cmp -s "$src" "$movie" || { mkdir -p "${movie%/*}" && cp "$src" "$movie.new" && mv "$movie.new" "$movie"; }
+    sum=$(cksum <"$movie")
+    [ "$(cat "$stamp" 2>/dev/null)" = "$sum" ] || echo "$sum" >"$stamp"
+  fi
 fi
 export PATH=/usr/lib/duodeck/steam-shims:$PATH
 # Proton imports user_settings.py from its own folder. DuoDeck's skips Steam's install-script run before a game when

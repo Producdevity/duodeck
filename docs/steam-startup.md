@@ -87,3 +87,19 @@ be less work in that thread (a smaller or pre-compiled UI bundle, or fewer popup
 Valve's code), or the page cache being warm before the session starts, which on a boot needs the read to begin in the
 initramfs or earlier than local-fs and not compete with the services the session waits for. The only start-up work in
 our own scripts is the 1.3 to 1.5 s before Steam is exec'd.
+
+## Start-up movie
+
+Steam's SteamOS start-up movie is 1920x1200 VP9 at 60 fps, decoded on the CPU while Steam is still loading; with it
+the home screen came about 7 s later. Steam plays a file of the same name from `config/uioverrides/movies` instead,
+and `duodeck-steam` puts one there according to `STARTUP_MOVIE` in `/etc/duodeck/session.conf`:
+
+| Value | Movie |
+| --- | --- |
+| `duodeck` (default) | DuoDeck's own, 4 s, 640x480 VP8 at 30 fps (`/usr/share/duodeck/steam-startup-duodeck.webm`) |
+| `black` | half a second of black |
+| `steam` | Steam's own |
+
+A `steam_os_startup.webm` of your own in that folder is kept: `duodeck-steam` only replaces a file it placed itself,
+which it recognises by content or by the checksum in `.duodeck-movie` next to it. The older `BLACK_STARTUP_MOVIE=0`
+still selects Steam's own movie.
