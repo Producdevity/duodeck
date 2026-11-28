@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds kernel.org Linux with ROCKNIX's patches and config for a device, plus the device's config fragment.
+# Builds kernel.org Linux with ROCKNIX's patches and config for a device, plus the device's config fragment
+# and patches.
 #   tools/build-kernel.sh [device]     output in out/<device>/kernel/
 # Runs itself in an arm64 Debian container. The source tree lives in a Docker volume: macOS filesystems are
 # case-insensitive, which the kernel tree does not survive.
@@ -53,6 +54,11 @@ done
 cp "$RK/packages/linux-drivers/generic-dsi/sources/panel-generic-dsi.c" "$WORK/linux/drivers/gpu/drm/panel/"
 echo 'obj-y += panel-generic-dsi.o' >> "$WORK/linux/drivers/gpu/drm/panel/Makefile"
 cp -a "$SOC/linux/dts/." "$WORK/linux/arch/arm64/boot/dts/"
+for p in "$ROOT/devices/$DEVICE_NAME/patches"/*.patch; do
+  [ -f "$p" ] || continue
+  echo "${p#"$ROOT"/}"
+  patch -d "$WORK/linux" -p1 --no-backup-if-mismatch -s < "$p"
+done
 
 step "configuration"
 cd "$WORK/linux"
