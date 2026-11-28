@@ -4,7 +4,7 @@
 -- for that lock while holding the lock every fopen needs, which froze the whole app.
 local ffi = require("ffi")
 ffi.cdef([[
-int pipe(int fds[2]);
+int pipe2(int fds[2], int flags);
 int close(int fd);
 long read(int fd, void *buf, size_t n);
 int waitpid(int pid, int *status, int options);
@@ -22,14 +22,16 @@ extern char **environ;
 ]])
 
 local C = ffi.C
-local O_RDONLY, O_WRONLY = 0, 1
+local O_RDONLY, O_WRONLY, O_CLOEXEC = 0, 1, 0x80000
 local POSIX_SPAWN_SETSIGMASK = 8
 
 local M = {}
 
 local function start(cmd)
   local fds = ffi.new("int[2]")
-  if C.pipe(fds) ~= 0 then return nil end
+  -- Close-on-exec, or a command another thread starts at the same time inherits the write end, and a long-lived one
+  -- (pactl subscribe) would keep this read from ever seeing the end of the output.
+  if C.pipe2(fds, O_CLOEXEC) ~= 0 then return nil end
   local fa = ffi.new("char[512]")
   C.posix_spawn_file_actions_init(fa)
   C.posix_spawn_file_actions_addopen(fa, 0, "/dev/null", O_RDONLY, 0)
