@@ -4,8 +4,9 @@
 # SSH_KEY (default ~/.ssh/id_ed25519.pub) is the public key allowed to log in as root; SSH_KEY= (empty) builds an
 # image without one, where sshd stays off until a key is added (docs/install.md#ssh).
 # DUODECK_VERSION (default dev) is written to /etc/duodeck-release.
-# Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents
-# (grown to the card on first boot).
+# Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents. On first
+# boot systemd-repart grows root to at most ROOT_GIB and adds p3, an ext4 /home on the rest of the card, so that a
+# later update can replace the root partition without touching Steam, games and saves.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEVICE_NAME=${1:-anbernic-rg-ds}
@@ -28,6 +29,7 @@ fi
 BOOT_UUID=d0d0dec0-0001-4b00-8000-000000000001
 ROOT_UUID=d0d0dec0-0002-4b00-8000-000000000002
 ROOT_TYPE=b921b045-1df0-41c3-af44-4c6f280d3fae
+ROOT_GIB=8
 kernel=out/$DEVICE_NAME/kernel
 work=/tmp/img
 mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees $work/boot/known-good
@@ -48,7 +50,14 @@ ln -sf ../run/systemd/resolve/stub-resolv.conf $work/root/etc/resolv.conf
 cat > $work/root/etc/fstab <<FSTAB
 PARTUUID=$ROOT_UUID / ext4 rw,noatime,x-systemd.growfs 0 1
 PARTUUID=$BOOT_UUID /boot vfat rw,noatime,umask=0077,nofail 0 2
+PARTLABEL=duodeck-home /home ext4 rw,noatime,x-systemd.growfs 0 2
 FSTAB
+# Written here rather than in the overlay: on a card from an older image the root partition already fills the card.
+mkdir -p $work/root/etc/repart.d
+printf '[Partition]\nType=root-arm64\nSizeMaxBytes=%sG\n' $ROOT_GIB > $work/root/etc/repart.d/50-root.conf
+printf '[Partition]\nType=home\nLabel=duodeck-home\nFormat=ext4\nSizeMinBytes=1G\n' > $work/root/etc/repart.d/60-home.conf
+# the steam user's home, on the new /home partition
+echo 'd /home/steam 0700 steam steam -' > $work/root/usr/lib/tmpfiles.d/duodeck-home.conf
 echo "$DUODECK_VERSION" > $work/root/etc/duodeck-release
 install -d -m 700 $work/root/root/.ssh
 if [ -n "$SSH_PUBKEY" ]; then
@@ -91,6 +100,7 @@ mcopy -s -i $work/boot.img $work/boot/* ::/
 echo "== root partition"
 used_mb=$(du -sm $work/root | cut -f1)
 root_mb=$((used_mb * 115 / 100 + 512))
+[ "$root_mb" -le $((ROOT_GIB * 1024)) ] || { echo "root needs $root_mb MiB, more than ROOT_GIB"; exit 1; }
 mke2fs -q -t ext4 -L duodeck-root -m 1 -d $work/root $work/root.img ${root_mb}M
 
 echo "== disk image"
