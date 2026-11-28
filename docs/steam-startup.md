@@ -3,7 +3,9 @@
 Time from the start of the Steam session to Steam's home screen, measured on the RG DS (Steam client mode flags
 `-gamepadui -steamos3 -steampal -steamdeck`, signed in). No change to the
 image came out of this work: the warm start is limited by one CPU thread inside Steam's web UI, and the one thing that
-helps a cold start (reading Steam's files ahead of time) cannot start early enough at boot to pay for itself.
+helps a cold start (reading Steam's files ahead of time) cannot start early enough at boot to pay for itself. A second
+round of tests (web UI cache, CPU competition, V8 and CEF flags, a profile of the renderer) found nothing that beats
+the run-to-run spread.
 
 ## Method
 
@@ -57,10 +59,31 @@ A cold start is 6 to 10 s slower than a warm one. That difference is random read
 | `--js-flags=--always-sparkplug` for the webhelper | Home at 58.2 s in the one run before it was stopped, about 20 s worse. |
 | Running the `duodeck-steam` steps in parallel | Not worth doing: they total 1.3 to 1.5 s. |
 | CPU governor | Already `performance`. |
+| Wiping the web UI's code cache (`Default/Code Cache/js`) before each start, alternating, 3 runs each | Home 43.9, 40.2, 38.6 s with the cache vs 55.9, 49.7, 50.9 s without. The cache is persistent, nothing clears it, and it is worth about 11 s. Keep it (never clear it in an updater or session script). |
+| `--js-flags=--min-semi-space-size=16` (and 32) for the webhelper, 6 runs each in blocks of 3 after a priming start (the cache entries depend on V8 flags, so alternating would recompile every time) | Home 41.05 s (16) and 41.1 s (32) vs 42.6 s base, single runs from 37.9 to 46.9 s. A first batch of 4 runs looked like 39.75 vs 42.6 s, the second did not repeat it. The 1.5 s difference is inside the spread. Not shipped. |
+| `--js-flags=--no-lazy-feedback-allocation` | 41.7, 38.9, 41.1, 41.8 s vs base 42.7, 40.4, 44.9, 42.5 s. Not clearly different. Not shipped. |
+| Timer-throttling flags, `-cef-disable-js-logging`, a bundle of smaller Chromium flags (3 alternating rounds each) | Home 39.9 to 41.3 s, 38.9 to 41.4 s and 40.7 to 43.7 s vs base 40.2 to 46.3 s. No effect. |
+| Higher priority for the Steam and webhelper processes (`nice`, 3 alternating rounds) | About 1 to 1.5 s better on average with a 3 to 4 s spread. Not a result. |
+| Swap and memory | zram swap unused, memory pressure (PSI) 0 during start. Not a factor. |
+
+## CPU load and profile
+
+The 4 Cortex-A55 cores are about 78 % busy (3.1 cores) between 20 and 40 s: loaded, not saturated. System-wide
+`perf` over a start puts the renderer main thread, the other CEF threads' `libcef.so` code and the kernel time of
+the same processes at the top. About 8 % of the sampled cycles belong to the measuring tools (screenshots, process
+lookups), the same for every variant.
+
+A V8 `--prof` profile of the renderer (run without code cache and with the profiler on, so absolute numbers are
+inflated) puts 56 % of ticks in `libcef.so` (V8 and Blink runtime) and 40 % in `libc.so.6`; JavaScript functions are
+3.8 % in total and none is above 0.2 %. A third of the `libc` ticks sit under one JavaScript caller, `CreateView`
+in the UI bundle, which creates the popup windows (Big Picture, main menu, quick access, toasts) with a call that
+blocks the renderer until the browser process has made the window. GC is 1.3 %. The time is in the native runtime and
+in waiting for window creation inside Valve's UI code, not in code we control.
 
 ## Where the time is
 
 The warm start is bound by single-thread speed of the CEF renderer running Steam's UI. What could still help would
-be less work in that thread (a smaller or pre-compiled UI bundle, which is Valve's code), or the page cache being
-warm before the session starts, which on a boot needs the read to begin in the initramfs or earlier than local-fs
-and not compete with the services the session waits for. Neither was tried.
+be less work in that thread (a smaller or pre-compiled UI bundle, or fewer popup windows created at start, which is
+Valve's code), or the page cache being warm before the session starts, which on a boot needs the read to begin in the
+initramfs or earlier than local-fs and not compete with the services the session waits for. The only start-up work in
+our own scripts is the 1.3 to 1.5 s before Steam is exec'd.
