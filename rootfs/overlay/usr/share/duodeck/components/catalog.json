@@ -1,0 +1,119 @@
+{
+ "schema": 1,
+ "hosting": {
+  "base_url": "",
+  "identity": "duodeck",
+  "signers": "/usr/share/duodeck/components/allowed_signers"
+ },
+ "proton": {
+  "name": "Proton",
+  "description": "The Windows compatibility layer every DuoDeck tool runs. Valve's comes from Steam; GE-Proton adds media codecs and game fixes.",
+  "preferred": ["Proton 11.0 (ARM64)"],
+  "stock": {"name": "Valve's Proton 11.0 (ARM64)", "notes": "Installed and updated by Steam."},
+  "sources": [
+   {
+    "id": "ge",
+    "name": "GE-Proton",
+    "type": "github",
+    "repo": "GloriousEggroll/proton-ge-custom",
+    "asset": "^GE-Proton([0-9]+-[0-9]+)-aarch64\\.tar\\.gz$",
+    "verdicts": []
+   }
+  ]
+ },
+ "kinds": {
+  "dxvk": {
+   "name": "Direct3D 8-11",
+   "description": "Turns Direct3D 8, 9, 10 and 11 into Vulkan. On this GPU only DXVK-Sarek 1.13 and later (async builds: 1.12) can create a device.",
+   "format": "dll-set",
+   "dlls": ["d3d8", "d3d9", "d3d10core", "d3d11", "dxgi"],
+   "proton_dir": "files/lib/wine/dxvk",
+   "force_env": {"PROTON_USE_WINED3D": "0"},
+   "force_env_x86_32": {"DXVK_LOG_LEVEL": "none"},
+   "stock": {
+    "name": "Proton's default (WineD3D)",
+    "notes": "DuoDeck's session sets PROTON_USE_WINED3D=1: Direct3D 9 runs on OpenGL; Direct3D 10 and 11 do not run."
+   },
+   "builtin": [
+    {
+     "version": "sarek-1.14.1-arm64ec",
+     "name": "DXVK-Sarek 1.14.1 (ARM64EC)",
+     "source": "image",
+     "upstream_version": "1.14.1",
+     "path": "/usr/share/duodeck/dxvk-sarek",
+     "layout": {"arm64ec": "arm64ec", "x86_64": "x64", "i386": "x32"},
+     "env": {"DXVK_LOG_LEVEL": "none"},
+     "notes": "Built from source for ARM64EC, so 64-bit games run it natively. No d3d10core: Proton's own stays in place."
+    }
+   ],
+   "preferred_source": "sarek",
+   "sources": [
+    {
+     "id": "sarek",
+     "name": "DXVK-Sarek",
+     "type": "github",
+     "repo": "pythonlover02/DXVK-Sarek",
+     "asset": "^dxvk-sarek-v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar\\.gz$",
+     "min": "1.13.0",
+     "env": {"DXVK_LOG_LEVEL": "none"},
+     "verdicts": [
+      {"min": "1.13.0", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-11-28)"}
+     ]
+    },
+    {
+     "id": "sarek-async",
+     "name": "DXVK-Sarek async",
+     "type": "github",
+     "repo": "pythonlover02/DXVK-Sarek",
+     "asset": "^dxvk-sarek-(?:dy)?async-v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar\\.gz$",
+     "min": "1.12.0",
+     "env": {"DXVK_LOG_LEVEL": "none"},
+     "verdicts": [
+      {"min": "1.12.0", "result": "works", "note": "Direct3D 11 test program ran on the RG DS (2026-11-28); DXVK_ASYNC=1 turns async on"}
+     ]
+    }
+   ]
+  },
+  "fex": {
+   "name": "x86 emulation (FEX)",
+   "description": "Runs the x86 and x86-64 code of Windows games under Proton. Builds of upstream FEX releases, made by DuoDeck.",
+   "format": "tree",
+   "files": {
+    "aarch64-windows/libarm64ecfex.dll": "files/lib/wine/aarch64-windows/libarm64ecfex.dll",
+    "aarch64-windows/libwow64fex.dll": "files/lib/wine/aarch64-windows/libwow64fex.dll",
+    "aarch64-unix/libarm64ecfex.so": "files/lib/wine/aarch64-unix/libarm64ecfex.so",
+    "aarch64-unix/libwow64fex.so": "files/lib/wine/aarch64-unix/libwow64fex.so"
+   },
+   "wine_paths": true,
+   "stock": {
+    "name": "FEX as shipped in Proton",
+    "notes": "Valve's build inside Proton 11.0 (ARM64)."
+   },
+   "sources": [
+    {"id": "fex", "name": "FEX", "type": "duodeck"}
+   ]
+  },
+  "mesa": {
+   "name": "GPU driver (Mesa)",
+   "description": "Panfrost (OpenGL) and PanVK (Vulkan) for the Mali-G52, for games run through Proton. Builds made by DuoDeck.",
+   "format": "tree",
+   "force_env": {
+    "VK_DRIVER_FILES": "{path}/share/vulkan/icd.d/panfrost_icd.json",
+    "VK_ICD_FILENAMES": "{path}/share/vulkan/icd.d/panfrost_icd.json",
+    "__EGL_VENDOR_LIBRARY_FILENAMES": "{path}/share/glvnd/egl_vendor.d/50_mesa.json",
+    "LIBGL_DRIVERS_PATH": "{path}/lib/dri",
+    "GBM_BACKENDS_PATH": "{path}/lib/gbm"
+   },
+   "prepend_env": {
+    "LD_LIBRARY_PATH": "{path}/lib"
+   },
+   "stock": {
+    "name": "System Mesa (Arch Linux ARM)",
+    "notes": "The driver Steam, gamescope and every game use unless a game picks another one."
+   },
+   "sources": [
+    {"id": "mesa", "name": "Mesa", "type": "duodeck"}
+   ]
+  }
+ }
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily check for new component releases
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

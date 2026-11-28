@@ -15,6 +15,10 @@ done
 [ -n "$idx" ] || { echo "duodeck-sarek: expected Steam's command for a game run by Proton: $*" >&2; exit 1; }
 [ -f "$sarek/arm64ec/dxgi.dll" ] || { echo "duodeck-sarek: no Sarek in $sarek" >&2; exit 1; }
 real=${args[idx]%/proton}
+if [ -f "$real/duodeck-tool.json" ]; then
+  echo "duodeck-sarek: ${real##*/} is a duodeck-components tool, which picks the Direct3D layer itself" >&2
+  exec "$@"
+fi
 root=$steam/duodeck-sarek
 farm=$root/${real##*/}
 

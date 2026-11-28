@@ -1,0 +1,1561 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""DuoDeck component manager: download, select and remove Direct3D layers, FEX builds and GPU drivers per game.
+
+  duodeck-components [--json] overview [--refresh]           all kinds: installed, selected, newest (for the UI)
+  duodeck-components [--json] list [KIND]                    installed components
+  duodeck-components [--json] available [KIND] [--refresh]   what can be installed
+  duodeck-components [--json] install KIND VERSION|stable|nightly [--file PATH [--sha256 HEX]] [--progress|--background]
+  duodeck-components [--json] remove KIND VERSION [--force]
+  duodeck-components [--json] set global|APPID KIND VERSION|stock|default
+  duodeck-components [--json] status [APPID] [--job ID]
+  duodeck-components [--json] tools                          write the Steam compatibility tools again
+  duodeck-components [--json] update [--auto]                newer releases; --auto installs them where enabled
+  duodeck-components [--json] config [KEY VALUE]             auto_update.KIND on|off, channel.KIND stable|nightly
+  duodeck-components launch --tool DIR -- VERB ARGS...       run by DuoDeck's compatibility tools (inside Steam's runtime)
+
+Everything lives in ~/.local/share/duodeck/components of the steam user; system files are never changed. A game picks
+components by running one of DuoDeck's compatibility tools; Valve's own Proton always runs unchanged. docs/components.md.
+"""
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import struct
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+SCHEMA = 1
+CATALOG = os.environ.get("DUODECK_COMPONENTS_CATALOG", "/usr/share/duodeck/components/catalog.json")
+HOME = os.environ.get("HOME") or "/home/steam"
+ROOT = os.environ.get("DUODECK_COMPONENTS_DIR", os.path.join(HOME, ".local/share/duodeck/components"))
+STEAM = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(HOME, ".local/share/Steam")
+TOOLS_DIR = os.path.join(STEAM, "compatibilitytools.d")
+TOOL_PREFIX = "duodeck"
+# Free space kept on the home file system after an install
+RESERVE = 512 << 20
+GITHUB_TTL = 6 * 3600
+USER_AGENT = "duodeck-components/1"
+FARM_LAYOUT = 1
+# Directory of a DLL set (normalized at install) -> Proton's directory for it. Proton for ARM64 copies its
+# aarch64-windows DLLs into system32 and its i386-windows DLLs into syswow64; x86-64 DLLs work in system32 for x86-64
+# games (FEX runs them), ARM64EC DLLs run natively there.
+PE_MACHINES = {"arm64ec": (0x8664, 0xaa64), "x86_64": (0x8664,), "i386": (0x14c,)}
+ARCH_ALIASES = {"x64": "x86_64", "x86_64": "x86_64", "amd64": "x86_64", "win64": "x86_64",
+                "x32": "i386", "x86": "i386", "i386": "i386", "i686": "i386", "win32": "i386",
+                "arm64ec": "arm64ec", "aarch64": "arm64ec", "arm64": "arm64ec", "arm64x": "arm64ec"}
+
+
+class Failure(Exception):
+    def __init__(self, code, message, **extra):
+        super().__init__(message)
+        self.code, self.message, self.extra = code, message, extra
+
+
+# ---------------------------------------------------------------- small helpers
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def write_text(path, text, mode=0o644):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def remove_tree(path):
+    if not os.path.lexists(path):
+        return
+    if os.path.islink(path) or not os.path.isdir(path):
+        os.unlink(path)
+        return
+    trash = "%s.trash.%d" % (path.rstrip("/"), os.getpid())
+    os.rename(path, trash)
+    shutil.rmtree(trash, ignore_errors=True)
+
+
+def tree_size(path):
+    total, seen = 0, set()
+    for base, dirs, files in os.walk(path):
+        for name in files:
+            try:
+                st = os.lstat(os.path.join(base, name))
+            except OSError:
+                continue
+            if (st.st_dev, st.st_ino) not in seen:
+                seen.add((st.st_dev, st.st_ino))
+                total += st.st_blocks * 512
+    return total
+
+
+def free_bytes(path):
+    while not os.path.exists(path):
+        path = os.path.dirname(path)
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize
+
+
+def version_key(text):
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"[.\-+]", text or "")]
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pe_machine(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+        off = struct.unpack_from("<I", head, 0x3c)[0]
+        if head[:2] != b"MZ" or head[off:off + 4] != b"PE\0\0":
+            return None
+        return struct.unpack_from("<H", head, off + 4)[0]
+    except (OSError, struct.error):
+        return None
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9.]+", "-", text.lower()).strip("-")
+
+
+class Lock:
+    """Serializes changes between this CLI, the bottom screen and the update timer. The store lock is held for a whole
+    install, so it does not wait; the selection lock is only held for a moment."""
+
+    def __init__(self, name=".lock", wait=0):
+        self.path, self.wait = os.path.join(ROOT, name), wait
+
+    def __enter__(self):
+        os.makedirs(ROOT, exist_ok=True)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        deadline = time.time() + self.wait
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.time() >= deadline:
+                    os.close(self.fd)
+                    raise Failure("busy", "another component operation is running")
+                time.sleep(0.2)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+
+
+# ---------------------------------------------------------------- catalog and state
+
+def host_path(path):
+    """Steam's container runtime, where games start, shows the host's /usr at /run/host/usr."""
+    if path.startswith("/usr/") and not os.path.exists(path) and os.path.exists("/run/host" + path):
+        return "/run/host" + path
+    return path
+
+
+def exists_anywhere(path):
+    return os.path.exists(path) or (path.startswith("/run/host/") and os.path.exists(path[len("/run/host"):]))
+
+
+def catalog():
+    data = read_json(host_path(CATALOG))
+    if not data or data.get("schema") != SCHEMA:
+        raise Failure("no_catalog", "missing or unsupported catalog %s" % CATALOG)
+    return data
+
+
+def kind_spec(kind):
+    cat = catalog()
+    if kind == "proton":
+        spec = dict(cat.get("proton", {}))
+        spec.setdefault("name", "Proton")
+        spec.setdefault("stock", {"name": "Valve's Proton"})
+        spec["format"] = "proton"
+        return spec
+    kinds = cat["kinds"]
+    if kind not in kinds:
+        raise Failure("bad_kind", "unknown kind %r (known: %s)" % (kind, ", ".join(sorted(kinds))))
+    return kinds[kind]
+
+
+def select_lock():
+    return Lock(".select.lock", wait=10)
+
+
+def selection():
+    data = read_json(os.path.join(ROOT, "selection.json"), {}) or {}
+    data.setdefault("global", {})
+    data.setdefault("games", {})
+    return data
+
+
+def settings():
+    data = read_json(os.path.join(ROOT, "settings.json"), {}) or {}
+    data.setdefault("auto_update", {})
+    data.setdefault("channel", {})
+    return data
+
+
+# ---------------------------------------------------------------- Proton installs (the base every DuoDeck tool wraps)
+
+def library_folders():
+    folders = [os.path.join(STEAM, "steamapps")]
+    text = None
+    try:
+        with open(os.path.join(STEAM, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        pass
+    for path in re.findall(r'"path"\s+"([^"]+)"', text or ""):
+        apps = os.path.join(path.replace("\\\\", "\\"), "steamapps")
+        if os.path.realpath(apps) not in [os.path.realpath(p) for p in folders]:
+            folders.append(apps)
+    return folders
+
+
+def is_arm64_proton(path):
+    return os.path.isfile(os.path.join(path, "proton")) and os.path.isdir(os.path.join(path, "files", "bin-arm64")) \
+        and os.path.isfile(os.path.join(path, "toolmanifest.vdf"))
+
+
+def proton_installs():
+    """ARM64 Proton builds: Valve's, installed by Steam, then the ones installed here (GE-Proton). x86-64 Proton
+    cannot be a base."""
+    found = []
+    for apps in library_folders():
+        common = os.path.join(apps, "common")
+        try:
+            names = sorted(os.listdir(common))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(common, name)
+            if not is_arm64_proton(path):
+                continue
+            try:
+                with open(os.path.join(path, "version")) as f:
+                    version = f.read().split()[-1]
+            except (OSError, IndexError):
+                version = "unknown"
+            found.append({"kind": "proton", "version": slug(name), "name": name, "path": path, "build": version,
+                          "builtin": True, "removable": False})
+    try:
+        names = sorted(os.listdir(store_dir("proton")), key=version_key)
+    except OSError:
+        names = []
+    for name in names:
+        path = store_dir("proton", name)
+        meta = read_json(os.path.join(path, "component.json"))
+        if meta and not name.startswith(".") and is_arm64_proton(path):
+            meta.update({"path": path, "builtin": False, "removable": True})
+            found.append(meta)
+    return found
+
+
+def default_proton():
+    installs = proton_installs()
+    if not installs:
+        return None
+    preferred = catalog().get("proton", {}).get("preferred", [])
+    for name in preferred:
+        for p in installs:
+            if p["name"] == name:
+                return p
+    return installs[0]
+
+
+# ---------------------------------------------------------------- installed components
+
+def builtin_components(kind):
+    spec = kind_spec(kind)
+    out = [{"kind": kind, "version": "stock", "name": spec["stock"]["name"], "builtin": True, "removable": False,
+            "stock": True, "notes": spec["stock"].get("notes", "")}]
+    for b in spec.get("builtin", []):
+        path = host_path(b["path"])
+        if os.path.isdir(path):
+            item = dict(b)
+            item["path"] = path
+            item.update({"kind": kind, "builtin": True, "removable": False})
+            out.append(item)
+    return out
+
+
+def store_dir(kind, version=None):
+    path = os.path.join(ROOT, "store", kind)
+    return os.path.join(path, version) if version else path
+
+
+def installed(kind=None):
+    if kind == "proton":
+        return proton_installs()
+    kinds = [kind] if kind else [k for k in catalog()["kinds"]]
+    out = []
+    for k in kinds:
+        out.extend(builtin_components(k))
+        try:
+            names = sorted(os.listdir(store_dir(k)), key=version_key)
+        except OSError:
+            names = []
+        for name in names:
+            meta = read_json(os.path.join(store_dir(k, name), "component.json"))
+            if not meta or name.startswith("."):
+                continue
+            meta.update({"path": store_dir(k, name), "builtin": False, "removable": True})
+            out.append(meta)
+    if not kind:
+        out.extend(proton_installs())
+    return out
+
+
+def find_installed(kind, version):
+    for c in installed(kind):
+        if c["version"] == version:
+            return c
+    return None
+
+
+def resolve_version(kind, version):
+    """'<source>-latest' follows the newest installed version of that source."""
+    if version and version.endswith("-latest"):
+        source = version[:-len("-latest")]
+        candidates = [c for c in installed(kind) if c.get("source") == source and not c.get("stock")]
+        if candidates:
+            return sorted(candidates, key=lambda c: version_key(c.get("upstream_version", c["version"])))[-1]
+        return None
+    return find_installed(kind, version)
+
+
+# ---------------------------------------------------------------- what can be installed
+
+def http_get(url, accept=None, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept or "*/*"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def github_releases(repo, refresh=False):
+    cache = os.path.join(ROOT, "cache", "github-%s.json" % repo.replace("/", "_"))
+    data = read_json(cache)
+    if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
+        return data["releases"]
+    try:
+        with http_get("https://api.github.com/repos/%s/releases?per_page=30" % repo,
+                      "application/vnd.github+json") as r:
+            releases = json.load(r)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        if data:
+            return data["releases"]
+        raise Failure("network", "cannot read the releases of %s: %s" % (repo, e))
+    keep = []
+    for rel in releases:
+        if rel.get("draft"):
+            continue
+        keep.append({"tag": rel["tag_name"], "published": rel.get("published_at"), "prerelease": rel.get("prerelease"),
+                     "assets": [{"name": a["name"], "size": a["size"], "url": a["browser_download_url"],
+                                 "digest": a.get("digest")} for a in rel.get("assets", [])]})
+    write_json(cache, {"fetched": time.time(), "releases": keep})
+    return keep
+
+
+def duodeck_index(refresh=False):
+    """Builds DuoDeck publishes itself (Mesa, FEX). The index is signed with an SSH key the image trusts."""
+    hosting = catalog().get("hosting", {})
+    base = hosting.get("base_url") or ""
+    if not base:
+        return []
+    cache = os.path.join(ROOT, "cache", "duodeck-index.json")
+    data = read_json(cache)
+    if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
+        return data["entries"]
+    try:
+        with http_get(base.rstrip("/") + "/index.json") as r:
+            raw = r.read()
+        with http_get(base.rstrip("/") + "/index.json.sig") as r:
+            sig = r.read()
+    except (urllib.error.URLError, OSError) as e:
+        if data:
+            return data["entries"]
+        raise Failure("network", "cannot read DuoDeck's component index: %s" % e)
+    verify_signature(raw, sig, hosting)
+    entries = json.loads(raw.decode()).get("components", [])
+    write_json(cache, {"fetched": time.time(), "entries": entries})
+    return entries
+
+
+def verify_signature(raw, sig, hosting):
+    import subprocess
+    signers = hosting.get("signers")
+    if not signers or not os.path.isfile(signers):
+        raise Failure("unsigned", "no trusted signers file for DuoDeck's component index")
+    with tempfile.TemporaryDirectory() as tmp:
+        sig_path = os.path.join(tmp, "index.sig")
+        with open(sig_path, "wb") as f:
+            f.write(sig)
+        p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", signers, "-I", hosting.get("identity", "duodeck"),
+                            "-n", "duodeck-components", "-s", sig_path], input=raw, capture_output=True)
+    if p.returncode != 0:
+        raise Failure("bad_signature", "DuoDeck's component index has no valid signature")
+
+
+def available(kind=None, refresh=False):
+    kinds = [kind] if kind else list(catalog()["kinds"]) + ["proton"]
+    out = []
+    for k in kinds:
+        spec = kind_spec(k)
+        have = {c["version"] for c in installed(k)}
+        for src in spec.get("sources", []):
+            if src["type"] == "github":
+                out.extend(github_entries(k, src, have, refresh))
+            elif src["type"] == "duodeck":
+                for e in duodeck_index(refresh):
+                    if e.get("kind") != k or e.get("source") != src["id"]:
+                        continue
+                    item = dict(e)
+                    item.update({"kind": k, "installed": e["version"] in have, "verified": "sha256",
+                                 "channel": e.get("channel", "stable")})
+                    out.append(item)
+    return out
+
+
+def github_entries(kind, src, have, refresh):
+    out = []
+    pattern = re.compile(src["asset"])
+    for rel in github_releases(src["repo"], refresh):
+        if rel["prerelease"] and not src.get("prereleases"):
+            continue
+        for asset in rel["assets"]:
+            m = pattern.match(asset["name"])
+            if not m:
+                continue
+            upstream = m.group(1)
+            if src.get("min") and version_key(upstream) < version_key(src["min"]):
+                continue
+            if upstream in src.get("exclude", []):
+                continue
+            pinned = src.get("sha256", {}).get(upstream)
+            digest = asset.get("digest") or ""
+            sha = pinned or (digest[7:] if digest.startswith("sha256:") else None)
+            version = "%s-%s" % (src["id"], upstream)
+            out.append({"kind": kind, "version": version, "source": src["id"], "upstream_version": upstream,
+                        "name": "%s %s" % (src["name"], upstream), "channel": "stable", "url": asset["url"],
+                        "size": asset["size"], "sha256": sha, "verified": "sha256" if sha else None,
+                        "published": rel["published"], "installed": version in have,
+                        "verdict": verdict(src, upstream), "repo": src["repo"], "tag": rel["tag"]})
+            break
+    out.sort(key=lambda e: version_key(e["upstream_version"]), reverse=True)
+    return out
+
+
+def verdict(src, upstream):
+    for rule in src.get("verdicts", []):
+        lo, hi = rule.get("min"), rule.get("max")
+        if (not lo or version_key(upstream) >= version_key(lo)) and (not hi or version_key(upstream) <= version_key(hi)):
+            return {"result": rule["result"], "note": rule.get("note", "")}
+    return {"result": "untested", "note": ""}
+
+
+# ---------------------------------------------------------------- install
+
+class Progress:
+    """Reports to stdout as JSON lines (--progress), to a job file (--background), or not at all."""
+
+    def __init__(self, mode=None, job=None):
+        self.mode, self.job, self.last = mode, job, 0.0
+        self.state = {"job": job, "state": "running", "phase": "start", "done": 0, "total": 0, "pid": os.getpid(),
+                      "started": time.time()}
+
+    def update(self, phase, done=0, total=0, force=False, **extra):
+        self.state.update(phase=phase, done=done, total=total, **extra)
+        now = time.time()
+        if not force and now - self.last < 0.5:
+            return
+        self.last = now
+        if self.mode == "stream":
+            emit({"event": "progress", "phase": phase, "done": done, "total": total})
+        elif self.mode == "job":
+            write_json(job_path(self.job), self.state)
+
+    def finish(self, result=None, error=None):
+        self.state.update(state="done" if error is None else "failed", finished=time.time(), result=result,
+                          error=error, phase="done")
+        if self.mode == "job":
+            write_json(job_path(self.job), self.state)
+
+
+def job_path(job):
+    return os.path.join(ROOT, "jobs", "%s.json" % job)
+
+
+def pick_entry(kind, version, entries):
+    spec = kind_spec(kind)
+    if version in ("stable", "nightly"):
+        wanted = [e for e in entries if e.get("channel", "stable") == version and
+                  (e.get("verdict") or {}).get("result") != "fails" and e.get("sha256")]
+        preferred = spec.get("preferred_source")
+        if preferred and any(e.get("source") == preferred for e in wanted):
+            wanted = [e for e in wanted if e.get("source") == preferred]
+        if not wanted:
+            raise Failure("not_available", "no %s build of %s is available" % (version, kind))
+        return wanted[0]
+    for e in entries:
+        if e["version"] == version:
+            return e
+    raise Failure("not_available", "%s %s is not in the catalog (see: available %s)" % (kind, version, kind))
+
+
+def download(entry, progress):
+    downloads = os.path.join(ROOT, "downloads")
+    os.makedirs(downloads, exist_ok=True)
+    name = os.path.basename(entry["url"].split("?")[0])
+    path = os.path.join(downloads, name)
+    part = path + ".part"
+    h = hashlib.sha256()
+    total = entry.get("size") or 0
+    done = 0
+    try:
+        with http_get(entry["url"], timeout=60) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or total or 0)
+            while True:
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                progress.update("download", done, total)
+    except (urllib.error.URLError, OSError) as e:
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        raise Failure("network", "download of %s failed: %s" % (entry["url"], e))
+    progress.update("download", done, total, force=True)
+    if h.hexdigest() != entry["sha256"]:
+        os.unlink(part)
+        raise Failure("checksum", "%s does not match its published sha256" % name)
+    os.replace(part, path)
+    return path
+
+
+def open_archive(path):
+    if path.endswith((".tar.zst", ".tzst")):
+        try:
+            return tarfile.open(path, "r:zst")
+        except (tarfile.CompressionError, ValueError):
+            import subprocess
+            p = subprocess.Popen(["zstd", "-dcq", path], stdout=subprocess.PIPE)
+            return tarfile.open(fileobj=p.stdout, mode="r|")
+    return tarfile.open(path, "r:*")
+
+
+def archive_size(path):
+    total = 0
+    with open_archive(path) as tar:
+        for m in tar:
+            total += m.size
+    return total
+
+
+def safe_extract(path, dest):
+    with open_archive(path) as tar:
+        if sys.version_info >= (3, 12):
+            tar.extractall(dest, filter="data")
+            return
+        root = os.path.realpath(dest)
+        for m in tar:
+            target = os.path.realpath(os.path.join(dest, m.name))
+            if not (target == root or target.startswith(root + os.sep)) or m.isdev() or m.islnk() or \
+                    (m.issym() and os.path.isabs(m.linkname)):
+                raise Failure("bad_archive", "unsafe entry %s" % m.name)
+            tar.extract(m, dest)
+
+
+def normalize_dll_set(src, dest, wanted):
+    """Finds the x64/x32/arm64ec folders anywhere in an extracted DLL archive and keeps their DLLs, checked by PE
+    machine type, as dest/<x86_64|i386|arm64ec>/."""
+    found = {}
+    for base, dirs, files in os.walk(src):
+        arch = ARCH_ALIASES.get(os.path.basename(base).lower())
+        dlls = [f for f in files if f.lower().endswith(".dll") and f[:-4].lower() in wanted]
+        if arch and dlls and arch not in found:
+            found[arch] = (base, dlls)
+    if "x86_64" not in found and "arm64ec" not in found:
+        raise Failure("bad_archive", "no 64-bit DLLs (%s) in the archive" % ", ".join(sorted(wanted)))
+    arches = {}
+    for arch, (base, dlls) in found.items():
+        os.makedirs(os.path.join(dest, arch))
+        for name in dlls:
+            machine = pe_machine(os.path.join(base, name))
+            if machine not in PE_MACHINES[arch]:
+                raise Failure("bad_archive", "%s/%s is not a %s DLL" % (os.path.basename(base), name, arch))
+            shutil.copy2(os.path.join(base, name), os.path.join(dest, arch, name.lower()))
+        arches[arch] = sorted(n.lower() for n in dlls)
+    for name in os.listdir(src):
+        top = os.path.join(src, name)
+        for f in ([top] if os.path.isfile(top) else [os.path.join(top, x) for x in os.listdir(top)] if os.path.isdir(top) else []):
+            if os.path.isfile(f) and re.match(r"(?i)(license|copying|readme)", os.path.basename(f)):
+                shutil.copy2(f, os.path.join(dest, os.path.basename(f)))
+    return arches
+
+
+def idle_priority():
+    """Downloads and unpacking must not stall a running game or Steam."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, 0, max(os.getpriority(os.PRIO_PROCESS, 0), 15))
+    except OSError:
+        pass
+    try:
+        import ctypes
+        # ioprio_set(IOPRIO_WHO_PROCESS, self, IOPRIO_CLASS_IDLE); 30 is its syscall number on arm64
+        nr = {"aarch64": 30, "x86_64": 251}.get(os.uname().machine)
+        if nr:
+            ctypes.CDLL(None, use_errno=True).syscall(nr, 1, 0, 3 << 13)
+    except (OSError, AttributeError):
+        pass
+
+
+def install(kind, version, file=None, sha256=None, progress=None, force=False):
+    progress = progress or Progress()
+    idle_priority()
+    spec = kind_spec(kind)
+    with Lock():
+        if file:
+            if not os.path.isfile(file):
+                raise Failure("not_found", "no file %s" % file)
+            actual = sha256_file(file)
+            if sha256 and actual != sha256.lower():
+                raise Failure("checksum", "%s does not match the given sha256" % file)
+            name = os.path.basename(file)
+            m = re.match(r"(.+?)\.(tar\.[a-z0-9]+|tgz|tzst)$", name)
+            stem = m.group(1) if m else name
+            entry = {"kind": kind, "version": slug(stem) if version in ("auto", "stable", "nightly") else version,
+                     "source": "file", "name": "%s (local file)" % stem, "sha256": actual, "channel": "local",
+                     "size": os.path.getsize(file), "auto_version": version == "auto"}
+            archive = file
+        else:
+            entry = pick_entry(kind, version, available(kind))
+            if not entry.get("sha256"):
+                raise Failure("unverified", "%s %s has no published checksum; not installed" % (kind, entry["version"]))
+            if (entry.get("verdict") or {}).get("result") == "fails" and not force:
+                raise Failure("does_not_work", "%s: %s (--force installs it anyway)" % (entry["name"], entry["verdict"]["note"]))
+            archive = None
+        final = store_dir(kind, entry["version"])
+        if os.path.isdir(final):
+            return {"installed": False, "already": True, "component": read_json(os.path.join(final, "component.json"))}
+        need = (entry.get("size") or 0) * 4 + RESERVE
+        free = free_bytes(ROOT)
+        if free < need:
+            raise Failure("no_space", "%d MB free, %d MB needed" % (free >> 20, need >> 20), free=free, need=need)
+        if archive is None:
+            archive = download(entry, progress)
+        try:
+            progress.update("check", force=True)
+            unpacked = archive_size(archive)
+            free = free_bytes(ROOT)
+            if free < unpacked + RESERVE:
+                raise Failure("no_space", "%d MB free, %d MB needed to unpack" % (free >> 20, (unpacked + RESERVE) >> 20),
+                              free=free, need=unpacked + RESERVE)
+            os.makedirs(store_dir(kind), exist_ok=True)
+            tmp = tempfile.mkdtemp(prefix=".tmp-", dir=store_dir(kind))
+            try:
+                progress.update("unpack", force=True)
+                raw = os.path.join(tmp, "raw")
+                os.mkdir(raw)
+                safe_extract(archive, raw)
+                content = os.path.join(tmp, "content")
+                meta = {"kind": kind, "version": entry["version"], "name": entry["name"], "source": entry.get("source"),
+                        "upstream_version": entry.get("upstream_version"), "sha256": entry["sha256"],
+                        "url": entry.get("url"), "channel": entry.get("channel"), "installed_at": int(time.time())}
+                if spec["format"] == "dll-set":
+                    meta["arches"] = normalize_dll_set(raw, content, set(spec["dlls"]))
+                    shutil.rmtree(raw)
+                elif spec["format"] == "tree":
+                    # macOS tar adds ._* AppleDouble entries
+                    entries = [e for e in os.listdir(raw) if not e.startswith("._") and e != "__MACOSX"]
+                    top = os.path.join(raw, entries[0]) if len(entries) == 1 and os.path.isdir(os.path.join(raw, entries[0])) else raw
+                    info = read_json(os.path.join(top, "duodeck-component.json"), {}) or {}
+                    if info.get("kind") != kind:
+                        raise Failure("bad_archive", "the archive is not a DuoDeck %s component" % kind)
+                    os.rename(top, content)
+                    meta.update({k: v for k, v in info.items() if k in ("build", "describe", "notes", "name", "channel",
+                                                                         "source", "upstream_version")})
+                    if entry.get("auto_version") and info.get("version"):
+                        meta["version"] = info["version"]
+                        final = store_dir(kind, slug(info["version"]))
+                        if os.path.isdir(final):
+                            raise Failure("already", "%s %s is already installed" % (kind, info["version"]))
+                elif spec["format"] == "proton":
+                    top = next((b for b, d, f in os.walk(raw) if b.count(os.sep) - raw.count(os.sep) <= 2 and
+                                is_arm64_proton(b)), None)
+                    if not top:
+                        raise Failure("bad_archive", "the archive is not an ARM64 Proton build")
+                    os.rename(top, content)
+                else:
+                    raise Failure("bad_catalog", "unknown format %s" % spec["format"])
+                for key in ("env",):
+                    src = next((s for s in spec.get("sources", []) if s["id"] == entry.get("source")), {})
+                    if src.get(key):
+                        meta[key] = src[key]
+                meta["size"] = tree_size(content)
+                meta["version"] = os.path.basename(final)
+                write_json(os.path.join(content, "component.json"), meta)
+                os.rename(content, final)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        finally:
+            if not file and archive and os.path.exists(archive):
+                os.unlink(archive)
+        post_install(kind, final)
+        changed = write_tools()
+    meta = read_json(os.path.join(final, "component.json"))
+    return {"installed": True, "component": meta, "steam_restart_needed": changed or steam_restart_needed()}
+
+
+def post_install(kind, path):
+    """A GPU driver's JSON manifests name their libraries by absolute path, which is only known after install."""
+    if kind != "mesa":
+        return
+    for base, dirs, files in os.walk(os.path.join(path, "share")):
+        for name in files:
+            if not name.endswith(".json"):
+                continue
+            manifest = os.path.join(base, name)
+            data = read_json(manifest)
+            if not isinstance(data, dict):
+                continue
+            node = data.get("ICD")
+            if node and "library_path" in node:
+                node["library_path"] = os.path.join(path, "lib", os.path.basename(node["library_path"]))
+                write_json(manifest, data)
+
+
+# ---------------------------------------------------------------- remove
+
+def selections_using(kind, version):
+    sel = selection()
+    users = []
+    if sel["global"].get(kind) == version:
+        users.append("global")
+    for app, kinds in sel["games"].items():
+        if kinds.get(kind) == version:
+            users.append(app)
+    return users
+
+
+def remove(kind, version, force=False):
+    with Lock(), select_lock():
+        comp = find_installed(kind, version)
+        if not comp:
+            raise Failure("not_installed", "%s %s is not installed" % (kind, version))
+        if not comp.get("removable"):
+            raise Failure("builtin", "%s %s comes with DuoDeck and cannot be removed" % (kind, version))
+        users = selections_using(kind, version)
+        if users and not force:
+            raise Failure("in_use", "selected for %s; --force puts those back to the default" % ", ".join(users),
+                          users=users)
+        if users:
+            sel = selection()
+            for u in users:
+                (sel["global"] if u == "global" else sel["games"][u]).pop(kind, None)
+            write_json(os.path.join(ROOT, "selection.json"), sel)
+        tool_users = []
+        for tool, apps in mapped_tools().items():
+            info = read_json(os.path.join(TOOLS_DIR, tool, "duodeck-tool.json"), {}) or {}
+            if (info.get("preset") or {}).get(kind) == version or (kind == "proton" and info.get("proton") == comp["path"]):
+                tool_users.extend(apps)
+        remove_tree(comp["path"])
+        gc_farms()
+        changed = write_tools()
+    return {"removed": True, "kind": kind, "version": version, "reset": users, "default_for": sorted(tool_users),
+            "steam_restart_needed": changed or steam_restart_needed()}
+
+
+# ---------------------------------------------------------------- selection
+
+def set_selection(scope, kind, version):
+    if kind != "proton":
+        kind_spec(kind)
+    if scope != "global" and not scope.isdigit():
+        raise Failure("bad_scope", "scope is 'global' or a Steam app ID")
+    with select_lock():
+        sel = selection()
+        target = sel["global"] if scope == "global" else sel["games"].setdefault(scope, {})
+        if version in ("default", ""):
+            target.pop(kind, None)
+        else:
+            if kind == "proton":
+                if version != "stock" and not find_installed("proton", version):
+                    raise Failure("not_installed", "no ARM64 Proton called %s" % version)
+            elif not resolve_version(kind, version) and not version.endswith("-latest"):
+                raise Failure("not_installed", "%s %s is not installed" % (kind, version))
+            target[kind] = version
+        if scope != "global" and not target:
+            sel["games"].pop(scope, None)
+        write_json(os.path.join(ROOT, "selection.json"), sel)
+    return {"scope": scope, "kind": kind, "selected": version}
+
+
+def effective(appid, preset=None):
+    """Per game > the tool's own preset > global > stock."""
+    sel = selection()
+    game = sel["games"].get(str(appid), {}) if appid else {}
+    out = {}
+    for kind in list(catalog()["kinds"]) + ["proton"]:
+        for origin, table in (("game", game), ("tool", preset or {}), ("global", sel["global"])):
+            if kind in table:
+                out[kind] = {"version": table[kind], "from": origin}
+                break
+        else:
+            out[kind] = {"version": "stock", "from": "default"}
+    return out
+
+
+# ---------------------------------------------------------------- Steam compatibility tools
+
+def tool_variants():
+    """One generic tool per ARM64 Proton. For the default Proton also presets in Steam's menu: the built-in Direct3D
+    layer and the newest installed working build of each source. Other builds are picked with `set`."""
+    presets = [("", {}, "DuoDeck")]
+    sources = {src["id"]: src for src in kind_spec("dxvk").get("sources", [])}
+    newest = {}
+    for c in installed("dxvk"):
+        if c.get("stock"):
+            continue
+        if c.get("builtin"):
+            presets.append(("-dxvk-" + c["version"], {"dxvk": c["version"]}, c["name"]))
+            continue
+        src, upstream = sources.get(c.get("source")), c.get("upstream_version") or ""
+        if not src or (src.get("min") and version_key(upstream) < version_key(src["min"])) \
+                or verdict(src, upstream)["result"] == "fails":
+            continue
+        key = version_key(upstream)
+        if c.get("source") not in newest or key > newest[c["source"]][0]:
+            newest[c["source"]] = (key, c)
+    for _, c in sorted(newest.values(), key=lambda kc: kc[1]["version"]):
+        presets.append(("-dxvk-" + c["version"], {"dxvk": c["version"]}, c["name"]))
+    return presets
+
+
+def write_tools():
+    """Writes the compatibility tools into Steam's compatibilitytools.d. Returns True when the set changed."""
+    os.makedirs(TOOLS_DIR, exist_ok=True)
+    wanted = {}
+    installs = proton_installs()
+    default = default_proton()
+    for proton in installs:
+        manifest = os.path.join(proton["path"], "toolmanifest.vdf")
+        try:
+            with open(manifest, encoding="utf-8") as f:
+                manifest_text = f.read()
+        except OSError:
+            continue
+        main = default is not None and proton["path"] == default["path"]
+        base = TOOL_PREFIX if main else TOOL_PREFIX + "-" + proton["version"]
+        for suffix, preset, label in (tool_variants() if main else tool_variants()[:1]):
+            name = base + suffix
+            display = "%s + %s" % (proton["name"], label)
+            wanted[name] = (proton, preset, display, manifest_text)
+    mapped = mapped_tools()
+    changed = False
+    for name, (proton, preset, display, manifest_text) in wanted.items():
+        changed |= write_tool(name, proton, preset, display, manifest_text)
+    for name in os.listdir(TOOLS_DIR):
+        path = os.path.join(TOOLS_DIR, name)
+        if not (name == TOOL_PREFIX or name.startswith(TOOL_PREFIX + "-")) or name in wanted:
+            continue
+        if not os.path.isfile(os.path.join(path, "duodeck-tool.json")):
+            continue
+        if name in mapped:
+            # A game still points at it: it keeps working and runs with the default components
+            continue
+        remove_tree(path)
+        changed = True
+    if changed:
+        os.makedirs(ROOT, exist_ok=True)
+        write_text(os.path.join(ROOT, "tools-changed"), time.strftime("%Y-%m-%dT%H:%M:%S\n"))
+    return changed
+
+
+LAUNCHER = """#!/bin/sh
+# DuoDeck component tool: hands over to duodeck-components, which runs Valve's Proton with the chosen components.
+# Steam runs its Direct3D driver query through every tool it did not install, at each start and one after another.
+# Under FEX on the RG DS each run takes over a minute; Valve's Proton reports no shader cache for this GPU either.
+case " $* " in *d3ddriverquery*) exit 1 ;; esac
+for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
+  [ -f "$c" ] && exec python3 "$c" launch --tool "${0%/*}" -- "$@"
+done
+echo "duodeck-components is missing" >&2
+exit 1
+"""
+
+
+def write_tool(name, proton, preset, display, manifest_text):
+    path = os.path.join(TOOLS_DIR, name)
+    info = {"schema": SCHEMA, "proton": proton["path"], "preset": preset, "display_name": display}
+    vdf = ('"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "%s"\n    {\n      "install_path" "."\n'
+           '      "display_name" "%s"\n      "from_oslist" "windows"\n      "to_oslist" "linux"\n    }\n  }\n}\n'
+           % (name, display.replace('"', "'")))
+    files = {"compatibilitytool.vdf": (vdf, 0o644), "toolmanifest.vdf": (manifest_text, 0o644),
+             "proton": (LAUNCHER, 0o755), "duodeck-tool.json": (json.dumps(info, indent=1, sort_keys=True) + "\n", 0o644)}
+    changed = not os.path.isdir(path)
+    os.makedirs(path, exist_ok=True)
+    for fname, (text, mode) in files.items():
+        target = os.path.join(path, fname)
+        try:
+            with open(target, encoding="utf-8") as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same:
+            write_text(target, text, mode)
+            if fname in ("compatibilitytool.vdf", "toolmanifest.vdf"):
+                changed = True
+    return changed
+
+
+def vdf_parse(text):
+    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    stack, key, root = [], None, {}
+    cur = root
+    for s, brace in tokens:
+        if brace == "{":
+            new = {}
+            cur[key] = new
+            stack.append(cur)
+            cur, key = new, None
+        elif brace == "}":
+            cur = stack.pop() if stack else root
+        elif key is None:
+            key = s
+        else:
+            cur[key] = s
+            key = None
+    return root
+
+
+def mapped_tools():
+    """Steam's per-game compatibility tool choices (config.vdf, as of Steam's last write)."""
+    try:
+        with open(os.path.join(STEAM, "config", "config.vdf"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    i = text.find('"CompatToolMapping"')
+    if i < 0:
+        return {}
+    data = vdf_parse(text[i:])
+    out = {}
+    for app, entry in (data.get("CompatToolMapping") or {}).items():
+        if isinstance(entry, dict) and entry.get("name"):
+            out.setdefault(entry["name"], []).append(app)
+    return out
+
+
+def tool_for_app(appid):
+    for tool, apps in mapped_tools().items():
+        if str(appid) in apps:
+            return tool
+    return None
+
+
+def steam_started():
+    best = None
+    try:
+        uid = os.getuid()
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open("/proc/%s/comm" % pid) as f:
+                    comm = f.read().strip()
+                st = os.stat("/proc/%s" % pid)
+            except OSError:
+                continue
+            if comm == "steam" and st.st_uid == uid:
+                best = st.st_mtime if best is None else min(best, st.st_mtime)
+    except OSError:
+        pass
+    return best
+
+
+def steam_restart_needed():
+    """Steam reads compatibilitytools.d when it starts; a tool written later shows up after a Steam restart."""
+    started = steam_started()
+    if started is None:
+        return False
+    try:
+        if os.stat(os.path.join(ROOT, "tools-changed")).st_mtime > started:
+            return True
+    except OSError:
+        pass
+    try:
+        names = os.listdir(TOOLS_DIR)
+    except OSError:
+        return False
+    for name in names:
+        vdf = os.path.join(TOOLS_DIR, name, "compatibilitytool.vdf")
+        if (name == TOOL_PREFIX or name.startswith(TOOL_PREFIX + "-")) and os.path.exists(vdf) and \
+                os.stat(vdf).st_mtime > started:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- launch: the Proton copy with the chosen files
+
+def dll_overlays(comp, kind_spec_):
+    """Files for Proton's DXVK folder from a Direct3D layer: ARM64EC (else x86-64) for 64-bit games, i386 for 32-bit."""
+    root = comp["path"]
+    layout = comp.get("layout") or {}
+    folder = kind_spec_["proton_dir"]
+    out = {}
+    for proton_arch, choices in (("aarch64-windows", ("arm64ec", "x86_64")), ("i386-windows", ("i386",))):
+        for arch in choices:
+            src = os.path.join(root, layout.get(arch, arch))
+            if os.path.isdir(src):
+                for name in sorted(os.listdir(src)):
+                    if name.lower().endswith(".dll") and name[:-4].lower() in kind_spec_["dlls"]:
+                        out["%s/%s/%s" % (folder, proton_arch, name.lower())] = os.path.join(src, name)
+                break
+    return out
+
+
+def wine_path_files(proton):
+    """Wine finds its own DLLs next to the real paths of its loader and ntdll.so. Real files (hard links) for these in
+    the copy make Wine load files replaced in its DLL folders, such as FEX's, from the copy rather than from Proton."""
+    out = {}
+    bindir = os.path.join(proton, "files", "bin-arm64")
+    for name in sorted(os.listdir(bindir)):
+        if os.path.isfile(os.path.join(bindir, name)):
+            out["files/bin-arm64/" + name] = os.path.realpath(os.path.join(bindir, name))
+    ntdll = os.path.join(proton, "files", "lib", "wine", "aarch64-unix", "ntdll.so")
+    if os.path.isfile(ntdll):
+        out["files/lib/wine/aarch64-unix/ntdll.so"] = os.path.realpath(ntdll)
+    return out
+
+
+def tree_overlays(comp, kind_spec_):
+    out = {}
+    for rel, dest in kind_spec_.get("files", {}).items():
+        src = os.path.join(comp["path"], rel)
+        if os.path.isfile(src):
+            out[dest] = src
+    return out
+
+
+def place(src, dst):
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def populate(real, farm, tree):
+    os.mkdir(farm)
+    names = set(os.listdir(real)) | set(tree)
+    for name in sorted(names):
+        target = os.path.join(farm, name)
+        node = tree.get(name)
+        if node is None:
+            os.symlink(os.path.join(real, name), target)
+        elif isinstance(node, dict):
+            populate(os.path.join(real, name), target, node)
+        else:
+            # a real file, not a link: Steam's container runtime does not see /usr of the host
+            place(node, target)
+
+
+def build_farm(proton, overlays):
+    """A copy of Proton's folder made of symlinks, with the overlay files in place. Proton copies DLLs into the game's
+    prefix from its own folder and links its builtins from wherever it runs, so this changes only games run through it."""
+    try:
+        with open(os.path.join(proton, "version"), "rb") as f:
+            version = f.read()
+    except OSError:
+        version = b""
+    st = os.stat(os.path.join(proton, "proton"))
+    parts = [str(FARM_LAYOUT), proton, version.decode(errors="replace"), "%d %d" % (st.st_mtime, st.st_size)]
+    for dest in sorted(overlays):
+        s = os.stat(overlays[dest])
+        parts.append("%s %s %d %d" % (dest, overlays[dest], s.st_mtime, s.st_size))
+    stamp = "\n".join(parts) + "\n"
+    key = hashlib.sha256(stamp.encode()).hexdigest()[:16]
+    farm = os.path.join(ROOT, "farms", "%s-%s" % (slug(os.path.basename(proton)), key))
+    marker = os.path.join(farm, ".duodeck-farm")
+    try:
+        with open(marker) as f:
+            if f.read() == stamp:
+                return farm
+    except OSError:
+        pass
+    tree = {}
+    for dest, src in overlays.items():
+        node = tree
+        parts_ = dest.split("/")
+        for p in parts_[:-1]:
+            node = node.setdefault(p, {})
+        node[parts_[-1]] = src
+    os.makedirs(os.path.dirname(farm), exist_ok=True)
+    tmp = "%s.build.%d" % (farm, os.getpid())
+    shutil.rmtree(tmp, ignore_errors=True)
+    populate(proton, tmp, tree)
+    with open(os.path.join(tmp, ".duodeck-farm"), "w") as f:
+        f.write(stamp)
+    if os.path.isdir(farm):
+        remove_tree(farm)
+    try:
+        os.rename(tmp, farm)
+    except OSError:
+        # another start of the same game built it at the same time
+        shutil.rmtree(tmp, ignore_errors=True)
+    return farm
+
+
+def gc_farms():
+    """Removes Proton copies that refer to files no longer installed."""
+    base = os.path.join(ROOT, "farms")
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        marker = os.path.join(base, name, ".duodeck-farm")
+        try:
+            with open(marker) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            if ".build." in name:
+                shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+            continue
+        ok = os.path.isdir(lines[1]) if len(lines) > 1 else False
+        for line in lines[4:]:
+            fields = line.split(" ")
+            if len(fields) >= 4 and not exists_anywhere(" ".join(fields[1:-2])):
+                ok = False
+        if not ok:
+            remove_tree(os.path.join(base, name))
+
+
+def launch_plan(tool_info, appid):
+    """What a start through a DuoDeck tool uses: Proton folder, overlay files, environment, and the choices."""
+    eff = effective(appid, tool_info.get("preset"))
+    proton = tool_info["proton"]
+    if eff["proton"]["version"] != "stock":
+        p = find_installed("proton", eff["proton"]["version"])
+        if p:
+            proton = p["path"]
+        else:
+            eff["proton"]["missing"] = True
+    overlays, env, force_env, applied = {}, {}, {}, {}
+    for kind, choice in eff.items():
+        if kind == "proton" or choice["version"] == "stock":
+            continue
+        spec = kind_spec(kind)
+        comp = resolve_version(kind, choice["version"])
+        if not comp:
+            choice["missing"] = True
+            continue
+        applied[kind] = comp["version"]
+        if spec["format"] == "dll-set":
+            overlays.update(dll_overlays(comp, spec))
+        else:
+            overlays.update(tree_overlays(comp, spec))
+        if spec.get("wine_paths"):
+            overlays.update({rel: src for rel, src in wine_path_files(proton).items() if rel not in overlays})
+        for k, v in (comp.get("env") or {}).items():
+            env[k] = v
+        for k, v in spec.get("force_env", {}).items():
+            force_env[k] = v.replace("{path}", comp["path"])
+        for k, v in spec.get("prepend_env", {}).items():
+            force_env[k] = v.replace("{path}", comp["path"]) + ((":" + os.environ[k]) if os.environ.get(k) else "")
+    return {"proton": proton, "overlays": overlays, "env": env, "force_env": force_env, "effective": eff,
+            "applied": applied}
+
+
+def launch(tool_dir, args):
+    """Runs inside Steam's container runtime. Any failure here falls back to Valve's Proton unchanged."""
+    appid = os.environ.get("SteamAppId") or os.environ.get("STEAM_COMPAT_APP_ID") or os.environ.get("SteamGameId") or ""
+    info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
+    proton = info.get("proton")
+    if not proton or not os.path.isfile(os.path.join(proton, "proton")):
+        # the Proton this tool was made for has been removed
+        try:
+            proton = default_proton()["path"]
+            info["proton"] = proton
+        except (Failure, TypeError, KeyError, OSError):
+            pass
+    log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": appid, "tool": os.path.basename(tool_dir.rstrip("/")),
+           "verb": args[0] if args else None}
+    target = os.path.join(proton, "proton") if proton else None
+    try:
+        plan = launch_plan(info, appid)
+        farm = build_farm(plan["proton"], plan["overlays"]) if plan["overlays"] else plan["proton"]
+        target = os.path.join(farm, "proton")
+        for k, v in plan["env"].items():
+            os.environ.setdefault(k, v)
+        os.environ.update(plan["force_env"])
+        exe = next((a for a in args if a.lower().endswith(".exe") and os.path.isfile(a)), None)
+        if exe and pe_machine(exe) == 0x14c:
+            for kind in plan["applied"]:
+                for k, v in kind_spec(kind).get("force_env_x86_32", {}).items():
+                    if os.environ.get(k) != v:
+                        log.setdefault("overridden", {})[k] = os.environ.get(k)
+                    os.environ[k] = v
+        log.update(applied=plan["applied"], effective=plan["effective"], proton=target,
+                   env={k: os.environ.get(k) for k in sorted(set(plan["env"]) | set(plan["force_env"]) |
+                                                              set(log.get("overridden", {})))})
+    except Exception as e:  # noqa: BLE001 - the game must still start
+        log["error"] = "%s: %s" % (type(e).__name__, e)
+        print("duodeck-components: %s; starting Proton without components" % log["error"], file=sys.stderr)
+        target = os.path.join(proton, "proton") if proton else target
+    if args and args[0] in ("waitforexitandrun", "run"):
+        try:
+            write_json(os.path.join(ROOT, "launches", "%s.json" % (appid or "unknown")), log)
+        except OSError:
+            pass
+    if not target or not os.path.exists(target):
+        print("duodeck-components: no Proton found for %s" % tool_dir, file=sys.stderr)
+        return 1
+    os.execv(target, [target] + list(args))
+
+
+# ---------------------------------------------------------------- status, updates, settings
+
+def status(appid=None):
+    out = {"root": ROOT, "free_bytes": free_bytes(ROOT), "steam_restart_needed": steam_restart_needed(),
+           "tools": sorted(n for n in os.listdir(TOOLS_DIR) if n == TOOL_PREFIX or n.startswith(TOOL_PREFIX + "-"))
+           if os.path.isdir(TOOLS_DIR) else [], "global": selection()["global"], "jobs": jobs()}
+    try:
+        out["used_bytes"] = tree_size(ROOT)
+    except OSError:
+        out["used_bytes"] = 0
+    if appid:
+        tool = tool_for_app(appid)
+        info = read_json(os.path.join(TOOLS_DIR, tool or "-", "duodeck-tool.json"), {}) or {}
+        out["game"] = {"appid": str(appid), "steam_tool": tool, "duodeck_tool": bool(info),
+                       "effective": effective(appid, info.get("preset")),
+                       "selected": selection()["games"].get(str(appid), {}),
+                       "last_launch": read_json(os.path.join(ROOT, "launches", "%s.json" % appid))}
+        if not info:
+            out["game"]["note"] = "Steam runs this game without a DuoDeck tool, so component choices do not apply"
+    return out
+
+
+def jobs():
+    out = []
+    folder = os.path.join(ROOT, "jobs")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for name in names:
+        data = read_json(os.path.join(folder, name))
+        if not data:
+            continue
+        if data.get("state") == "running" and not pid_alive(data.get("pid")):
+            data["state"] = "failed"
+            data["error"] = {"code": "died", "message": "the job stopped without finishing"}
+        if data.get("state") != "running" and time.time() - (data.get("finished") or data.get("started") or 0) > 86400:
+            try:
+                os.unlink(os.path.join(folder, name))
+            except OSError:
+                pass
+            continue
+        out.append(data)
+    return out
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def overview(refresh=False):
+    """Everything the bottom screen's component page shows, in one call."""
+    conf = settings()
+    sel = selection()
+    out = []
+    for kind in list(catalog()["kinds"]) + ["proton"]:
+        spec = kind_spec(kind)
+        item = {"kind": kind, "name": spec["name"], "description": spec.get("description", ""),
+                "installed": installed(kind), "global": sel["global"].get(kind, "stock"),
+                "auto_update": bool(conf["auto_update"].get(kind)), "channel": conf["channel"].get(kind, "stable"),
+                "latest": {}}
+        try:
+            entries = available(kind, refresh)
+            for channel in ("stable", "nightly"):
+                try:
+                    e = pick_entry(kind, channel, entries)
+                    item["latest"][channel] = {"version": e["version"], "name": e["name"], "installed": e["installed"],
+                                               "size": e.get("size")}
+                except Failure:
+                    item["latest"][channel] = None
+        except Failure as e:
+            item["error"] = {"code": e.code, "message": e.message}
+        out.append(item)
+    return {"kinds": out, "steam_restart_needed": steam_restart_needed(), "free_bytes": free_bytes(ROOT),
+            "jobs": jobs()}
+
+
+def updates(auto=False):
+    out = []
+    conf = settings()
+    for kind in list(catalog()["kinds"]) + ["proton"]:
+        if auto and not conf["auto_update"].get(kind):
+            continue
+        channel = conf["channel"].get(kind, "stable")
+        try:
+            entries = available(kind)
+            newest = pick_entry(kind, channel, entries)
+        except Failure:
+            continue
+        have = [c for c in installed(kind) if c.get("source") == newest.get("source")]
+        latest_have = sorted(have, key=lambda c: version_key(c.get("upstream_version") or ""))[-1:] if have else []
+        if newest["installed"]:
+            continue
+        item = {"kind": kind, "version": newest["version"], "name": newest["name"], "channel": channel,
+                "installed": [c["version"] for c in latest_have]}
+        if auto and conf["auto_update"].get(kind):
+            try:
+                item["result"] = install(kind, newest["version"])
+            except Failure as e:
+                item["error"] = {"code": e.code, "message": e.message}
+        out.append(item)
+    return out
+
+
+def configure(key=None, value=None):
+    conf = settings()
+    if key is None:
+        return conf
+    m = re.match(r"(auto_update|channel)\.([a-z0-9]+)$", key)
+    if not m:
+        raise Failure("bad_key", "keys: auto_update.KIND, channel.KIND")
+    table, kind = m.groups()
+    kind_spec(kind)
+    if table == "auto_update":
+        if value not in ("on", "off"):
+            raise Failure("bad_value", "auto_update is on or off")
+        conf["auto_update"][kind] = value == "on"
+    else:
+        if value not in ("stable", "nightly"):
+            raise Failure("bad_value", "channel is stable or nightly")
+        conf["channel"][kind] = value
+    with select_lock():
+        write_json(os.path.join(ROOT, "settings.json"), conf)
+    return conf
+
+
+# ---------------------------------------------------------------- command line
+
+JSON_OUT = False
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def human(obj, command):
+    if command == "list":
+        for c in obj["components"]:
+            flag = "builtin" if c.get("builtin") else "%d MB" % ((c.get("size") or 0) >> 20)
+            print("%-6s %-28s %-10s %s" % (c["kind"], c["version"], flag, c.get("name", "")))
+    elif command == "available":
+        for c in obj["components"]:
+            v = (c.get("verdict") or {}).get("result", "")
+            print("%-6s %-28s %-9s %-10s %s%s" % (c["kind"], c["version"], c.get("channel", ""), v,
+                                                 "%d MB" % ((c.get("size") or 0) >> 20), "  installed" if c.get("installed") else ""))
+    else:
+        print(json.dumps(obj, indent=1, sort_keys=True))
+
+
+def background(argv):
+    """Starts the command detached and returns its job ID at once; progress goes to jobs/<id>.json."""
+    job = "%d-%d" % (int(time.time()), os.getpid())
+    os.makedirs(os.path.join(ROOT, "jobs"), exist_ok=True)
+    write_json(job_path(job), {"job": job, "state": "starting", "started": time.time(), "argv": argv})
+    pid = os.fork()
+    if pid:
+        os.waitpid(pid, 0)
+        return job
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    fd = os.open(os.devnull, os.O_RDWR)
+    for n in (0, 1, 2):
+        os.dup2(fd, n)
+    progress = Progress("job", job)
+    progress.state["argv"] = argv
+    try:
+        code = run(argv, progress)
+    except Failure as e:
+        err = {"code": e.code, "message": e.message}
+        err.update(e.extra)
+        progress.finish(error=err)
+        code = 1
+    except BaseException as e:  # noqa: BLE001
+        progress.finish(error={"code": "crash", "message": "%s: %s" % (type(e).__name__, e)})
+        code = 1
+    os._exit(code)
+
+
+def as_steam_user():
+    """Files belong to the steam user; root is switched to it so the store never gets root-owned files."""
+    if os.getuid() != 0 or os.environ.get("DUODECK_COMPONENTS_AS_ROOT"):
+        return
+    import pwd
+    try:
+        pw = pwd.getpwnam("steam")
+    except KeyError:
+        return
+    os.environ.update(HOME=pw.pw_dir, USER="steam", LOGNAME="steam")
+    os.initgroups("steam", pw.pw_gid)
+    os.setgid(pw.pw_gid)
+    os.setuid(pw.pw_uid)
+    os.execv(sys.executable, [sys.executable] + sys.argv)
+
+
+def take(argv, flag, has_value=False):
+    if flag not in argv:
+        return None
+    i = argv.index(flag)
+    if has_value:
+        if i + 1 >= len(argv):
+            raise Failure("usage", "%s needs a value" % flag)
+        value = argv[i + 1]
+        del argv[i:i + 2]
+        return value
+    del argv[i]
+    return True
+
+
+def run(argv, progress=None):
+    cmd, rest = (argv[0], argv[1:]) if argv else ("help", [])
+    if cmd == "list":
+        result = {"components": installed(rest[0] if rest else None)}
+    elif cmd == "available":
+        refresh = bool(take(rest, "--refresh"))
+        result = {"components": available(rest[0] if rest else None, refresh)}
+    elif cmd == "install":
+        file = take(rest, "--file", True)
+        sha = take(rest, "--sha256", True)
+        force = bool(take(rest, "--force"))
+        if len(rest) != 2:
+            raise Failure("usage", "install KIND VERSION|stable|nightly")
+        result = install(rest[0], rest[1], file, sha, progress, force)
+    elif cmd == "remove":
+        force = bool(take(rest, "--force"))
+        if len(rest) != 2:
+            raise Failure("usage", "remove KIND VERSION")
+        result = remove(rest[0], rest[1], force)
+    elif cmd == "set":
+        if len(rest) != 3:
+            raise Failure("usage", "set global|APPID KIND VERSION|stock|default")
+        result = set_selection(*rest)
+    elif cmd == "status":
+        job = take(rest, "--job", True)
+        if job:
+            result = read_json(job_path(job))
+            if result is None:
+                raise Failure("not_found", "no job %s" % job)
+        else:
+            result = status(rest[0] if rest else None)
+    elif cmd == "tools":
+        with Lock():
+            changed = write_tools()
+            gc_farms()
+        result = {"changed": changed, "steam_restart_needed": changed or steam_restart_needed()}
+    elif cmd == "overview":
+        result = overview(bool(take(rest, "--refresh")))
+    elif cmd == "update":
+        result = {"updates": updates(bool(take(rest, "--auto")))}
+    elif cmd == "config":
+        result = configure(*rest[:2]) if rest else configure()
+    else:
+        print(__doc__)
+        return 0 if cmd in ("help", "--help", "-h") else 2
+    result = dict(result) if isinstance(result, dict) else {"result": result}
+    result["ok"] = True
+    if progress and progress.mode:
+        progress.finish(result)
+        if progress.mode == "stream":
+            emit({"event": "done", "ok": True, "result": result})
+        return 0
+    if JSON_OUT:
+        emit(result)
+    else:
+        human(result, cmd)
+    return 0
+
+
+def main(argv):
+    global JSON_OUT
+    if argv[:1] == ["launch"]:
+        rest = argv[1:]
+        tool = take(rest, "--tool", True)
+        if rest[:1] == ["--"]:
+            rest = rest[1:]
+        return launch(tool, rest)
+    as_steam_user()
+    argv = list(argv)
+    JSON_OUT = bool(take(argv, "--json"))
+    stream = bool(take(argv, "--progress"))
+    detach = bool(take(argv, "--background"))
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    progress = Progress("stream" if stream else None)
+    try:
+        if detach:
+            job = background(argv)
+            emit({"ok": True, "job": job}) if JSON_OUT else print(job)
+            return 0
+        return run(argv, progress)
+    except Failure as e:
+        err = {"code": e.code, "message": e.message}
+        err.update(e.extra)
+        if progress.mode == "stream":
+            emit({"event": "done", "ok": False, "error": err})
+        elif JSON_OUT:
+            emit({"ok": False, "error": err})
+        else:
+            print("duodeck-components: %s" % e.message, file=sys.stderr)
+        return 1
+    except OSError as e:
+        code = "no_space" if e.errno == errno.ENOSPC else "io"
+        err = {"code": code, "message": str(e)}
+        emit({"event": "done", "ok": False, "error": err} if stream else {"ok": False, "error": err}) if (JSON_OUT or stream) \
+            else print("duodeck-components: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
