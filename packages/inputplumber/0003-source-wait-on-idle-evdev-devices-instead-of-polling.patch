@@ -1,0 +1,199 @@
+Subject: [PATCH] source: wait on idle evdev devices instead of polling
+
+Each source device's loop wakes up every 2.5 ms to read its evdev device,
+even when nothing is pressed: 400 wake-ups a second per device. After a
+second without input, an evdev device now waits on its file descriptor
+for up to 16 ms instead, so it wakes up at once on input and still
+handles commands such as force feedback within 16 ms. A device whose
+translator has events scheduled keeps polling.
+---
+ src/input/event/evdev/translator.rs   |  5 ++++
+ src/input/source/evdev/gamepad.rs     | 13 ++++++++++-
+ src/input/source/evdev/keyboard.rs    | 13 ++++++++++-
+ src/input/source/evdev/touchscreen.rs | 13 ++++++++++-
+ src/input/source/mod.rs               | 33 +++++++++++++++++++++++++--
+ 5 files changed, 72 insertions(+), 5 deletions(-)
+
+diff --git a/src/input/event/evdev/translator.rs b/src/input/event/evdev/translator.rs
+index d922d9a..31c37ff 100644
+--- a/src/input/event/evdev/translator.rs
++++ b/src/input/event/evdev/translator.rs
+@@ -154,6 +154,11 @@ impl EventTranslator {
+         self.translatable_events.contains(&event_signature)
+     }
+ 
++    /// Returns true if events are scheduled to be emitted later
++    pub fn has_scheduled_events(&self) -> bool {
++        !self.scheduled_events.is_empty()
++    }
++
+     /// Poll for scheduled events
+     pub fn poll(&mut self) -> Vec<NativeEvent> {
+         let mut ready_events = vec![];
+diff --git a/src/input/source/evdev/gamepad.rs b/src/input/source/evdev/gamepad.rs
+index ecb8c79..3147664 100644
+--- a/src/input/source/evdev/gamepad.rs
++++ b/src/input/source/evdev/gamepad.rs
+@@ -1,5 +1,5 @@
+ use std::fmt::Debug;
+-use std::os::fd::AsFd;
++use std::os::fd::{AsFd, AsRawFd, RawFd};
+ use std::{collections::HashMap, error::Error};
+ 
+ use evdev::{
+@@ -490,6 +490,17 @@ impl GamepadEventDevice {
+ }
+ 
+ impl SourceInputDevice for GamepadEventDevice {
++    fn wait_fd(&self) -> Option<RawFd> {
++        if self
++            .translator
++            .as_ref()
++            .is_some_and(|t| t.has_scheduled_events())
++        {
++            return None;
++        }
++        Some(self.device.as_raw_fd())
++    }
++
+     /// Poll the given input device for input events
+     fn poll(&mut self) -> Result<Vec<NativeEvent>, InputError> {
+         let mut native_events = vec![];
+diff --git a/src/input/source/evdev/keyboard.rs b/src/input/source/evdev/keyboard.rs
+index abf9de5..b41ed9d 100644
+--- a/src/input/source/evdev/keyboard.rs
++++ b/src/input/source/evdev/keyboard.rs
+@@ -1,5 +1,5 @@
+ use std::fmt::Debug;
+-use std::os::fd::AsFd;
++use std::os::fd::{AsFd, AsRawFd, RawFd};
+ use std::{collections::HashMap, error::Error};
+ 
+ use evdev::{Device, EventType, InputEvent};
+@@ -72,6 +72,17 @@ impl KeyboardEventDevice {
+ }
+ 
+ impl SourceInputDevice for KeyboardEventDevice {
++    fn wait_fd(&self) -> Option<RawFd> {
++        if self
++            .translator
++            .as_ref()
++            .is_some_and(|t| t.has_scheduled_events())
++        {
++            return None;
++        }
++        Some(self.device.as_raw_fd())
++    }
++
+     /// Poll the given input device for input events
+     fn poll(&mut self) -> Result<Vec<NativeEvent>, InputError> {
+         let mut native_events = vec![];
+diff --git a/src/input/source/evdev/touchscreen.rs b/src/input/source/evdev/touchscreen.rs
+index 8e7274c..a73704b 100644
+--- a/src/input/source/evdev/touchscreen.rs
++++ b/src/input/source/evdev/touchscreen.rs
+@@ -1,6 +1,6 @@
+ use std::collections::HashSet;
+ use std::fmt::Debug;
+-use std::os::fd::AsFd;
++use std::os::fd::{AsFd, AsRawFd, RawFd};
+ use std::{collections::HashMap, error::Error};
+ 
+ use evdev::{
+@@ -335,6 +335,17 @@ impl TouchscreenEventDevice {
+ }
+ 
+ impl SourceInputDevice for TouchscreenEventDevice {
++    fn wait_fd(&self) -> Option<RawFd> {
++        if self
++            .translator
++            .as_ref()
++            .is_some_and(|t| t.has_scheduled_events())
++        {
++            return None;
++        }
++        Some(self.device.as_raw_fd())
++    }
++
+     /// Poll the given input device for input events
+     fn poll(&mut self) -> Result<Vec<NativeEvent>, InputError> {
+         let mut native_events = vec![];
+diff --git a/src/input/source/mod.rs b/src/input/source/mod.rs
+index 9264752..f3a11ff 100644
+--- a/src/input/source/mod.rs
++++ b/src/input/source/mod.rs
+@@ -2,6 +2,7 @@ use std::{
+     collections::HashSet,
+     env,
+     error::Error,
++    os::fd::RawFd,
+     str::FromStr,
+     sync::{Arc, Mutex, MutexGuard},
+     thread,
+@@ -47,6 +48,12 @@ pub mod tty;
+ const BUFFER_SIZE: usize = 2048;
+ /// Default poll rate (2.5ms/400Hz)
+ const POLL_RATE: Duration = Duration::from_micros(2500);
++/// A device that has had no input for this long waits on its file descriptor (see
++/// [SourceInputDevice::wait_fd]) instead of polling at its poll rate.
++const IDLE_AFTER: Duration = Duration::from_secs(1);
++/// Longest wait on an idle device, which is also how long a command (e.g. force feedback) can
++/// wait before it is handled.
++const IDLE_WAIT_MS: i32 = 16;
+ 
+ /// Possible errors for a source device client
+ #[derive(Error, Debug)]
+@@ -132,6 +139,13 @@ pub trait SourceInputDevice {
+     fn get_default_event_filter(&self) -> Result<HashSet<Capability>, InputError> {
+         Ok(HashSet::new())
+     }
++
++    /// Returns a file descriptor that becomes readable when the device has new input, if the
++    /// device has one and nothing else is pending. While the device is idle, the source loop
++    /// then waits on it instead of waking up at the poll rate.
++    fn wait_fd(&self) -> Option<RawFd> {
++        None
++    }
+ }
+ 
+ /// A [SourceOutputDevice] is a device implementation that can handle output events
+@@ -389,6 +403,7 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+                 if let Err(e) = implementation.update_event_filter(event_filter.clone()) {
+                     log::error!("Failed to set default event filter for {device_id}: {e}");
+                 };
++                let mut last_input = Instant::now();
+                 loop {
+                     let poll_time_start = Instant::now();
+ 
+@@ -411,6 +426,9 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+                         poll_span.start();
+                     }
+                     let events = implementation.poll()?;
++                    if !events.is_empty() {
++                        last_input = poll_time_start;
++                    }
+                     if let Some(ref mut context) = context {
+                         let poll_span = context.metrics_mut().get_mut("source_poll").unwrap();
+                         poll_span.finish();
+@@ -464,8 +482,19 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+                     }
+ 
+                     let poll_time = poll_time_start.elapsed();
+-                    // Sleep up to the configured duration after polling timeout
+-                    if let Some(remaining) = self.options.poll_rate.checked_sub(poll_time) {
++                    let idle_fd = implementation
++                        .wait_fd()
++                        .filter(|_| last_input.elapsed() >= IDLE_AFTER);
++                    if let Some(fd) = idle_fd {
++                        // Wake up when the device has input, or after IDLE_WAIT_MS to handle commands
++                        let mut pfd = libc::pollfd {
++                            fd,
++                            events: libc::POLLIN,
++                            revents: 0,
++                        };
++                        unsafe { libc::poll(&mut pfd, 1, IDLE_WAIT_MS) };
++                    } else if let Some(remaining) = self.options.poll_rate.checked_sub(poll_time) {
++                        // Sleep up to the configured duration after polling timeout
+                         log::trace!("{:?}: Sleep time remaining: {remaining:?}", device_id);
+                         thread::sleep(remaining);
+                     } else {
