@@ -1,0 +1,45 @@
+# arm64 stand-ins for the native parts that Java games ship for x86-64 only, in one jar. duodeck-java puts
+# /usr/lib/duodeck/java-natives.jar first on the game's class path, so these are found before the game's own. A jar,
+# not a folder, because Java's AOT cache, which duodeck-java uses, accepts only jars on the class path.
+# - libsdl-arcarm64.so: Arc's SDL glue library, built from Arc's sources at _commit, the Arc version Mindustry v160.8
+#   builds with (archash in its gradle.properties). Rebuild it when Arc's SDL.java or SDLGL.java change.
+# - steamworks/SteamAPI.class: Mindustry's Steam library has no arm64 build (Valve ships no arm64 libsteam_api.so);
+#   this class tells the game that Steam is not running (SteamAPI.java).
+pkgname=duodeck-java-natives
+_commit=7445105cd2683daf5b9ac7033ebb07265d3e814d
+pkgver=160.8
+pkgrel=1
+pkgdesc="arm64 native libraries for Java games run by duodeck-java (Mindustry)"
+arch=(aarch64)
+url='https://github.com/Anuken/Arc'
+license=(Apache-2.0)
+depends=(glew libgl sdl2-compat)
+makedepends=(jdk25-openjdk python)
+_raw=https://raw.githubusercontent.com/Anuken/Arc/$_commit
+source=("SDL-$_commit.java::$_raw/backends/backend-sdl/src/arc/backend/sdl/jni/SDL.java"
+  "SDLGL-$_commit.java::$_raw/backends/backend-sdl/src/arc/backend/sdl/jni/SDLGL.java"
+  "LICENSE-$_commit::$_raw/LICENSE"
+  jnigen.py
+  SteamAPI.java)
+sha256sums=('bcdb7f2f71821ad99bd872776408220156d48ec359acb2396fe181a9f6cf8dd4'
+  '803b0c7247dbc3fb3c41bf7437c9a1b9bbcaffb4efae7949e399f0e1ac152e46'
+  'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'
+  'ded37e035507707a65dcd7c13be38202014cfc326acb53334e4499b2f42a9802'
+  'f975d774f5a951a780179a2e2609c4ec11463276d44f992df7f7d35e6e0fb9ab')
+
+build() {
+  local jdk=/usr/lib/jvm/java-25-openjdk
+  python jnigen.py "SDL-$_commit.java" SDL.cpp
+  python jnigen.py "SDLGL-$_commit.java" SDLGL.cpp
+  g++ $CXXFLAGS $CPPFLAGS -fPIC -shared -I"$jdk/include" -I"$jdk/include/linux" $(pkg-config --cflags sdl2 glew) \
+    SDL.cpp SDLGL.cpp -o libsdl-arcarm64.so $LDFLAGS $(pkg-config --libs sdl2 glew) -lGL
+  # Mindustry v160.8 bundles Java 25 and runs on 25; release 17 keeps the class loadable by older games' Java too
+  "$jdk/bin/javac" --release 17 -d jar SteamAPI.java
+  cp libsdl-arcarm64.so jar/
+  "$jdk/bin/jar" --create --file java-natives.jar --date=2026-09-26T00:00:00Z -C jar .
+}
+
+package() {
+  install -Dm644 java-natives.jar -t "$pkgdir/usr/lib/duodeck/"
+  install -Dm644 "LICENSE-$_commit" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-Arc"
+}

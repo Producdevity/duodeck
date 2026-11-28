@@ -20,12 +20,12 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       libxcursor libxi libxinerama libxshmfence libxxf86vm curl dbus openal libva libibus libpipewire libxcb libnm \
       libsecret gdk-pixbuf2 pango cairo libpng libjpeg-turbo libvdpau libsm libice unzip zstd bubblewrap \
       xorg-xwayland xorg-xprop lsof which love \
-      sdl2_ttf sdl2_image sdl2_mixer squashfuse python-pillow \
+      sdl2_ttf sdl2_image sdl2_mixer squashfuse python-pillow jre25-openjdk-headless glew \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
-# performance overlay, Mesa without LLVM for PortMaster ports (docs/portmaster.md) and InputPlumber with the bottom
-# screen's trackpads (packages/inputplumber). A repository update must not replace the patched gamescope or
-# InputPlumber.
+# performance overlay, Mesa without LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom
+# screen's trackpads (packages/inputplumber) and arm64 libraries for Java games run by duodeck-java (Mindustry).
+# A repository update must not replace the patched gamescope or InputPlumber.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
  && sed -i '/^\[options\]/a IgnorePkg = gamescope inputplumber' /etc/pacman.conf \
