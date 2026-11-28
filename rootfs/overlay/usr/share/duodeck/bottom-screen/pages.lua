@@ -14,7 +14,7 @@ for i = 1, #M.tabs do
   M.tab_rects[i] = {x = x, y = 416, w = math.floor(i * 640 / #M.tabs) - x, h = 64}
 end
 
--- Held buttons with repeat = true fire again while they are pressed.
+-- Buttons with repeat_ = true act when touched and again while held; the others act when the finger lifts on them.
 M.controls = {
   {id = "bright_minus", label = "-", x = 28, y = 58, w = 72, h = 48, repeat_ = true},
   {id = "bright_plus", label = "+", x = 540, y = 58, w = 72, h = 48, repeat_ = true},
@@ -24,6 +24,17 @@ M.controls = {
   {id = "overlay", x = 328, y = 236, w = 296, h = 68, toggle = true},
   {id = "shot", x = 16, y = 316, w = 608, h = 60},
 }
+
+-- The two sliders: the drawn track, and the area between the - and + buttons that takes a touch or a drag.
+M.sliders = {
+  {id = "bright", x = 116, y = 82, w = 408, hit = {x = 104, y = 40, w = 432, h = 76}},
+  {id = "vol", x = 116, y = 194, w = 408, hit = {x = 104, y = 152, w = 432, h = 76}},
+}
+
+-- Position along a slider's track, 0 to 1, as ui.slider places the handle.
+function M.slider_frac(s, x)
+  return math.max(0, math.min(1, (x - s.x - 12) / (s.w - 24)))
+end
 
 local function label(text, x, y)
   ui.label(text, x, y)
@@ -299,25 +310,26 @@ local function downloads(S)
   if #list > 3 then ui.text("+" .. (#list - 3) .. " more", 0, 382, 18, c.dim, "right", 624) end
 end
 
-local function slider_card(y, title, value, frac, color, dimmed, shown)
+local function slider_card(s, title, value, frac, color, dimmed, shown)
+  local y = s.y - 70
   ui.card(16, y, 608, 104)
   label(title, 32, y + 14)
   ui.text(value, 432, y + 8, 28, shown and c.text or c.dim, "right", 176, true)
-  ui.slider(116, y + 70, 408, frac, color, dimmed)
+  ui.slider(s.x, s.y, s.w, frac, color, dimmed)
 end
 
 local function toggle_row(b, title, sub, on, disabled, pressed)
   ui.shape(b.x, b.y, b.w, b.h, ui.radius, pressed and c.raised or c.card)
-  ui.text(title, b.x + 16, b.y + (sub and 12 or 22), 20, disabled and c.dim or c.text, nil, nil, true)
+  ui.text(ui.fit(ui.font(18, true), title, b.w - 104), b.x + 16, b.y + (sub and 13 or 23), 18, disabled and c.dim or c.text, nil, nil, true)
   if sub then ui.text(sub, b.x + 16, b.y + 38, 14, c.dim) end
   ui.toggle(b.x + b.w - 16 - 56, b.y + (b.h - 32) / 2, on, disabled)
 end
 
 local function controls(S)
   local pct = S.bright and math.floor(100 * S.bright.cur / S.bright.max + 0.5) or 0
-  slider_card(12, "BRIGHTNESS", S.bright and (pct .. "%") or "-", pct / 100, c.accent, false, S.bright)
+  slider_card(M.sliders[1], "BRIGHTNESS", S.bright and (pct .. "%") or "-", pct / 100, c.accent, false, S.bright)
   local muted = S.volume and S.volume.muted
-  slider_card(124, "VOLUME", S.volume and (muted and "Muted" or (S.volume.pct .. "%")) or "-", S.volume and S.volume.pct / 100 or 0, c.accent, muted, S.volume)
+  slider_card(M.sliders[2], "VOLUME", S.volume and (muted and "Muted" or (S.volume.pct .. "%")) or "-", S.volume and S.volume.pct / 100 or 0, c.accent, muted, S.volume)
 
   for _, b in ipairs(M.controls) do
     local pressed = S.pressed == b.id
@@ -325,7 +337,7 @@ local function controls(S)
       toggle_row(b, "Mute", nil, muted, false, pressed)
     elseif b.id == "overlay" then
       local o = S.overlay
-      toggle_row(b, "Overlay", not o.available and "Not running" or nil, o.available and o.shown, not o.available, pressed)
+      toggle_row(b, "Performance overlay", not o.available and "Not running" or nil, o.available and o.shown, not o.available, pressed)
     elseif b.id == "shot" then
       ui.button(b, "Screenshot", pressed, 20)
     else
@@ -339,8 +351,8 @@ local function controls(S)
   if S.toast then
     local font = ui.font(16)
     local w = font:getWidth(S.toast.text) + 32
-    ui.shape((640 - w) / 2, 388, w, 32, 16, c.raised)
-    ui.text(S.toast.text, 0, 394, 16, c.text, "center", 640)
+    ui.shape((640 - w) / 2, 380, w, 32, 16, c.raised)
+    ui.text(S.toast.text, 0, 386, 16, c.text, "center", 640)
   end
 end
 
@@ -375,9 +387,8 @@ end
 
 local pages = {status, playing, perf, downloads, controls, trackpads}
 
+-- The caller clears the window to the background colour, which costs a tiled GPU nothing; a full-window fill would.
 function M.draw(S)
-  ui.set(c.bg)
-  lg.rectangle("fill", 0, 0, 640, 480)
   pages[S.page](S)
   tab_bar(S)
 end

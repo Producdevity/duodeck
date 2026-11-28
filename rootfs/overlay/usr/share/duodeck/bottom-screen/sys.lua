@@ -150,10 +150,11 @@ function M.parse_ssid(text)
   return trim(text:match("Connected network%s+([^\n]-)%s*\n"))
 end
 
+-- Reads `pactl get-sink-volume` and `pactl get-sink-mute` ("Volume: front-left: 29491 /  45% / ...", "Mute: no").
 function M.parse_volume(text)
-  local v = text:match("Volume:%s+([%d.]+)")
+  local v = text:match("Volume:[^\n]-(%d+)%%")
   if not v then return nil end
-  return {pct = math.floor(tonumber(v) * 100 + 0.5), muted = text:find("%[MUTED%]") ~= nil}
+  return {pct = tonumber(v), muted = text:find("Mute: yes", 1, true) ~= nil}
 end
 
 -- gamescope stores the focused app and the apps it can focus as CARDINAL arrays on the first X server's root.
@@ -168,53 +169,70 @@ function M.steam_root()
   return (os.getenv("HOME") or "") .. "/.local/share/Steam"
 end
 
--- Steam shows 12-hour time unless the friends setting use24hour_clock (protobuf field 21, stored hex in localconfig.vdf) is on.
+-- The start of each account's localconfig.vdf, where the settings read here are.
 local config_paths
-function M.clock_24h(root)
+local function config_heads(root)
   if not config_paths then
     config_paths = {}
     for _, id in ipairs(list(root .. "/userdata")) do
       config_paths[#config_paths + 1] = root .. "/userdata/" .. id .. "/config/localconfig.vdf"
     end
   end
+  local heads = {}
   for _, path in ipairs(config_paths) do
     local f = io.open(path, "r")
     if f then
-      local head = f:read(32768) or ""
+      heads[#heads + 1] = f:read(32768) or ""
       f:close()
-      local hex = head:match('"settings"%s+"(%x+)"')
-      if hex then
-        local pos, n = 1, math.floor(#hex / 2)
-        local function byte()
-          local b = tonumber(hex:sub(pos * 2 - 1, pos * 2), 16)
-          pos = pos + 1
-          return b
-        end
-        local function varint()
-          local v, shift = 0, 0
-          while pos <= n do
-            local b = byte()
-            v = v + bit.band(b, 127) * 2 ^ shift
-            shift = shift + 7
-            if b < 128 then return v end
-          end
-        end
+    end
+  end
+  return heads
+end
+
+-- Steam's "Enable UI sounds" (client setting enable_ui_sounds) is stored as System\EnableUISounds in localconfig.vdf
+-- only once it has been changed; it is on by default.
+function M.ui_sounds(root)
+  for _, head in ipairs(config_heads(root)) do
+    if head:match('"EnableUISounds"%s+"0"') then return false end
+  end
+  return true
+end
+
+-- Steam shows 12-hour time unless the friends setting use24hour_clock (protobuf field 21, stored hex in localconfig.vdf) is on.
+function M.clock_24h(root)
+  for _, head in ipairs(config_heads(root)) do
+    local hex = head:match('"settings"%s+"(%x+)"')
+    if hex then
+      local pos, n = 1, math.floor(#hex / 2)
+      local function byte()
+        local b = tonumber(hex:sub(pos * 2 - 1, pos * 2), 16)
+        pos = pos + 1
+        return b
+      end
+      local function varint()
+        local v, shift = 0, 0
         while pos <= n do
-          local key = varint()
-          if not key then break end
-          local field, wire = math.floor(key / 8), key % 8
-          if wire == 0 then
-            local v = varint()
-            if field == 21 then return v == 1 end
-          elseif wire == 2 then
-            pos = pos + (varint() or n)
-          elseif wire == 1 then
-            pos = pos + 8
-          elseif wire == 5 then
-            pos = pos + 4
-          else
-            break
-          end
+          local b = byte()
+          v = v + bit.band(b, 127) * 2 ^ shift
+          shift = shift + 7
+          if b < 128 then return v end
+        end
+      end
+      while pos <= n do
+        local key = varint()
+        if not key then break end
+        local field, wire = math.floor(key / 8), key % 8
+        if wire == 0 then
+          local v = varint()
+          if field == 21 then return v == 1 end
+        elseif wire == 2 then
+          pos = pos + (varint() or n)
+        elseif wire == 1 then
+          pos = pos + 8
+        elseif wire == 5 then
+          pos = pos + 4
+        else
+          break
         end
       end
     end

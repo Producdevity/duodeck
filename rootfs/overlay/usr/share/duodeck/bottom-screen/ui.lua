@@ -212,11 +212,15 @@ function M.slider(x, y, w, frac, color, dimmed)
   M.circle(cx, y, 12, dimmed and M.color.dim or M.color.text)
 end
 
--- The gamepad toggle in its 56x32 size.
+-- The gamepad toggle (38x22 in sp.css) at 56x32: a 15 % white rail that is blue when on, and a white knob as tall as
+-- the rail with a soft shadow. A disabled toggle has a grey rail and knob and no blue.
 function M.toggle(x, y, on, disabled)
-  local a = disabled and 0.4 or 1
-  M.shape(x, y, 56, 32, 16, on and M.color.accent or M.color.raised, a)
-  M.circle(on and x + 40 or x + 16, y + 16, 16, M.color.text, a)
+  local rail = disabled and M.color.off or (on and M.color.accent or M.color.track)
+  M.shape(x, y, 56, 32, 16, rail)
+  local cx = on and x + 40 or x + 16
+  M.circle(cx, y + 16, 18, {0, 0, 0}, 0.12)
+  M.circle(cx, y + 16, 17, {0, 0, 0}, 0.16)
+  M.circle(cx, y + 16, 16, disabled and M.color.dim or M.color.text)
 end
 
 function M.button(b, label, pressed, size)

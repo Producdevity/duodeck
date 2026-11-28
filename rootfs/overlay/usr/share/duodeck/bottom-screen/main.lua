@@ -6,6 +6,7 @@ local ffi = require("ffi")
 local ui = require("ui")
 local sys = require("sys")
 local pages = require("pages")
+local sound = require("sound")
 
 ffi.cdef([[
 int ftok(const char *path, int id);
@@ -15,7 +16,13 @@ int msgget(int key, int flags);
 local lg = love.graphics
 local SHOT_DIR = os.getenv("DUODECK_BOTTOM_SHOT")
 local LIVE_DIR = os.getenv("DUODECK_BOTTOM_LIVE")
-local IDLE_SLEEP, BUSY_SLEEP = 0.05, 0.033
+-- The loop sleeps IDLE_WAIT between polls. While a finger holds a button, drags a slider or rests on a trackpad it
+-- wakes once per FRAME instead (the panel's refresh), so moves are drawn as they come. Waiting in SDL for the next
+-- event instead cost more CPU, idle and while drawing, for no lower latency.
+local IDLE_WAIT, FRAME = 0.05, 1 / 60
+-- Shortest time between two system writes while a slider moves; the last value is always written when it stops.
+-- Each backlight write runs a udev rule (70-duodeck-backlight.rules) and each volume change starts pactl.
+local BRIGHT_GAP, VOL_GAP = 0.05, 0.2
 local DIR = love.filesystem.getSource()
 
 local S = {
@@ -25,20 +32,25 @@ local S = {
 local dirty = true
 local scan = sys.scan()
 local root = sys.steam_root()
-local due = {clock = 0, slow = 0, fast = 0, vol = 0, dl = 0}
+local due = {clock = 0, slow = 0, fast = 0, vol = 0, dl = 0, events = 0}
 local held, cpu_prev, ssid, ssid_at, dl_prev = nil, nil, nil, -1e9, {}
-local run_req, run_res = love.thread.getChannel("run_req"), love.thread.getChannel("run_res")
-local runner, jobs, pending, next_id = nil, {}, 0, 0
+-- Commands run on lanes, each a thread of its own: "audio" for volume and mute, "main" for the rest.
+local lanes, jobs, next_id = {}, {}, 0
+local ui_sounds = true
 local watch_chan = love.thread.getChannel("root_props")
 local fps_chan = love.thread.getChannel("fps_out")
 local fps_thread, fps_qid, fps_stop_sent, fps_last, qid_try = nil, nil, false, -1e9, -1e9
 local TRACKPADS = 6
 local pads_chan = love.thread.getChannel("pads_out")
 local pads_thread, pads_stop_sent = nil, false
-local PADS_THREAD = [[
+local events_chan = love.thread.getChannel("audio_events")
+local events_thread, events_tried = nil, -1e9
+-- Runs a command and passes each line of its output to a channel, then "exit".
+local LINES_THREAD = [[
 require("love.thread")
 local proc = require("proc")
-local cmd, out = ..., love.thread.getChannel("pads_out")
+local cmd, name = ...
+local out = love.thread.getChannel(name)
 proc.lines(cmd, function(line) out:push(line) end)
 out:push("exit")
 ]]
@@ -66,26 +78,43 @@ local function toast(text)
   dirty = true
 end
 
-local function run(cmd, fn)
-  if not runner then
-    runner = love.thread.newThread("runner.lua")
-    runner:start()
+local function run(cmd, fn, lane_name)
+  lane_name = lane_name or "main"
+  local lane = lanes[lane_name]
+  if not lane then
+    lane = {
+      req = love.thread.getChannel("run_req_" .. lane_name), res = love.thread.getChannel("run_res_" .. lane_name),
+      thread = love.thread.newThread("runner.lua"), pending = 0,
+    }
+    lane.thread:start("run_req_" .. lane_name, "run_res_" .. lane_name)
+    lanes[lane_name] = lane
   end
   next_id = next_id + 1
   jobs[next_id] = fn or true
-  pending = pending + 1
-  run_req:push({id = next_id, cmd = cmd})
+  lane.pending = lane.pending + 1
+  lane.req:push({id = next_id, cmd = cmd})
+end
+
+local function busy(lane_name)
+  return lanes[lane_name] ~= nil and lanes[lane_name].pending > 0
 end
 
 local function reap()
-  local r = run_res:pop()
-  while r do
-    local fn = jobs[r.id]
-    jobs[r.id] = nil
-    pending = pending - 1
-    if type(fn) == "function" then fn(r.out) end
-    r = run_res:pop()
+  for _, lane in pairs(lanes) do
+    local r = lane.res:pop()
+    while r do
+      local fn = jobs[r.id]
+      jobs[r.id] = nil
+      lane.pending = lane.pending - 1
+      if type(fn) == "function" then fn(r.out) end
+      r = lane.res:pop()
+    end
   end
+end
+
+-- Steam's UI sounds, unless Steam's own setting turns them off or the output is muted.
+local function sfx(name)
+  if ui_sounds and S.volume and not S.volume.muted then sound.play(name, root, love.timer.getTime()) end
 end
 
 local clock_minute, clock_24h = nil, false
@@ -101,17 +130,94 @@ local function clock_tick()
   if minute ~= clock_minute then
     clock_minute = minute
     clock_24h = sys.clock_24h(root)
+    ui_sounds = sys.ui_sounds(root)
   end
   put("clock", clock_24h and os.date("%H:%M", t) or (os.date("%I:%M %p", t):gsub("^0", "")))
   put("date", os.date("%A, %d %B", t))
 end
 
+local VOL_GET = "timeout 3 pactl get-sink-volume @DEFAULT_SINK@; timeout 3 pactl get-sink-mute @DEFAULT_SINK@"
+
+-- A volume the user is setting: shown at once, sent to PipeWire at most every VOL_GAP seconds while a slider moves,
+-- and once more when the change ends; the sound for it plays after that last change is applied.
+local vol = {want = nil, sent = nil, at = -1e9, final = false, sound = nil}
+
 local function refresh_volume(out)
   if out then
-    put("volume", sys.parse_volume(out))
-  else
-    run("timeout 3 wpctl get-volume @DEFAULT_AUDIO_SINK@", refresh_volume)
+    if not vol.want then put("volume", sys.parse_volume(out)) end
+  elseif not vol.want and not busy("audio") then
+    run(VOL_GET, refresh_volume, "audio")
   end
+end
+
+local function vol_set(pct, final, snd)
+  vol.want = math.max(0, math.min(100, pct))
+  vol.final = vol.final or final
+  vol.sound = snd or vol.sound
+  if S.volume and S.volume.pct ~= vol.want then put("volume", {pct = vol.want, muted = S.volume.muted}) end
+end
+
+local function vol_pump(now)
+  if not vol.want or busy("audio") then return end
+  if not vol.final and (vol.want == vol.sent or now - vol.at < VOL_GAP) then return end
+  local pct, final, snd = vol.want, vol.final, vol.sound
+  vol.sent, vol.at = pct, now
+  if final then vol.final, vol.sound = false, nil end
+  local cmd = "timeout 3 pactl set-sink-volume @DEFAULT_SINK@ " .. pct .. "%"
+  run(final and (cmd .. "; " .. VOL_GET) or cmd, function(out)
+    if not final or vol.want ~= pct or vol.final then return end
+    vol.want, vol.sent = nil, nil
+    refresh_volume(out)
+    if snd then sfx(snd) end
+  end, "audio")
+end
+
+-- `pactl subscribe` reports every change of a sink or of the default sink, also those made by Steam or the volume
+-- keys. Without it the volume is read every 10 s while it is shown. It gets SIGTERM when this process ends, however it
+-- ends; it would otherwise outlive the app.
+local function events_manage(now)
+  local line = events_chan:pop()
+  while line do
+    if line == "exit" then
+      events_thread = nil
+    elseif line:find("on sink #", 1, true) or line:find("on server", 1, true) then
+      due.events = math.min(due.events, now + 0.05)
+    end
+    line = events_chan:pop()
+  end
+  if now >= due.events then
+    if vol.want or busy("audio") then
+      due.events = now + 0.1
+    else
+      due.events = 1e18
+      refresh_volume()
+    end
+  end
+  if not events_thread and now - events_tried > 30 then
+    events_tried = now
+    events_thread = love.thread.newThread(LINES_THREAD)
+    events_thread:start("exec setpriv --pdeathsig TERM pactl subscribe", "audio_events")
+    due.events = now
+  end
+end
+
+local BRIGHT_MIN = 0.05
+local bright = {want = nil, at = -1e9}
+
+local function bright_clamp(v, max)
+  return math.max(math.max(1, math.ceil(max * BRIGHT_MIN)), math.min(max, math.floor(v + 0.5)))
+end
+
+local function bright_pump(now, final)
+  if not bright.want or (not final and now - bright.at < BRIGHT_GAP) then return end
+  local v = bright.want
+  bright.want, bright.at = nil, now
+  local b = sys.brightness(scan)
+  if b and b.cur ~= v and not sys.set_brightness(scan, v) then toast("Brightness is read-only") end
+end
+
+local function read_brightness()
+  if not bright.want and not (S.drag and S.drag.s.id == "bright") then put("bright", sys.brightness(scan)) end
 end
 
 local function refresh_overlay()
@@ -120,7 +226,7 @@ end
 
 local function slow_sample(now)
   put("battery", sys.battery(scan))
-  put("bright", sys.brightness(scan))
+  read_brightness()
   refresh_overlay()
   local w = sys.wifi()
   if w and S.page == 1 and now - ssid_at > 60 then
@@ -347,8 +453,8 @@ local function pads_manage()
     end
     pads_stop_sent = false
     S.pads = {state = "starting"}
-    pads_thread = love.thread.newThread(PADS_THREAD)
-    pads_thread:start("exec luajit " .. sys.quote(DIR .. "/pads.lua") .. " " .. sys.quote(node))
+    pads_thread = love.thread.newThread(LINES_THREAD)
+    pads_thread:start("exec luajit " .. sys.quote(DIR .. "/pads.lua") .. " " .. sys.quote(node), "pads_out")
   elseif not want and running and not pads_stop_sent then
     run("pkill -u \"$(id -u)\" -f '^luajit .*/pads\\.lua'")
     pads_stop_sent = true
@@ -357,8 +463,11 @@ local function pads_manage()
   end
 end
 
+local finish_drag
+
 local function set_page(i)
   if i == S.page then return end
+  if S.drag then finish_drag() end
   S.page = i
   S.touches = {}
   dirty = true
@@ -376,25 +485,36 @@ local function set_page(i)
   due.clock = now + 1
 end
 
+local function step_brightness(dir)
+  local b = sys.brightness(scan)
+  if not b then return toast("No backlight found") end
+  local v = bright_clamp(b.cur + dir * math.max(1, math.floor(b.max / 20 + 0.5)), b.max)
+  if v == b.cur then return sfx("failed") end
+  if not sys.set_brightness(scan, v) then return toast("Brightness is read-only") end
+  put("bright", {cur = v, max = b.max})
+  sfx(dir > 0 and "slider_up" or "slider_down")
+end
+
+local function step_volume(dir)
+  if not S.volume then return end
+  local pct = math.max(0, math.min(100, S.volume.pct + dir * 5))
+  if pct == S.volume.pct then return sfx("failed") end
+  vol_set(pct, true, "volume")
+end
+
 local function act(id)
   if id == "bright_minus" or id == "bright_plus" then
-    local b = sys.brightness(scan)
-    if not b then return toast("No backlight found") end
-    local step = math.max(1, math.floor(b.max / 20 + 0.5))
-    local low = math.max(1, math.ceil(b.max * 0.05))
-    local v = math.max(low, math.min(b.max, b.cur + (id == "bright_plus" and step or -step)))
-    if sys.set_brightness(scan, v) then
-      put("bright", {cur = v, max = b.max})
-    else
-      toast("Brightness is read-only")
-    end
+    step_brightness(id == "bright_plus" and 1 or -1)
   elseif id == "vol_minus" or id == "vol_plus" then
-    if pending > 1 then return end
-    local delta = id == "vol_plus" and "5%+" or "5%-"
-    run("timeout 3 wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ " .. delta .. " && timeout 3 wpctl get-volume @DEFAULT_AUDIO_SINK@", refresh_volume)
+    step_volume(id == "vol_plus" and 1 or -1)
   elseif id == "mute" then
-    run("timeout 3 wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; timeout 3 wpctl get-volume @DEFAULT_AUDIO_SINK@", refresh_volume)
+    run("timeout 3 pactl set-sink-mute @DEFAULT_SINK@ toggle; " .. VOL_GET, function(out)
+      refresh_volume(out)
+      -- Muting makes the sound inaudible, so as in Steam only the switch back on is heard.
+      if S.volume and not S.volume.muted then sfx("toggle_off") end
+    end, "audio")
   elseif id == "shot" then
+    sfx("activate")
     toast("Taking screenshot")
     run("timeout 15 bash " .. sys.quote(DIR .. "/shot.sh"), function(out)
       local name = out:match("(duodeck[%w%-]+%.png)")
@@ -404,6 +524,42 @@ local function act(id)
     if not S.overlay.available then return toast("Overlay is not running") end
     if not sys.toggle_overlay() then return toast("Overlay setting not writable") end
     refresh_overlay()
+    sfx(S.overlay.shown and "toggle_on" or "toggle_off")
+  end
+end
+
+-- A slider follows the finger that touched it, wherever that finger moves, until it lifts.
+local function drag_to(x)
+  local d = S.drag
+  local f = pages.slider_frac(d.s, x)
+  if d.s.id == "bright" then
+    if not S.bright then return end
+    local v = bright_clamp(f * S.bright.max, S.bright.max)
+    if v ~= S.bright.cur then
+      bright.want = v
+      put("bright", {cur = v, max = S.bright.max})
+    end
+  elseif S.volume then
+    vol_set(math.floor(f * 100 + 0.5), false)
+  end
+end
+
+local function start_drag(touch, s, x)
+  local start = s.id == "bright" and (S.bright and S.bright.cur) or (S.volume and S.volume.pct)
+  if not start then return end
+  S.drag = {touch = touch, s = s, start = start}
+  drag_to(x)
+end
+
+finish_drag = function()
+  local d = S.drag
+  S.drag = nil
+  if d.s.id == "bright" then
+    bright_pump(love.timer.getTime(), true)
+    local v = S.bright and S.bright.cur
+    if v and v ~= d.start then sfx(v > d.start and "slider_up" or "slider_down") end
+  elseif S.volume then
+    vol_set(S.volume.pct, true, S.volume.pct ~= d.start and "volume" or nil)
   end
 end
 
@@ -411,6 +567,8 @@ local function tick(now)
   if now >= due.clock then
     due.clock = now + 1
     clock_tick()
+    if S.page == 1 or S.page == 5 then read_brightness() end
+    if S.page == 3 or S.page == 5 then refresh_overlay() end
   end
   if now >= due.slow then
     due.slow = now + 5
@@ -420,7 +578,8 @@ local function tick(now)
     due.fast = now + 0.5
     fast_sample()
   end
-  if (S.page == 1 or S.page == 5) and now >= due.vol then
+  events_manage(now)
+  if not events_thread and (S.page == 1 or S.page == 5) and now >= due.vol then
     due.vol = now + 10
     refresh_volume()
   end
@@ -430,6 +589,9 @@ local function tick(now)
   end
   watch_poll()
   reap()
+  bright_pump(now, false)
+  vol_pump(now)
+  sound.update(now)
   fps_poll(now)
   fps_manage(now)
   pads_poll()
@@ -444,44 +606,81 @@ local function tick(now)
   end
 end
 
-local function press(x, y)
+local function button(id)
+  for _, b in ipairs(pages.controls) do
+    if b.id == id then return b end
+  end
+end
+
+-- Each touch is followed by its id, so a finger on a trackpad or a second finger never moves a slider or releases a
+-- button that another finger holds.
+local function press(touch, x, y)
   if y >= 416 then
     for i, r in ipairs(pages.tab_rects) do
-      if ui.inside(r, x, y) then set_page(i) end
+      if ui.inside(r, x, y) and i ~= S.page then
+        set_page(i)
+        sfx("tab")
+      end
     end
     return
   end
   if S.page ~= 5 then return end
+  for _, s in ipairs(pages.sliders) do
+    if ui.inside(s.hit, x, y) then
+      if not S.drag then start_drag(touch, s, x) end
+      return
+    end
+  end
+  if S.pressed then return end
   for _, b in ipairs(pages.controls) do
     if ui.inside(b, x, y) then
-      S.pressed = b.id
+      S.pressed, S.pressed_by = b.id, touch
       dirty = true
-      act(b.id)
-      if b.repeat_ then held = {id = b.id, next = love.timer.getTime() + 0.45} end
+      if b.repeat_ then
+        act(b.id)
+        held = {id = b.id, next = love.timer.getTime() + 0.45}
+      end
+      return
     end
   end
 end
 
-local function release()
+local function unpress()
   held = nil
-  if S.pressed then
-    S.pressed = nil
-    dirty = true
+  S.pressed, S.pressed_by = nil, nil
+  dirty = true
+end
+
+local function move(touch, x, y)
+  if S.drag and S.drag.touch == touch then drag_to(x) end
+  if S.pressed and S.pressed_by == touch and not ui.inside(button(S.pressed), x, y) then unpress() end
+end
+
+local function release(touch)
+  if S.drag and S.drag.touch == touch then finish_drag() end
+  if S.pressed and S.pressed_by == touch then
+    local b = button(S.pressed)
+    unpress()
+    if not b.repeat_ then act(b.id) end
   end
 end
 
 -- Touches are handled as touches, not as the mouse SDL makes of the first finger, so the tabs answer a second
 -- finger while another one is on a trackpad.
-function love.mousepressed(x, y, button, istouch)
-  if button == 1 and not istouch then press(x, y) end
+function love.mousepressed(x, y, button_, istouch)
+  if button_ == 1 and not istouch then press("mouse", x, y) end
 end
 
-function love.mousereleased(x, y, button, istouch)
-  if not istouch then release() end
+function love.mousemoved(x, y, _, _, istouch)
+  if not istouch then move("mouse", x, y) end
+end
+
+function love.mousereleased(x, y, button_, istouch)
+  if not istouch then release("mouse") end
 end
 
 function love.touchpressed(id, x, y)
-  press(x, y)
+  press(id, x, y)
   if S.page == TRACKPADS then
     S.touches[id] = {x = x, y = y}
     dirty = true
@@ -489,6 +688,7 @@ function love.touchpressed(id, x, y)
 end
 
 function love.touchmoved(id, x, y)
+  move(id, x, y)
   local t = S.touches[id]
   if t then
     t.x, t.y = x, y
@@ -497,7 +697,7 @@ function love.touchmoved(id, x, y)
 end
 
 function love.touchreleased(id)
-  release()
+  release(id)
   if S.touches[id] then
     S.touches[id] = nil
     dirty = true
@@ -518,6 +718,8 @@ function love.errorhandler(msg)
   io.stderr:write("duodeck-bottom-screen: ", tostring(msg), "\n", debug.traceback(), "\n")
   return function() return 1 end
 end
+
+local drawn_at = -1e9
 
 local function draw()
   lg.origin()
@@ -577,8 +779,17 @@ function love.run()
       if name == "quit" and not (love.quit and love.quit()) then return a or 0 end
       love.handlers[name](a, b, c, d, e)
     end
-    tick(love.timer.getTime())
-    if dirty and lg.isActive() then draw() end
-    love.timer.sleep(held and BUSY_SLEEP or IDLE_SLEEP)
+    local now = love.timer.getTime()
+    tick(now)
+    if dirty and lg.isActive() and now - drawn_at >= FRAME - 0.002 then
+      draw()
+      drawn_at = now
+    end
+    local wait = IDLE_WAIT
+    if dirty or held or S.drag or (S.page == TRACKPADS and next(S.touches) ~= nil) then
+      local slot = drawn_at + FRAME - love.timer.getTime()
+      wait = slot > 0.001 and slot or FRAME
+    end
+    love.timer.sleep(wait)
   end
 end

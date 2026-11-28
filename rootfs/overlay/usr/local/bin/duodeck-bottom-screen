@@ -14,10 +14,12 @@ export SDL_APP_ID=DuoDeckCompanion SDL_VIDEO_X11_WMCLASS=DuoDeckCompanion
 # mangoapp's message queue key comes from a file named mangoapp in the working directory; there is none in /.
 cd / || exit 1
 child=
-# The app's focus watcher (xprop), frame reader and trackpad helper (luajit) are children of its own threads and can
-# outlive it: the frame reader would take frames from the overlay, the helper would keep turning touches into trackpads.
+# The app's focus watcher (xprop), volume watcher (pactl), frame reader and trackpad helper (luajit) are children of
+# its own threads and can outlive it: the frame reader would take frames from the overlay, the helper would keep
+# turning touches into trackpads.
 cleanup() {
   pkill -u "$(id -u)" -f '^xprop -root -spy GAMESCOPE_FOCUSED_APP$' 2>/dev/null
+  pkill -u "$(id -u)" -f '^pactl subscribe$' 2>/dev/null
   pkill -u "$(id -u)" -f '^luajit .*/fps\.lua' 2>/dev/null
   pkill -u "$(id -u)" -f '^luajit .*/pads\.lua' 2>/dev/null
 }
