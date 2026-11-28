@@ -93,7 +93,7 @@ Limits:
   feedback) are not covered; see `docs/panvk-dxvk.md`.
 - Launchers that Proton drives with its gamepad helper (xalia) need a DXGI display, which Sarek's `dxgi.dll` should
   provide; this was not checked.
-- No game was started through Steam with this option; the wrapper was run with Steam's command line by hand.
+- One game has been started through Steam with this option: TIS-100 (see the table of games below).
 
 ## Linux games (x86)
 
@@ -136,6 +136,19 @@ Hotline Miami on Proton 11.0 ARM64 in the first tutorial room (2026-11-26, 20 s 
 
 Its main menu holds 60 fps, but in the game the engine's main thread uses a whole core (93 %). The GPU is not the
 limit.
+
+Hotline Miami's main menu on 2026-11-27 and 28 (Proton 11.0 ARM64, launcher at 640x480, 40 s runs): 58.1-59.6 fps
+from the game, slowest 5 % 21-25 ms, and 52-56 different frames per second on screen. That is the screen's 60 Hz,
+so the menu has nothing left to gain; in a level the engine's main thread is the limit (above). The game is OpenGL
+(PhyreEngine), not Direct3D, so WineD3D settings do not apply to it. Its render thread uses 80 % of a core, about
+a quarter of it in the kernel (memory mapping, unmapping and page faults 14 %, GPU driver calls 8 %); the GPU is
+34 % busy. What was tried, in alternating runs:
+
+| Change | Result |
+|---|---|
+| Mesa's GL worker thread (`mesa_glthread=true %command%`), 2 runs against 3 | 57.2 and 58.5 fps against 58.1-59.2. Panfrost does not start the thread in Mesa 26.3.1: no `gl` thread in the game, and glmark2 scored the same with and without it (1035-1052). |
+| Xalia paused (`SIGSTOP`) while the game runs, 3 pairs of 30 s | 59.5-60.1 fps paused, 59.3-60.5 running. Xalia uses about a tenth of a core for as long as the game runs; pausing it lowered the use of all four cores from 81-83 % to 77-78 %. |
+| FEX's x86 memory ordering off (`FEX_TSOENABLED=0`) | No gain (earlier test). |
 
 FEX can also pass OpenGL calls to the handheld's native driver. Launch option
 `STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns that on. In this menu it gained 1-3 fps, so DuoDeck leaves
@@ -208,6 +221,58 @@ new install's defaults, and its tutorial dimmed the screen.
 
 The frame rate depends on Balatro's own graphics settings, not on how it runs. With bloom 2 and CRT 100 it is
 about 36 fps; with a new install's defaults (bloom 1, CRT 70) the native version held 60 fps.
+
+### Balatro's frame rate: render at a lower resolution
+
+With bloom 2 and CRT 100 Balatro's menu is limited by the GPU's fragment work (93 % busy at 800 MHz), so the frame
+rate follows the number of pixels drawn. A per-game resolution override in Steam makes the game draw at a smaller
+size; gamescope scales the result to the screen with a display plane, without GPU work. Main menu, Proton 11.0 ARM64,
+30 s runs on 2026-11-27 and 28:
+
+| Game resolution | Frame rate | Median frame | Slowest 5 % |
+|---|---|---|---|
+| Default (640x480) | 34.6-35.6 fps (5 runs) | 27.9 ms | 29.6-30.8 ms |
+| 576x432 | 39.9-40.0 fps (2 runs) | 23.6-24.2 ms | 28.8-28.9 ms |
+| 640x360 | 39.8 fps (1 run) | 23.9 ms | 30.7 ms |
+| 512x384 | 46.2-46.5 fps (2 runs) | 19.1-19.3 ms | 28.7-29.1 ms |
+| 480x360 | 58.7-59.6 fps (2 runs) | 16.4-16.5 ms | 18.6-19.6 ms |
+
+480x360 reaches the screen's 60 Hz; the GPU is still 85 % busy and the game's main thread uses 75 % of one core.
+The picture is softer. Steam's own menu (Properties > General > Maximum Game Resolution) offers only preset sizes,
+and none of them is 4:3 and smaller than 640x480; the closest is 640x360, a 16:9 picture. The 4:3 sizes above were
+set through Steam's client interface (`SteamClient.Apps.SetAppResolutionOverride`). Balatro stores the size it ran
+at in its `settings.jkr` and writes it again at every start, so going back to the default restores 640x480.
+
+Lowering bloom and CRT in Balatro's own settings is the other lever (60 fps with a new install's defaults).
+Panfrost's compressed-buffer packing (`PAN_MESA_DEBUG=forcepack %command%`) did not help: 35.5-35.6 fps in 3 runs
+against 34.6-35.6 without it, same GPU load.
+
+## Games tried for the first time
+
+Games from the library that had never been played (no play time, no Steam Cloud files on the device), installed and
+started on 2026-11-27 and 28. Frame rates are 20 s runs at 640x480 output; "slowest 5 %" is the 95th percentile frame
+time. One run per row unless a range is given.
+
+| Game | Version and how it runs | Result | Menu | In the game | Limit | Best setting |
+|---|---|---|---|---|---|---|
+| VVVVVV | Linux x86-64, FEX (Steam picks Steam Linux Runtime 3.0) | Runs; gamepad works | 60.1 fps, slowest 5 % 17 ms | 60.1 fps in the first room, 17 ms | None; GPU 18 % at 200 MHz, a third of the CPU | As installed |
+| Into the Breach | Linux x86-64 (OpenGL), FEX | Runs only with Steam Linux Runtime 1.0 (scout) forced under Compatibility; with no tool selected it exits at once | 59.0 fps, 19 ms (draws at 1280x720, its smallest size) | Not tested | GPU 37 % | Force Steam Linux Runtime 1.0 (scout) |
+| TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Runs; play needs the on-screen keyboard (Steam + X) | 3.6-4.1 fps with WineD3D; 58.3 fps, 32 ms with `duodeck-sarek` | 59.6 fps with `duodeck-sarek`, a program running | WineD3D's command thread (72-83 % of a core) | `duodeck-sarek %command%` |
+| Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Runs; gamepad works | 44.3-45.7 fps, 25-29 ms (3 runs) | 36.4 fps, 36 ms in the first area | Game's main thread, 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title (2 runs); not checked in the game |
+| Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | None found |
+| Mindustry | Linux x86-64 with its own x86 Java 25, FEX | Crashes at start, twice: a Java exception, then a JVM segmentation fault | - | - | - | - |
+
+What did not work:
+
+- Half-Life: Blue Shift with FEX's OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%`) exited
+  after 46 s without a window. The Windows version under Proton 11.0 ARM64 stops with "Failed to create SDL Window,
+  unsupported video mode".
+- Risk of Rain (2013) and Evil Genius ask to accept a licence agreement before installing; they were not installed.
+
+The first start of some games shows a Steam notice first (On-Screen Keyboard, Magnifier Tool) that waits for A.
+
+FEX's x86 memory ordering (`FEX_TSOENABLED=0` turns it off) keeps multithreaded x86 code correct; without it a game
+can crash or misbehave, so it stays a per-game choice. DuoDeck leaves it on.
 
 ## GPU clock, memory clock and composition
 
