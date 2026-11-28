@@ -25,7 +25,7 @@ ROOT_UUID=d0d0dec0-0002-4b00-8000-000000000002
 ROOT_TYPE=b921b045-1df0-41c3-af44-4c6f280d3fae
 kernel=out/$DEVICE_NAME/kernel
 work=/tmp/img
-mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees
+mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees $work/boot/known-good
 
 echo "== root filesystem"
 tar -C $work/root -xpf out/rootfs.tar --numeric-owner
@@ -51,11 +51,21 @@ chmod 600 $work/root/root/.ssh/authorized_keys
 echo "== boot partition"
 cp "$kernel/Image" $work/boot/KERNEL
 cp "$kernel/$(basename "$DTB")" $work/boot/device_trees/
+# U-Boot moves on to the next entry only when an entry's files fail to load, not when its kernel crashes.
+# /known-good is a separate copy: a new kernel must never overwrite it or its modules.
+cp "$kernel/Image" $work/boot/known-good/KERNEL
+cp "$kernel/$(basename "$DTB")" $work/boot/known-good/
+args="root=PARTUUID=$ROOT_UUID rootwait rw console=$CONSOLE console=tty0 panic=10 oops=panic"
 cat > $work/boot/extlinux/extlinux.conf <<CONF
+DEFAULT DuoDeck
 LABEL DuoDeck
   LINUX /KERNEL
   FDT /device_trees/$(basename "$DTB")
-  APPEND root=PARTUUID=$ROOT_UUID rootwait rw console=$CONSOLE console=tty0 panic=10
+  APPEND $args
+LABEL known-good
+  LINUX /known-good/KERNEL
+  FDT /known-good/$(basename "$DTB")
+  APPEND $args
 CONF
 printf '# Copy to wifi.txt and fill in; it is imported and deleted on the next start.\nssid=\npsk=\n' \
   > $work/boot/wifi.txt.example
