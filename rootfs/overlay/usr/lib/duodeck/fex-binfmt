@@ -1,0 +1,48 @@
+#!/bin/sh
+# Kernel handler for x86 and x86-64 programs (/usr/lib/binfmt.d/duodeck-fex.conf): fex-binfmt <program> [args...].
+# Steam starts a Linux game that has no compatibility tool (Steam's "native" mapping) as a plain program. This runs it
+# under Steam's FEX tool with the x86 root that tool uses inside its containers.
+[ "$(id -un)" = steam ] || { echo "fex-binfmt: x86 programs run only as the steam user" >&2; exit 126; }
+fex=/home/steam/.local/share/Steam/steamapps/common/FEX-Emu/usr/bin/FEX
+scout=/home/steam/.local/share/Steam/steamapps/common/SteamLinuxRuntime/steam-runtime
+root=/usr/share/guestos/fex-mesa
+if [ ! -x "$fex" ] || [ ! -d "$root/usr" ]; then
+  echo "fex-binfmt: needs Steam's FEX tool (app 3127680) and $root" >&2
+  exit 126
+fi
+
+# Games built for Steam's old runtime (scout) can need libraries the x86 root does not have. With Steam Linux Runtime
+# 1.0 installed, one folder per architecture links only the scout libraries the root lacks, so it fills gaps and never
+# replaces a newer library.
+legacy=$HOME/.local/share/duodeck-fex/legacy
+fill() { # <out> <root lib dir> <scout lib dirs...>
+  out=$1 have=$2
+  shift 2
+  for dir in "$@"; do
+    for lib in "$dir"/*.so*; do
+      name=${lib##*/}
+      [ -e "$lib" ] || continue
+      [ -e "$have/$name" ] || [ -e "$out/$name" ] || ln -s "$lib" "$out/$name"
+    done
+  done
+}
+if [ -d "$scout" ]; then
+  stamp="1 $(stat -c '%s %Y' "$scout/../VERSIONS.txt" /usr/share/duodeck/fex-mesa.packages.txt 2>/dev/null | tr '\n' ' ')"
+  if [ "$(cat "$legacy/.stamp" 2>/dev/null)" != "$stamp" ] && mkdir -p "${legacy%/*}" &&
+    new=$(mktemp -d "${legacy%/*}/legacy.XXXXXX"); then
+    mkdir -p "$new/x86_64" "$new/i386"
+    fill "$new/x86_64" "$root/usr/lib" "$scout/amd64/lib/x86_64-linux-gnu" "$scout/amd64/usr/lib/x86_64-linux-gnu"
+    fill "$new/i386" "$root/usr/lib32" "$scout/i386/lib/i386-linux-gnu" "$scout/i386/usr/lib/i386-linux-gnu"
+    echo "$stamp" >"$new/.stamp"
+    rm -rf "$legacy.old"
+    [ -d "$legacy" ] && mv "$legacy" "$legacy.old"
+    mv "$new" "$legacy" 2>/dev/null || rm -rf "$new"
+    rm -rf "$legacy.old"
+  fi
+  [ -d "$legacy" ] && export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$legacy/x86_64:$legacy/i386"
+fi
+
+# Steam's overlay library here is arm64 and cannot load into an x86 program
+unset LD_PRELOAD
+export FEX_PORTABLE=1 FEX_ROOTFS=$root FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"
+exec "$fex" "$@"
