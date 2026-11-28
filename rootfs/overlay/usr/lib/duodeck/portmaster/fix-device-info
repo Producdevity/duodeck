@@ -1,0 +1,13 @@
+#!/bin/bash
+# Makes PortMaster's cached device info (device_info_*.env, which its GUI reads) report the RG DS's two analog sticks.
+# PortMaster's device_info.txt reads the sticks' ADC channels from iio:device0, which here is the unconnected SoC ADC;
+# the sticks are on the adc-mux device, so it counts one stick. Run from PortMaster's folder.
+cd "${1:-/roms/ports/PortMaster}" 2>/dev/null || exit 0
+[ -f device_info.txt ] || exit 0
+bash device_info.txt >/dev/null 2>&1
+for env in device_info_duodeck_*.env; do
+  [ -f "$env" ] && grep -q '^ANALOG_STICKS="1"' "$env" || continue
+  sed -i -e 's/^ANALOG_STICKS="1"/ANALOG_STICKS="2"/' \
+    -e '/^DEVICE_CAPABILITIES=/{/ analog_2/!s/ analog_1/ analog_1 analog_2/}' "$env"
+done
+exit 0

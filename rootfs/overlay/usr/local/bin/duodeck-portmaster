@@ -18,8 +18,10 @@ fi
 # PortMaster picks these up by CFW_NAME (OS_NAME in /etc/os-release). Copied on every start, as updates replace files.
 cp -f /usr/lib/duodeck/portmaster/mod_DuoDeck.txt /usr/lib/duodeck/portmaster/libgl_DuoDeck.txt "$pm/"
 cd "$pm" || exit 1
+/usr/lib/duodeck/portmaster/fix-device-info "$pm"
 bash ./PortMaster.sh
 rc=$?
+/usr/lib/duodeck/portmaster/fix-device-info "$pm"
 /usr/local/bin/duodeck-ports-sync --check >/dev/null
 [ $? = 1 ] && /usr/local/bin/duodeck-steam-restart
 exit $rc

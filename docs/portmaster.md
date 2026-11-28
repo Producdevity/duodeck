@@ -123,5 +123,7 @@ audible was not checked by ear.
   cannot draw inside gamescope.
 - No Debian 11 compatibility libraries are installed. Ports that need libraries a CFW has but Arch does not are
   untested.
-- PortMaster reports one analog stick (`ANALOG_STICKS=1`, `analog_0`, `analog_1` in its capabilities) although the RG DS
-  has two; ports that check this may hide right-stick options.
+- PortMaster's own detection counts one analog stick, because it reads the wrong ADC. DuoDeck sets `ANALOG_STICKS=2`
+  and adds `analog_2` to the capabilities: `duodeck-portmaster` corrects PortMaster's cached device info before and
+  after each PortMaster run, and `mod_DuoDeck.txt` does the same for a port that starts before that. After a PortMaster
+  update, the GUI shows one stick until the next time it is started from Steam.

@@ -16,6 +16,16 @@ GODOT2_OPTS="-r ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
 # Use for Godot 3+
 GODOT_OPTS="--resolution ${DISPLAY_WIDTH}x${DISPLAY_HEIGHT} -f"
 
+# device_info.txt counts one stick here (it reads the wrong ADC), and a port that runs before duodeck-portmaster has
+# fixed the cache sees that. The RG DS has two.
+if [ "${ANALOG_STICKS:-0}" -lt 2 ]; then
+    export ANALOG_STICKS=2
+    case " $DEVICE_CAPABILITIES " in
+        *" analog_2 "*) ;;
+        *) export DEVICE_CAPABILITIES="$DEVICE_CAPABILITIES analog_2" ;;
+    esac
+fi
+
 pm_platform_helper() {
     pm_message_close
 
