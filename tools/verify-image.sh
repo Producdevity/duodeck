@@ -96,6 +96,7 @@ check "Steam installer" test -x $r/usr/local/bin/duodeck-steam-install
 echo "== licences"
 [ -e $r/home/steam/.local/share/Steam ] && fail "Steam client files in the image" || ok "no Steam client files"
 find $r -iname '*motiva*' | grep -q . && fail "Motiva font files in the image" || ok "no Motiva fonts"
+check "glibc version for the source archive" test -s $r/usr/share/duodeck/duodeck-screenshot.debian.tsv
 
 echo "== packages"
 for d in $r/var/lib/pacman/local/*/; do
@@ -107,6 +108,11 @@ echo "$(wc -l < "${img%.img}.packages.txt") packages in $(basename "${img%.img}"
 echo "== sizes"
 img_mb=$(($(stat -c %s "$img") / 1048576))
 used_mb=$(du -sm $r | cut -f1)
+cap_gib=$(sed -n 's/^SizeMaxBytes=\([0-9]*\)G$/\1/p' $r/etc/repart.d/50-root.conf 2>/dev/null || true)
+if [ -n "$cap_gib" ]; then
+  [ $((used_mb * 2)) -le $((cap_gib * 1024)) ] && ok "root uses ${used_mb} MiB, under half of its ${cap_gib} GiB cap" ||
+    fail "root uses ${used_mb} MiB, more than half of its ${cap_gib} GiB cap"
+fi
 echo "image ${img_mb} MiB, root partition $((root_size / 2048)) MiB with ${used_mb} MiB used, boot $((boot_size / 2048)) MiB"
 
 echo

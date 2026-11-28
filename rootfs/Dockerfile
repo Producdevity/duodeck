@@ -3,7 +3,9 @@ ARG BASE=scratch
 FROM debian:trixie-slim AS tools
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev
 COPY src/ /src/
-RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck-screenshot.c
+RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck-screenshot.c \
+ && dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
+      libc6-dev $(dpkg-query -W -f '${Package}\n' 'libgcc-*-dev') linux-libc-dev >/duodeck-screenshot.debian.tsv
 
 FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -43,6 +45,8 @@ COPY overlay/ /
 # x86 userspace for Steam's FEX tool, and the list of the Arch packages (with versions and licences) inside it
 COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
+# The Debian packages duodeck-screenshot is statically linked from, for the release's source archive
+COPY --from=tools /duodeck-screenshot.debian.tsv /usr/share/duodeck/
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
