@@ -256,6 +256,10 @@ is made when the game or Java changes; `DUODECK_JAVA_AOT=0 duodeck-java %command
 | First start through Steam, recording | 41.5-43.0 s (2 runs) |
 | With the cache, through Steam | 22.7 s |
 | With the cache, outside Steam (2 runs, earlier one-step cache) | 21.5-31.9 s |
+| Alternating without/with the cache, outside Steam, idle device (3 runs each) | 62.0-62.8 s without, 34.5-38.6 s with |
+
+The alternating runs are the fair comparison: the cache cuts the load by about 40 %. The single 22.7 s start through
+Steam was not reproduced.
 
 Mindustry at its main menu and in the game, through Steam:
 

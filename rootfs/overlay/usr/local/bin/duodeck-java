@@ -7,8 +7,8 @@ path: it holds arm64 builds of native parts that games ship for x86-64 only (Arc
 stand-in for Mindustry), and Arc loads its libraries from the class path.
 Start time: the first start records which classes the game loads; Java writes the record when the game quits by
 itself (Mindustry: about 23 s, during which Steam shows it as running). Java then builds an AOT cache from the record
-in ~/.cache/duodeck-java, in the background and outside Steam, which later starts load from: Mindustry about 23 s to
-its menu instead of 42-55 s. A new record is made when the game or Java changes. DUODECK_JAVA_AOT=0 turns this off.
+in ~/.cache/duodeck-java, in the background and outside Steam, which later starts load from: Mindustry loads in
+35-39 s instead of 62 s. A new record is made when the game or Java changes. DUODECK_JAVA_AOT=0 turns this off.
 For Mindustry the window gets the screen's size and, once, the interface a scale that fits it (mindustry())."""
 import ctypes
 import glob
