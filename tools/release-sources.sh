@@ -7,7 +7,7 @@
 # pkgbase from the pacman database in the image's rootfs tar. --fex-packages defaults to
 # out/fex-rootfs/fex-mesa.packages.txt. --debian-versions is the image's /usr/share/duodeck/duodeck-screenshot.debian.tsv;
 # without it, Debian's current glibc is bundled. Version-control sources are bundled as the tree at the pinned commit, without
-# history. --estimate resolves every PKGBUILD, fetches and sizes those trees, and sizes the other upstream files with
+# history. Packages whose PKGBUILD runs `cargo fetch` also get the crates, from `cargo vendor --locked`. --estimate resolves every PKGBUILD, fetches and sizes those trees, and sizes the other upstream files with
 # HEAD requests. Downloads are cached in cache/sources/. Exits 1 when a source is missing.
 # Free space on the cache and output volumes must stay above MIN_FREE_GB (default 20).
 set -euo pipefail
@@ -172,20 +172,42 @@ remote_size() { # url: Content-Length of the final response, or nothing
     awk '/^HTTP\// { l = "" } tolower($1) == "content-length:" { l = $2 } END { print l }'
 }
 
+cargo_vendor() { # destdir: runs prepare(), whose cargo fetch settles each Cargo.lock, then vendors every one; uses job's locals
+  local dst=$1 sd=/cache/cargo-src/$part/$key lock d f n
+  : >"$work/.cargo"
+  mkdir -p "$sd" && chown builder "$sd"
+  rm -rf "$work/src"
+  (cd "$work" && runuser -u builder -- env SRCDEST="$sd" CARGO_HOME=/cache/cargo \
+    makepkg -o -f --holdver --ignorearch --skippgpcheck --nodeps --noconfirm --nocolor) >>"$log" 2>&1 || return 1
+  while read -r lock; do
+    d=${lock%/Cargo.lock} f=$base-${d//\//_}-cargo-vendor.tar
+    (cd "$work/src/$d" && runuser -u builder -- env CARGO_HOME=/cache/cargo \
+      cargo vendor --locked --versioned-dirs cargo-vendor >cargo-vendor.toml) 2>>"$log" || return 1
+    n=$(find "$work/src/$d/cargo-vendor" -mindepth 1 -maxdepth 1 -type d | wc -l)
+    tar --sort=name --owner=0 --group=0 --numeric-owner -cf "$dst/$f" -C "$work/src" "$d/cargo-vendor" "$d/cargo-vendor.toml" ||
+      return 1
+    printf '%s\t%s\t%s\n' "$d/Cargo.lock" "$f" "$n" >>"$work/.cargo"
+  done < <(cd "$work/src" && find . -mindepth 2 -maxdepth 2 -name Cargo.lock | sed 's|^\./||' | sort)
+  [ -s "$work/.cargo" ] || { echo "no Cargo.lock after prepare()" >>"$log"; return 1; }
+}
+
 job() { # part pkgbase version binary-packages
   local part=$1 base=$2 ver=$3 names=$4 key out work origin="" note="" found c d log
   local i j k s p u f r sha path sm smurl why top n bytes=0 unsized="" nunsized=0 len depth label pre
   local commit pin_note unpinned hgrepo b1 b2 m
   local -a lines=() protos=() vnames=() urls=() repos=() commits=() notes=() flags=() hgrepos=() q=() extra=()
   key=$base-$ver out=/cache/srcpkg/$1/$base-$ver.src.tar.gz work=/cache/work/$1/$base-$ver
-  local vcs=/state/vcs/$part/$key dl=/cache/dl/$part/$key
+  local vcs=/state/vcs/$part/$key dl=/cache/dl/$part/$key cargo=/state/cargo/$part/$key usescargo=0
   result() { # status origin note bytes
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$part" "$base" "$ver" "$names" "$2" "$3" "$4" >"/state/results/$part/$key"
     echo "[$part] $key: $1${3:+ ($3)}"
   }
   fail() { result failed "$origin" "$1" 0; }
-  if [ "$ESTIMATE" = 0 ] && [ -f "$out" ] && [ -f "$out.origin" ] && [ -f "$out.vcs" ]; then
+  grep -qs 'cargo fetch' "$work/PKGBUILD" && usescargo=1
+  if [ "$ESTIMATE" = 0 ] && [ -f "$out" ] && [ -f "$out.origin" ] && [ -f "$out.vcs" ] &&
+      { [ "$usescargo" = 0 ] || [ -f "$out.cargo" ]; }; then
     cp "$out.vcs" "$vcs"
+    [ "$usescargo" = 0 ] || cp "$out.cargo" "$cargo"
     result ok "$(sed -n 1p "$out.origin")" "$(sed -n 2p "$out.origin")" "$(stat -c %s "$out")"
     return
   fi
@@ -208,8 +230,9 @@ job() { # part pkgbase version binary-packages
     printf '%s\n%s\n' "$origin" "$note" >"$work/.origin"
   fi
   origin=$(sed -n 1p "$work/.origin") note=$(sed -n 2p "$work/.origin")
-  rm -rf "$work/.pkg" "$work/.out" "$work/.vcs" "$work/src"
+  rm -rf "$work/.pkg" "$work/.out" "$work/.vcs" "$work/.cargo" "$work/src"
   mkdir -p "$work/.out" "$work/.vcs"
+  grep -qs 'cargo fetch' "$work/PKGBUILD" && usescargo=1
   chown -R builder "$work"
   log=/state/results/$part/$key.log
   mapfile -t lines < <(cd "$work" && runuser -u builder -- makepkg --printsrcinfo 2>>"$log" |
@@ -342,6 +365,13 @@ job() { # part pkgbase version binary-packages
           if [ -n "$len" ] && [ "$len" -gt 0 ]; then bytes=$((bytes + len)); else nunsized=$((nunsized + 1)) unsized+=" ${lines[i]}"; fi ;;
       esac
     done
+    if [ "$usescargo" = 1 ]; then
+      mkdir -p "$work/.cv"
+      cargo_vendor "$work/.cv" || { fail "cargo vendor failed; see the log"; return; }
+      for f in "$work"/.cv/*.tar; do bytes=$((bytes + $(gzip -c "$f" | wc -c))); done
+      cp "$work/.cargo" "$cargo"
+      rm -rf "$work/.cv" "$work/src"
+    fi
     result estimate "$origin" "$nunsized$unsized" "$bytes"
     return
   fi
@@ -372,11 +402,16 @@ job() { # part pkgbase version binary-packages
     if [[ $i == x* ]]; then IFS='|' read -r _ _ _ f _ <<<"${extra[${i#x}]}"; else f=${vnames[i]}-${commits[i]:0:12}.tar; fi
     vcs_tar "$i" >"$work/.pkg/$top/$f" || { fail "cannot archive $f"; return; }
   done
+  if [ "$usescargo" = 1 ]; then
+    cargo_vendor "$work/.pkg/$top" || { fail "cargo vendor failed; see the log"; return; }
+    cp "$work/.cargo" "$cargo"
+  fi
   tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$out.part" -C "$work/.pkg" "$top"
   mv "$out.part" "$out"
   printf '%s\n%s\n' "$origin" "$note" >"$out.origin"
   cp "$work/.vcs/records" "$out.vcs"
-  rm -rf "$work/.pkg" "$work/.out" "$work/.vcs" "$work/src" "$dl"
+  if [ "$usescargo" = 1 ]; then cp "$work/.cargo" "$out.cargo"; else rm -f "$out.cargo"; fi
+  rm -rf "$work/.pkg" "$work/.out" "$work/.vcs" "$work/.cargo" "$work/src" "$dl"
   result ok "$origin" "$note" "$(stat -c %s "$out")"
 }
 
@@ -384,13 +419,15 @@ container_main() {
   local f n v b ver pk
   declare -A own=() dbver=() dbbase=() dbpackager=() group=()
   pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinuxarm >/dev/null 2>&1
-  pacman -Sy --noconfirm --needed --disable-sandbox git fakeroot mercurial openssl openssl-3 >/dev/null
+  pacman -Sy --noconfirm --needed --disable-sandbox git fakeroot mercurial openssl openssl-3 rust >/dev/null
   useradd -m builder
   git config --system safe.directory '*'
   [ -d "$ALARM" ] || git clone -q --bare "$ALARM_GIT" "$ALARM"
   git -C "$ALARM" fetch -q origin '+refs/heads/*:refs/heads/*'
   git -C "$ALARM" log --format= --name-only HEAD | grep -E '^[^/]+/[^/]+/PKGBUILD$' | sort -u >/state/alarm-paths
-  mkdir -p /cache/git /cache/work/{arch,fex} /cache/dl/{arch,fex} /cache/srcpkg/{arch,fex} /state/{results,vcs}/{arch,fex}
+  mkdir -p /cache/git /cache/work/{arch,fex} /cache/dl/{arch,fex} /cache/srcpkg/{arch,fex} /state/{results,vcs,cargo}/{arch,fex} \
+    /cache/cargo /cache/cargo-src
+  chown builder /cache/cargo /cache/cargo-src
 
   mkdir -p /tmp/own /state/own && tar -xzf /state/own.tar.gz -C /tmp/own && chown -R builder /tmp/own
   for f in /tmp/own/packages/*/PKGBUILD; do
@@ -579,7 +616,7 @@ step "Arch Linux ARM and FEX x86 packages ($([ "$estimate" = 1 ] && echo estimat
 cp "$pkgfile" "$state/packages"
 grep -v '^#' "$fexlist" >"$state/fex.list" || true
 git archive --format=tar.gz -o "$state/own.tar.gz" "$commit" packages
-rm -rf "$state/results" "$state/own" "$state/vcs"
+rm -rf "$state/results" "$state/own" "$state/vcs" "$state/cargo"
 cname=duodeck-sources-$$
 trap 'docker stop "$cname" >/dev/null 2>&1 || true' INT TERM
 docker run --rm --name "$cname" --platform linux/arm64 --memory 2g -e JOBS -v "$ROOT:/src:ro" -v "$cache:/cache" -v "$cache/pacman-pkg:/var/cache/pacman/pkg" \
@@ -592,6 +629,11 @@ done
 wait "$pid"
 
 results() { find "$state/results" -type f ! -name '*.log' -exec cat {} +; }
+cargo_records() { # part, source package, Cargo.lock, file, crates
+  find "$state/cargo" -type f | sort | while read -r f; do
+    awk -F'\t' -v OFS='\t' -v p="$(basename "$(dirname "$f")")" -v b="$(basename "$f")" '{ print p, b, $0 }' "$f"
+  done
+}
 vcs_records() { # part, source package, then the job's records
   find "$state/vcs" -type f | sort | while read -r f; do
     awk -F'\t' -v OFS='\t' -v p="$(basename "$(dirname "$f")")" -v b="$(basename "$f")" '{ print p, b, $0 }' "$f"
@@ -611,7 +653,8 @@ if [ "$estimate" = 1 ]; then
   awk -F'\t' '$1 == "missing" || $1 == "failed" { printf "%s: [%s] %s %s (%s): %s\n", $1, $2, $3, $4, $5, $7 }' "$state/results.tsv"
   echo "debian: $dsrc $dver, $(awk '{ s += $3 } END { printf "%.1f MiB", s / 1048576 }' "$cache/debian/uris")"
   vcs_records | awk -F'\t' '$7 == 1 { printf "unpinned: [%s] %s: %s (%s)\n", $1, $2, $3, $6 }'
-  echo "details: $state/results.tsv, $state/vcs"
+  cargo_records | awk -F'\t' '{ printf "cargo vendor: [%s] %s %s: %d crates\n", $1, $2, $3, $5 }'
+  echo "details: $state/results.tsv, $state/vcs, $state/cargo"
   [ "$nmissing" = 0 ] || exit 1
   exit 0
 fi
@@ -691,7 +734,9 @@ PKGBUILD the package was built from lists:
 - every git or Mercurial source as \`<name>-<commit>.tar\`: the tree makepkg checks out, without its history.
   \`<name>\` is the directory makepkg gives that source. Git submodules are included at the commit their superproject
   records, in the archive of the source the PKGBUILD lists for them, or else as \`<superproject>_<path>-<commit>.tar\`.
-  Every one is listed under "Version-control sources" below.
+  Every one is listed under "Version-control sources" below;
+- for a PKGBUILD that runs \`cargo fetch\`, the Rust crates it downloads, as \`<pkgbase>-<dir>-cargo-vendor.tar\`. See
+  "Rust crates" below.
 
 EOF
   table arch
@@ -717,6 +762,22 @@ or commit: the commit given is the one this archive was made from.
 EOF
   vcs_records | awk -F'\t' '{ gsub(/\|/, "\\|", $3); printf "| %s | %s | `%s` | `%s` | `%s` | %s%s |\n", $1, $2, $3, $4, $5,
     ($7 == 1 ? "**unpinned** " : ""), $6 }'
+  cat <<EOF
+
+## Rust crates
+
+A PKGBUILD that runs \`cargo fetch\` in \`prepare()\` downloads Rust crates that its own source files do not hold.
+For each such package, \`<pkgbase>-<dir>-cargo-vendor.tar\` is \`cargo vendor --locked --versioned-dirs\` of
+\`<dir>/Cargo.lock\` as \`prepare()\` leaves it (rav1e's PKGBUILD replaces the upstream lock with its own first).
+Cargo checks every crate against the checksum in that lock. Unpack it in the directory that holds \`<dir>\`: it adds
+\`<dir>/cargo-vendor/\` and \`<dir>/cargo-vendor.toml\`. Pass \`--config cargo-vendor.toml\` to cargo, or add the
+file's contents to \`.cargo/config.toml\`, and the build needs no network. The crates cover every platform the lock
+names, not only aarch64.
+
+| Part | Source package | Cargo.lock | File | Crates |
+|---|---|---|---|---|
+EOF
+  cargo_records | awk -F'\t' '{ printf "| %s | %s | `%s` | `%s` | %s |\n", $1, $2, $3, $4, $5 }'
   cat <<EOF
 
 ## debian/

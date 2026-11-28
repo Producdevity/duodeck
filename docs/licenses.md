@@ -15,7 +15,8 @@ archive, and its `SOURCES.md` says where each part came from. It contains:
 - `linux/`: the kernel.org Linux tarball, plus the ROCKNIX patches, device tree and panel driver the kernel is built
   with;
 - `u-boot/`: the U-Boot release and ROCKNIX's build files and patches for the bootloader on the card;
-- `arch/`: the source packages (PKGBUILD, patches and upstream sources) of every Arch Linux ARM package in the image;
+- `arch/`: the source packages (PKGBUILD, patches and upstream sources) of every Arch Linux ARM package in the image,
+  with the Rust crates of the packages that download them while building, so each one builds offline;
 - `fex-x86/`: the same for the x86_64 Arch Linux packages in the root that Steam's FEX tool uses;
 - `debian/`: the Debian source of the C library that `duodeck-screenshot` is linked with.
 
