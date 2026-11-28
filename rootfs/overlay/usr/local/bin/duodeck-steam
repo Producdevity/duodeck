@@ -94,9 +94,24 @@ shm_clean() {
     [ -f "$f" ] && ! grep -qxF "$f" <<<"$open" && rm -f "$f"
   done
 }
+# A crashed Steam leaves its web helper running for about 10 s. A Steam started meanwhile fails to start its own web
+# helper until the old one is gone, and in about half of such starts its home screen then ignored the controller.
+# A session restart, which stops every process first, never showed it.
+webhelper_stop() {
+  local pat="^$root/steamrtarm64/steamwebhelper"
+  pgrep -u "$(id -u)" -f "$pat" >/dev/null || return 0
+  echo "== $(date -u +%FT%TZ) stopping the last Steam's web helper" >>"$log"
+  pkill -TERM -u "$(id -u)" -f "$pat"
+  for _ in $(seq 10); do
+    sleep 0.5
+    pgrep -u "$(id -u)" -f "$pat" >/dev/null || return 0
+  done
+  pkill -KILL -u "$(id -u)" -f "$pat"
+}
 verify=()
 while :; do
   rm -f "$restart"
+  webhelper_stop
   shm_clean
   # Steam's shortcuts and collections are only edited while it is not running
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-ports-sync >>"$log" 2>&1

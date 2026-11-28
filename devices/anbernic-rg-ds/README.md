@@ -29,6 +29,13 @@ DualSense. DuoDeck merges them into a virtual Steam Deck controller instead, a U
 reads through hidraw. `hid-generic` drives it: `hid-steam` is blacklisted, because it removed and re-added its evdev
 nodes each time Steam opened or closed the hidraw node, and Steam's joystick scan crashed now and then on that.
 
+When Steam crashes, `duodeck-steam` starts it again inside the session. The crashed Steam's web helper keeps running
+for about 10 s after the crash. A Steam started in that time fails to launch its own web helper until the old one is
+gone. Its home screen then ignored the controller in 9 of 20 crash restarts, for as long as it was tested (50 s),
+although Steam read every press from the virtual Deck. Session restarts stop every process first and never showed
+it. `duodeck-steam` now stops a web helper left by the last Steam before it starts a new one: 0 of 12 crash restarts
+lost the controller, and start-up and `duodeck-steam-restart` still work.
+
 The bottom touch panel can stand in for the Deck's two trackpads: while the bottom-screen app's Trackpads page is
 shown, a helper turns touches on its two pads into a uinput touchscreen, `DuoDeck Touchpads`, which InputPlumber
 (patched, [packages/inputplumber](../../packages/inputplumber/README.md)) takes as a fifth source and passes to the
