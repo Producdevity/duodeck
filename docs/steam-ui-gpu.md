@@ -1,8 +1,8 @@
 # Steam UI on the GPU
 
 **Decision: keep `CEF_GPU=1` (the default).** Steam's web UI (steamwebhelper) draws on the GPU through Panfrost.
-`CEF_GPU=0` in `/etc/duodeck/session.conf` switches it back to software rendering (SwiftShader); also clear
-`WEBHELPER_EXTRA_ARGS`, and restart `steam-session.service` after changing it.
+`CEF_GPU=0` in `/etc/duodeck/session.conf` switches it back to software rendering (SwiftShader); restart
+`steam-session.service` after changing it.
 
 GPU rendering gives the full-screen UI 1.7 to 2.2 times the frames and video 2.4 times. Games run the same, memory use
 is the same or lower, and start-up takes as long. With software rendering, Quick Access over a game blacks out the
@@ -192,4 +192,5 @@ Quick Access on the home screen straight after start-up (no library page behind 
 - No kernel GPU messages other than Panfrost's memory shrinker, which also appears with the default flags. No core
   dumps, no service restarts, no failed units.
 - With `CEF_GPU=0` the flag makes the GPU process crash twice at start; Chromium then uses SwiftShader as before
-  (home screen 5.6 frames per s with the samplers). `session.conf` says to clear it in that case.
+  (home screen 5.6 frames per s with the samplers). `duodeck-steam` therefore leaves out `--use-angle=*` when
+  `CEF_GPU` is not 1.

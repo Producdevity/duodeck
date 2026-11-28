@@ -32,6 +32,13 @@ if [ "$STEAMOS" = 1 ]; then
 fi
 cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
 [ "$CEF_GPU" = 1 ] && cef=()
+# With the GPU off, an ANGLE backend makes the web helper's GPU process crash twice before it falls back to software.
+if [ "$CEF_GPU" != 1 ]; then
+  read -ra words <<<"$WEBHELPER_EXTRA_ARGS"
+  keep=()
+  for w in "${words[@]}"; do [[ $w = --use-angle=* ]] || keep+=("$w"); done
+  WEBHELPER_EXTRA_ARGS=${keep[*]}
+fi
 [ -n "$CDP_PORT" ] && cef+=(-cef-enable-debugging -devtools-port "$CDP_PORT")
 [ -n "$STEAM_UI_SCALE" ] && /usr/local/bin/duodeck-steam-ui-scale "$root" "$STEAM_UI_SCALE" >>"$log" 2>&1
 cd "$root" || exit 1
