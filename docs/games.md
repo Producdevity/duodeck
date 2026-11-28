@@ -111,7 +111,7 @@ How Steam starts a Linux game depends on the game:
 - A game that asks for a Steam Linux Runtime (VVVVVV asks for 3.0, Hotline Miami for 1.0) goes through FEX and then
   that runtime's container. Forcing a runtime under Compatibility does the same.
 - A game that asks for none gets Steam's "native" setting: Steam starts its x86 program directly, with no FEX in the
-  command. Into the Breach and Mindustry are such games. Without help that program cannot run on an arm64 system,
+  command. Into the Breach is such a game. Without help that program cannot run on an arm64 system,
   and the game ends at once.
 
 DuoDeck registers a kernel handler for x86 and x86-64 programs (`/usr/lib/binfmt.d/duodeck-fex.conf`), so the
@@ -210,6 +210,67 @@ Linux games run under Steam's FEX tool, an older FEX without this disk cache. It
 and made no measurable difference to the start; DuoDeck leaves it off. Turning off FEX's x86 memory ordering
 (`FEX_TSOENABLED=0`) saved Balatro 4-6 % CPU in the menu with no gain in frame rate; DuoDeck leaves it on.
 
+## Java games (Mindustry)
+
+A Java game packaged with packr (a small launcher, its `.json` and a bundled Java) ships Java for x86-64 only.
+DuoDeck can run the game's own jar with Arch's arm64 Java instead. This is opt-in per game: set its launch options to
+
+```
+duodeck-java %command%
+```
+
+`duodeck-java` reads the class path, main class and Java options from the launcher's `.json` and runs them with the
+system's Java of the same major version (Java 25 for Mindustry 160.8). The game's files are not changed.
+
+Some of the game's native parts exist only for x86-64. The `duodeck-java-natives` package
+(`packages/duodeck-java-natives`) builds arm64 replacements into one jar that goes first on the class path:
+
+- Arc's SDL library (`libsdl-arcarm64.so`), the glue between Mindustry's engine and SDL, built from Arc's sources at
+  the version Mindustry 160.8 uses. Without it the game cannot open a window.
+- A stand-in for the Steam library's entry class. Valve ships no arm64 `libsteam_api.so`, so the real one fails;
+  Mindustry then shows a Steam error at every start, writes a `steam-error-log-*.txt` into its folder and leaves
+  copies of the x86 libraries in `/tmp`, the home folder and its own folder. With the stand-in it sees Steam as not
+  running and starts quietly.
+
+Mindustry asks for no compatibility tool, but with Steam Linux Runtime 1.0 installed Steam starts it inside that
+runtime through FEX. `duodeck-java` drops those steps and runs Java directly under Steam's reaper; playtime and the
+controller configuration still apply.
+
+Mindustry opens a 900x700 window and lays out its interface for that. gamescope's X screen is the handheld's
+640x480, so the window's edges were outside the screen, where the pointer cannot reach (the bottom row with Back and
+OK), and at a window of 640x480 with the interface at 100 % the logo covers Play and texts in the game are cut off.
+`duodeck-java` passes the screen size to Mindustry (`-width 640 -height 480`) and, once, sets the interface scale
+(Settings > Graphics > UI Scale) from 100 % to 70 %, which fits the game's own 700 lines into 480. A scale set back to
+100 % afterwards stays.
+
+Start time. The first start records which classes the game loads. Java writes the record when the game quits from
+its own Quit button, which takes about 23 s that once (Steam shows the game as running meanwhile); Steam's Exit Game
+ends Java before it writes anything, so the next start records again. From the record Java builds an AOT cache in
+`~/.cache/duodeck-java` (67 MB, about 45 s at low priority, outside Steam), which later starts load from. A new record
+is made when the game or Java changes; `DUODECK_JAVA_AOT=0 duodeck-java %command%` turns this off. Mindustry 160.8 on
+2026-11-28, the game's own "Total time to load":
+
+| Start | Total time to load |
+|---|---|
+| Without the cache (outside Steam, 2 runs) | 54.6-57.6 s |
+| First start through Steam, recording | 41.5-43.0 s (2 runs) |
+| With the cache, through Steam | 22.7 s |
+| With the cache, outside Steam (2 runs, earlier one-step cache) | 21.5-31.9 s |
+
+Mindustry at its main menu and in the game, through Steam:
+
+| Screen | Frame rate | Slowest 5 % | GPU busy | CPU, all cores |
+|---|---|---|---|---|
+| Main menu (3 runs, 900x700 window before the size fix) | 58.0-60.0 fps | 17 ms | 38-39 % | 27-34 % |
+| Ground Zero, first sector (3 runs) | 55.2-59.3 fps | 20-23 ms | 43-45 % | 53-63 % |
+
+The game's main thread uses 77-83 % of one core in the game; Java's compiler threads settle down over the first
+minute, and the frame rate rises with them. The gamepad works through Steam's template for the game: D-pad and left
+stick move, the right stick moves the pointer, the right trigger clicks.
+
+What you give up: everything that needs the Steam library: achievements, the Workshop, Steam multiplayer and
+friends. Saves stay in the game's `saves` folder and Steam Cloud still syncs them, as Steam does that itself.
+
 ## LÖVE games (Balatro)
 
 A LÖVE game for Windows is one `.exe` with the game data appended. DuoDeck can run that data with Arch's own
@@ -291,17 +352,17 @@ time. One run per row unless a range is given.
 | TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Runs; play needs the on-screen keyboard (Steam + X) | 3.6-4.1 fps with WineD3D; 54.0-58.3 fps, 32-33 ms with `duodeck-sarek` (4 runs; 57-60 fps reach the screen) | 59.6 fps with `duodeck-sarek`, a program running | WineD3D's command thread (72-83 % of a core) | Proton 11.0 (ARM64) and `duodeck-sarek %command%` (set) |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Runs; gamepad works | 44.3-45.7 fps, 25-29 ms (3 runs) | 36.4 fps, 36 ms in the first area | Game's main thread, 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title (2 runs); not checked in the game |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | None found |
-| Mindustry | Linux x86-64 with its own x86 Java 25, FEX | Crashes while loading at every start (5 of 5): the JVM's compiled code hits a segmentation fault at a different place each time | - | - | FEX running the JVM's generated code | None found |
+| Mindustry | Linux (Java 25); its jar on DuoDeck's arm64 Java (`duodeck-java %command%`). Its own x86 Java under FEX crashes while loading (5 of 5) | Runs; gamepad works | 58.0-60.0 fps, slowest 5 % 17 ms (3 runs) | 55.2-59.3 fps, 20-23 ms in Ground Zero (3 runs) | Game's main thread, 77-83 % of a core | `duodeck-java %command%` (set) |
 
 What did not work:
 
 - Half-Life: Blue Shift with FEX's OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%`) exited
   after 46 s without a window. The Windows version under Proton 11.0 ARM64 stops with "Failed to create SDL Window,
   unsupported video mode".
-- Mindustry, with each of these, crashed the same way or did not load: `-XX:-UseCompactObjectHeaders`,
-  `-XX:TieredStopAtLevel=1`, `FEX_MULTIBLOCK=0` (crashed); `FEX_SMCCHECKS=full` and `-Xint` (no crash, but too slow
-  to finish loading in 5 and 7 minutes); Steam Linux Runtime 1.0 forced (crashed). An arm64 Java cannot replace the
-  bundled one: the game ships its SDL glue library for x86-64 only.
+- Mindustry on its bundled x86 Java, with each of these, crashed the same way or did not load:
+  `-XX:-UseCompactObjectHeaders`, `-XX:TieredStopAtLevel=1`, `FEX_MULTIBLOCK=0` (crashed); `FEX_SMCCHECKS=full` and
+  `-Xint` (no crash, but too slow to finish loading in 5 and 7 minutes); Steam Linux Runtime 1.0 forced (crashed). It
+  runs on arm64 Java instead (Java games, above).
 - Risk of Rain (2013) and Evil Genius ask to accept a licence agreement before installing; they were not installed.
 
 The first start of some games shows a Steam notice first (On-Screen Keyboard, Magnifier Tool) that waits for A.
