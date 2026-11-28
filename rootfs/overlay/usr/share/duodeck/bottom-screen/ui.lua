@@ -40,6 +40,13 @@ local FAMILIES = {
   {
     regular = {"/usr/share/fonts/liberation/LiberationSans-Regular.ttf"},
     bold = {"/usr/share/fonts/liberation/LiberationSans-Bold.ttf"},
+    -- LÖVE 11 applies no kerning with this font. These are the bold face's pairs among capitals, digits and space,
+    -- from its kern table (version 2.1.5), in units of 1/2048 em; M.label uses them.
+    label_kern = {
+      [" A"] = -76, [" Y"] = -37, ["11"] = -113, ["A "] = -76, AT = -152, AV = -152, AW = -113, AY = -188, FA = -113,
+      ["L "] = -37, LT = -152, LV = -152, LW = -113, LY = -188, ["P "] = -37, PA = -152, RV = -37, RW = -37, RY = -76,
+      TA = -152, TO = -37, VA = -152, WA = -113, ["Y "] = -37, YA = -188,
+    },
   },
   {
     regular = {"/usr/share/fonts/TTF/DejaVuSans.ttf"},
@@ -70,7 +77,7 @@ local function pick_fonts()
   local root = require("sys").steam_root()
   for _, fam in ipairs(FAMILIES) do
     local regular, bold = first(fam.regular, root), first(fam.bold, root)
-    if regular and bold then return {regular = regular, bold = bold} end
+    if regular and bold then return {regular = regular, bold = bold, label_kern = fam.label_kern} end
   end
   return {}
 end
@@ -136,26 +143,32 @@ function M.clock(text, x, y, size, color, width)
   M.text(suffix, x + big:getWidth(time) + gap, y + big:getBaseline() - small:getBaseline(), math.floor(size * 0.4), M.color.dim, nil, nil, true)
 end
 
--- Section title as in the Quick Access menu: bold, upper case, 0.5 px between letters.
+-- Section title as in the Quick Access menu: bold, upper case, spaced out. Steam adds 0.5 px between letters; on this
+-- pixel grid that rounds to uneven 1 and 2 px gaps, so this adds a whole pixel.
 function M.label(text, x, y, color, align, width)
   local font = M.font(13, true)
   lg.setFont(font)
   M.set(color or M.color.dim)
   text = text:upper()
-  local chars, total = {}, 0
+  -- Without kerning the gap after P in TRACKPADS read as a space ("TRACKP ADS").
+  local kern, em = data.label_kern or {}, 13 / 2048
+  local starts, n, pos, prev = {}, 0, 0, nil
   for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-    chars[#chars + 1] = ch
-    total = total + font:getWidth(ch) + 0.5
+    if prev then pos = pos + 1 + (kern[prev .. ch] or 0) * em end
+    n = n + 1
+    starts[n] = {ch, pos}
+    pos = pos + font:getWidth(ch)
+    prev = ch
   end
+  local total = pos
   local px = x
   if align == "right" then
-    px = x + width - total + 0.5
+    px = x + width - total
   elseif align == "center" then
-    px = x + (width - total + 0.5) / 2
+    px = x + (width - total) / 2
   end
-  for _, ch in ipairs(chars) do
-    lg.print(ch, math.floor(px + 0.5), y)
-    px = px + font:getWidth(ch) + 0.5
+  for _, s in ipairs(starts) do
+    lg.print(s[1], math.floor(px + 0.5) + math.floor(s[2] + 0.5), y)
   end
 end
 
