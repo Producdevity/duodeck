@@ -1,16 +1,19 @@
 #!/usr/bin/python3 -I
-"""Makes Steam match the PortMaster ports in /roms/ports: one non-Steam shortcut per port launch script (and one
-for PortMaster), all in the "PortMaster" collection, with artwork made from each port's cover and screenshot.
+"""Makes Steam match DuoDeck's library: one non-Steam shortcut per PortMaster port launch script (and one for
+PortMaster) in the "PortMaster" collection, with artwork made from each port's cover and screenshot; one per installed
+emulator in the "Emulators" collection; and one per game under ~/Emulation/roms in a collection per system
+("Nintendo DS", "PlayStation Portable", ...), with artwork made from the emulator's icon or the game file itself.
 
   duodeck-ports-sync            changes Steam's files; refuses while Steam runs (duodeck-steam runs it first)
   duodeck-ports-sync --check    exits 1 if Steam's files need changes, 0 if not, 2 on errors; reads only
   duodeck-ports-sync --dry-run  prints the changes
 
 Runs as the steam user, for the Steam account that logged in last. It edits that account's shortcuts.vdf, its
-grid artwork, the collection's list of shortcuts in localconfig.vdf (Steam keeps shortcuts out of the synced part
-of a collection) and, only to create the collection, Steam's local copy of its cloud storage, where the new key is
+grid artwork, the collections' lists of shortcuts in localconfig.vdf (Steam keeps shortcuts out of the synced part
+of a collection) and, only to create a collection, Steam's local copy of its cloud storage, where the new key is
 marked as modified as Steam marks its own offline edits, so Steam uploads it. Only shortcuts that start
-duodeck-port or duodeck-portmaster are added, changed or removed; other shortcuts and collections are left alone.
+duodeck-port, duodeck-portmaster or duodeck-emu are added, changed or removed; other shortcuts and collections are
+left alone.
 Each edited Steam file is copied to ~/.local/share/duodeck/ports-sync-backup first."""
 import fcntl, hashlib, io, json, os, random, re, shutil, string, struct, sys, time, zlib
 import xml.etree.ElementTree as ET
@@ -19,7 +22,10 @@ from pathlib import Path
 PORTS = Path("/roms/ports")
 PORT_EXE = "/usr/local/bin/duodeck-port"
 PM_EXE = "/usr/local/bin/duodeck-portmaster"
-COLLECTION = "PortMaster"
+EMU_EXE = "/usr/local/bin/duodeck-emu"
+OWNED = (PORT_EXE, PM_EXE, EMU_EXE)
+PORTS_COLLECTION, EMULATORS_COLLECTION = "PortMaster", "Emulators"
+LIB = "/usr/lib/duodeck/python"
 STEAM = Path.home() / ".local/share/Steam"
 DATA = Path.home() / ".local/share/duodeck"
 STATE = DATA / "ports-sync.json"
@@ -78,7 +84,74 @@ def find_ports():
     shot = first(pm, ["screenshot.png"])
     ports.append({"name": "PortMaster", "exe": PM_EXE, "args": "", "start": str(PORTS), "cover": shot,
                   "screenshot": shot, "logo": None, "scene": first(pm, ["resources/background.png"])})
+    for p in ports:
+        p.update(collection=PORTS_COLLECTION, fingerprint=fingerprint(p), needs_art=bool(p["cover"] or p.get("scene")),
+                 make_art=lambda p=p: art(p))
     return ports
+
+
+def stamp(*paths):
+    h = hashlib.sha256()
+    for path in paths:
+        try:
+            st = os.stat(path)
+            h.update(("%s:%d:%d;" % (path, st.st_size, st.st_mtime_ns)).encode())
+        except (OSError, TypeError):
+            h.update(("%s:-;" % path).encode())
+    return h.hexdigest()
+
+
+def find_emulation(create):
+    """Shortcuts for the installed emulators and for the games in ~/Emulation/roms (docs/emulators.md); None when
+    they cannot be listed, so the ones Steam has are kept as they are."""
+    if not os.path.isdir(LIB):
+        return []
+    sys.path.insert(0, LIB)
+    try:
+        import duodeck_emulators as E
+        return emulation_entries(E, create)
+    except Exception as e:  # noqa: BLE001
+        print("duodeck-ports-sync: cannot list emulators and games, leaving their shortcuts as they are: %s" % e)
+        return None
+
+
+def emulation_entries(E, create):
+    try:
+        catalog = E.catalog()
+    except E.Failure:
+        return []
+    if create:
+        E.ensure_folders()
+    out = []
+
+    def art_module():
+        import duodeck_emulator_art as A
+        return A
+
+    for emu, spec in catalog["emulators"].items():
+        build = E.current_build(emu)
+        if not build:
+            continue
+        icon = spec.get("icon")
+        if icon and not os.path.isabs(icon) and build.get("path"):
+            icon = os.path.join(build["path"], icon)
+        out.append({"name": spec["name"], "exe": EMU_EXE, "args": "open " + emu, "start": str(Path.home()),
+                    "collection": EMULATORS_COLLECTION, "needs_art": True,
+                    "fingerprint": "%d:%s" % (ART_VERSION, stamp(icon, E.CATALOG)),
+                    "make_art": lambda spec=spec, icon=icon: art_module().emulator_art(
+                        spec["name"], spec["color"], art_module().load_icon(icon), spec.get("description", ""))})
+    systems = E.systems()
+    for game in E.scan_games():
+        spec, path = systems[game["system"]], game["path"]
+        name = E.clean_title(path)
+        if os.path.basename(path).upper() == "EBOOT.PBP":
+            name = art_module().game_info(path).get("title") or name
+        out.append({"name": name, "exe": EMU_EXE, "args": "play " + quote(path), "start": os.path.dirname(path),
+                    "collection": spec["full"],
+                    "needs_art": True, "fingerprint": "%d:%s:%s" % (ART_VERSION, spec["color"], stamp(path)),
+                    "make_art": lambda name=name, spec=spec, path=path: art_module().game_art(
+                        name, spec["name"], spec["color"], art_module().game_info(path))})
+    return out
 
 
 def portmaster_art(path):
@@ -318,8 +391,8 @@ def set_local_collections(text, value):
     return (text[:line] + b'\t"WebStorage"\n\t{\n\t\t"user-collections"\t\t"' + raw + b'"\n\t}\n' + text[line:])
 
 
-def cloud_collection(cfg):
-    """Id of the collection named COLLECTION in Steam's copy of its cloud storage; "" if there is none, None if
+def cloud_collection(cfg, name):
+    """Id of the collection with this name in Steam's copy of its cloud storage; "" if there is none, None if
     Steam has not synced that storage here yet."""
     storage = cfg / "cloudstorage"
     try:
@@ -335,12 +408,12 @@ def cloud_collection(cfg):
                 value = json.loads(entry["value"])
             except ValueError:
                 continue
-            if value.get("name") == COLLECTION and value.get("id"):
+            if value.get("name") == name and value.get("id"):
                 return value["id"]
     return ""
 
 
-def create_cloud_collection(cfg, write):
+def create_cloud_collection(cfg, name, write):
     """Adds the collection as Steam's client does while offline: an entry without a server version, listed in the
     namespace's modified keys, which Steam merges with the server's copy and uploads when it next connects."""
     storage = cfg / "cloudstorage"
@@ -355,7 +428,7 @@ def create_cloud_collection(cfg, write):
     key = "user-collections." + cid
     stamp = max([int(time.time())] + [e.get("timestamp", 0) for _, e in entries])
     entry = {"key": key, "timestamp": stamp,
-             "value": json.dumps({"id": cid, "name": COLLECTION, "added": [], "removed": []}, separators=(",", ":")),
+             "value": json.dumps({"id": cid, "name": name, "added": [], "removed": []}, separators=(",", ":")),
              "conflictResolutionMethod": "custom", "strMethodId": "union-collections"}
     body = text.rstrip()
     if not body.endswith("]"):
@@ -389,7 +462,7 @@ def writer(cfg):
 
 
 def members(current, keep, present):
-    """The collection's shortcuts: its current ones that still exist, in their order, then new ports."""
+    """The collection's shortcuts: its current ones that still exist, in their order, then new ones."""
     added = [a for a in current.get("added", []) if a in present]
     return added + [a for a in keep if a not in added]
 
@@ -420,11 +493,15 @@ def main():
     ours = {}
     for item in items:
         exe = unquote(get(item[2], "Exe"))
-        if exe in (PORT_EXE, PM_EXE):
+        if exe in OWNED:
             ours[(exe, get(item[2], "LaunchOptions").decode(errors="surrogateescape"))] = item
     used = {get(item[2], "appid", 0) for item in items}
-    keep = []
-    for p in find_ports():
+    keep = {}
+    emulation = find_emulation(create=not check)
+    if emulation is None:
+        for key in [k for k in ours if k[0] == EMU_EXE]:
+            del ours[key]
+    for p in find_ports() + (emulation or []):
         item = ours.pop((p["exe"], p["args"]), None)
         if item is None:
             appid = zlib.crc32((quote(p["exe"]) + p["name"]).encode()) | 0x80000000
@@ -441,9 +518,9 @@ def main():
                 put(item[2], 1, b"AppName", p["name"].encode())
                 put(item[2], 1, b"StartDir", quote(p["start"]).encode())
                 changes.append("update %s" % p["name"])
-        keep.append(appid)
-        if state.get(str(appid)) != fingerprint(p) or \
-                (p["cover"] or p.get("scene")) and not (grid / ("%dp.png" % appid)).exists():
+        keep.setdefault(p["collection"], []).append(appid)
+        if state.get(str(appid)) != p["fingerprint"] or \
+                p["needs_art"] and not (grid / ("%dp.png" % appid)).exists():
             art_todo.append((appid, item[2], p))
             changes.append("artwork %s" % p["name"])
     removed = []
@@ -456,15 +533,17 @@ def main():
     local_path = cfg / "localconfig.vdf"
     local = local_path.read_bytes() if local_path.exists() else None
     collections = local_collections(local) if local is not None else {}
-    cid = cloud_collection(cfg)
-    if cid is None or local is None:
-        print("duodeck-ports-sync: Steam has not synced its collections here yet, leaving the collection for later")
-    elif cid == "":
-        changes.append("create collection %s with %d shortcuts" % (COLLECTION, len(keep)))
-    else:
-        current = collections.get(cid, {})
-        if members(current, keep, present) != current.get("added"):
-            changes.append("collection %s: %d shortcuts" % (COLLECTION, len(members(current, keep, present))))
+    cids = {name: cloud_collection(cfg, name) for name in keep}
+    if local is None or None in cids.values():
+        print("duodeck-ports-sync: Steam has not synced its collections here yet, leaving the collections for later")
+        cids = {}
+    for name, cid in cids.items():
+        if cid == "":
+            changes.append("create collection %s with %d shortcuts" % (name, len(keep[name])))
+        else:
+            current = collections.get(cid, {})
+            if members(current, keep[name], present) != current.get("added"):
+                changes.append("collection %s: %d shortcuts" % (name, len(members(current, keep[name], present))))
 
     if check:
         return 1 if changes else 0
@@ -484,7 +563,11 @@ def main():
     for i, item in enumerate(items):
         item[1] = str(i).encode()
     for appid, entry, p in art_todo:
-        images = art(p)
+        try:
+            images = p["make_art"]()
+        except Exception as e:  # noqa: BLE001
+            print("duodeck-ports-sync: no artwork for %s: %s" % (p["name"], e))
+            continue
         grid.mkdir(parents=True, exist_ok=True)
         for kind, suffix in GRID_SUFFIX.items():
             target = grid / ("%d%s.png" % (appid, suffix))
@@ -497,7 +580,7 @@ def main():
             icon.parent.mkdir(parents=True, exist_ok=True)
             icon.write_bytes(images["icon"])
             put(entry, 1, b"icon", str(icon).encode())
-        state[str(appid)] = fingerprint(p)
+        state[str(appid)] = p["fingerprint"]
     for appid in removed:
         for suffix in GRID_SUFFIX.values():
             (grid / ("%d%s.png" % (appid, suffix))).unlink(missing_ok=True)
@@ -506,13 +589,16 @@ def main():
     data = vdf_dump(root)
     if data != raw:
         write(path, data)
-    if cid is not None and local is not None:
+    changed = False
+    for name, cid in cids.items():
         if cid == "":
-            cid = create_cloud_collection(cfg, write)
+            cid = create_cloud_collection(cfg, name, write)
         current = collections.get(cid, {"id": cid, "added": [], "removed": []})
-        if members(current, keep, present) != current.get("added"):
-            collections[cid] = dict(current, added=members(current, keep, present))
-            write(local_path, set_local_collections(local, collections))
+        if members(current, keep[name], present) != current.get("added"):
+            collections[cid] = dict(current, added=members(current, keep[name], present))
+            changed = True
+    if changed:
+        write(local_path, set_local_collections(local, collections))
     STATE.write_text(json.dumps(state, indent=1))
     return 0
 
