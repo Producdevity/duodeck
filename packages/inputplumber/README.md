@@ -48,3 +48,11 @@ Trackpads: see [docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads).
 
 All presses arrived in both builds. The rest of the idle cost is the Deck target, which serves Steam's USB polling every
 4 ms (about 84 reports/s).
+
+## Restarting InputPlumber
+
+InputPlumber un-hides its source devices when it stops. Steam used to open the raw buttons during a restart as a second,
+generic controller and keep it, and every game launch then waited on a controller notice until Steam restarted.
+`devices/anbernic-rg-ds/overlay/etc/udev/rules.d/72-duodeck-raw-input.rules` makes those devices root-only. On the RG DS,
+with the rule in place since InputPlumber started, a restart under a running Steam left no raw node readable by the
+`steam` user, and Steam reopened only the virtual Deck controller.

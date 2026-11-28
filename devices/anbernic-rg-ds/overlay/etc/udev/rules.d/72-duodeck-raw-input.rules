@@ -1,0 +1,5 @@
+# InputPlumber's sources: only root (InputPlumber) may open them. InputPlumber hides them while it runs, but un-hides
+# them when it stops or restarts. Steam would then open the raw buttons as a second, generic controller and keep it
+# until Steam restarts, and every game launch would wait on a controller notice.
+# After 70-uaccess.rules, which tags joysticks for the seat user's ACL.
+SUBSYSTEM=="input", KERNEL=="event*|js*", ATTRS{name}=="gpio-keys-control|adc-joystick|adc-keys-home|pwm-vibrator", MODE="0600", GROUP="root", TAG-="uaccess"
