@@ -1,0 +1,231 @@
+#!/usr/bin/python3 -I
+"""Runs a Java game packaged with packr (a native launcher, its .json and a bundled JRE) on DuoDeck's arm64 Java
+instead of the bundled x86-64 one. Steam launch option:  duodeck-java %command%
+The launcher's json gives the class path, main class and JVM options. Java is the system's of the bundled JRE's major
+version, else the default one; DUODECK_JAVA overrides it. /usr/lib/duodeck/java-natives.jar goes first on the class
+path: it holds arm64 builds of native parts that games ship for x86-64 only (Arc's libsdl-arcarm64.so, a Steam
+stand-in for Mindustry), and Arc loads its libraries from the class path.
+Start time: the first start records which classes the game loads; Java writes the record when the game quits by
+itself (Mindustry: about 23 s, during which Steam shows it as running). Java then builds an AOT cache from the record
+in ~/.cache/duodeck-java, in the background and outside Steam, which later starts load from: Mindustry about 23 s to
+its menu instead of 42-55 s. A new record is made when the game or Java changes. DUODECK_JAVA_AOT=0 turns this off.
+For Mindustry the window gets the screen's size and, once, the interface a scale that fits it (mindustry())."""
+import ctypes
+import glob
+import hashlib
+import json
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import zlib
+
+NATIVES = "/usr/lib/duodeck/java-natives.jar"
+AOT_MAGIC = b"\xa2\xab\x0b\xf0"
+# Arc's settings.bin value types: bool, int, long, float (fixed sizes); 4 string and 5 bytes carry a length
+FIXED = {0: 1, 1: 4, 2: 8, 3: 4}
+
+
+def config(path):
+    if not os.path.isfile(path):
+        return None
+    for name in (path + ".json", os.path.join(os.path.dirname(path), "config.json")):
+        try:
+            with open(name, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(cfg, dict) and cfg.get("mainClass") and cfg.get("classPath"):
+            return cfg
+    return None
+
+
+def java(game, cfg):
+    if os.environ.get("DUODECK_JAVA"):
+        return os.environ["DUODECK_JAVA"]
+    try:
+        with open(os.path.join(game, cfg.get("jrePath", "jre"), "release"), encoding="utf-8") as f:
+            major = re.search(r'^JAVA_VERSION="(?:1\.)?(\d+)', f.read(), re.M).group(1)
+        path = "/usr/lib/jvm/java-%s-openjdk/bin/java" % major
+        if os.access(path, os.X_OK):
+            return path
+    except (OSError, AttributeError):
+        pass
+    return "/usr/bin/java"
+
+
+def screen():
+    try:
+        x = ctypes.CDLL("libX11.so.6")
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XDisplayWidth.argtypes = x.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        d = x.XOpenDisplay(None)
+        if not d:
+            return None
+        size = x.XDisplayWidth(d, 0), x.XDisplayHeight(d, 0)
+        x.XCloseDisplay(d)
+        return size
+    except OSError:
+        return None
+
+
+def arc_settings_int(path, key, value, default):
+    """Sets an int in an Arc settings.bin when it is missing or still at the game's default. False when the file
+    could not be read or written."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        data = b""
+    except OSError:
+        return False
+    packed = len(data) > 1 and data[0] == 0x78 and data[1] in (0x01, 0x5E, 0x9C, 0xDA)
+    try:
+        raw = bytearray(zlib.decompress(data) if packed else data)
+        count, pos, at = (struct.unpack_from(">i", raw)[0], 4, None) if raw else (0, 0, None)
+        for _ in range(count):
+            n = struct.unpack_from(">H", raw, pos)[0]
+            name = raw[pos + 2:pos + 2 + n].decode("utf-8", "replace")
+            pos += 2 + n
+            kind = raw[pos]
+            pos += 1
+            if name == key:
+                if kind != 1:
+                    return True
+                at = pos
+            if kind == 4:
+                pos += 2 + struct.unpack_from(">H", raw, pos)[0]
+            elif kind == 5:
+                pos += 4 + struct.unpack_from(">i", raw, pos)[0]
+            elif kind in FIXED:
+                pos += FIXED[kind]
+            else:
+                return False
+    except (zlib.error, struct.error, IndexError):
+        return False
+    if pos != len(raw):
+        return False
+    if at is None:
+        k = key.encode()
+        raw[0:4] = struct.pack(">i", count + 1)
+        raw += struct.pack(">H", len(k)) + k + b"\x01" + struct.pack(">i", value)
+    elif struct.unpack_from(">i", raw, at)[0] == default:
+        struct.pack_into(">i", raw, at, value)
+    else:
+        return True
+    try:
+        with open(path + ".duodeck", "wb") as f:
+            f.write(zlib.compress(raw) if packed else raw)
+        os.replace(path + ".duodeck", path)
+    except OSError:
+        return False
+    return True
+
+
+def mindustry(game, size):
+    # Mindustry opens 900x700 and lays out its interface for that. gamescope's X screen is the handheld's 640x480:
+    # the window's edges were outside it, where the pointer cannot reach (Back and OK), and at full interface scale
+    # the logo covers Play and in-game texts are cut off. So the window gets the screen's size and the interface the
+    # scale that fits the game's own 700 lines into the screen's height (70 % at 480).
+    # This is done once, so a player who sets the scale back to 100 % keeps it.
+    w, h = size
+    state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "duodeck-java")
+    done = os.path.join(state, "mindustry-uiscale")
+    scale = max(25, round(h / 7 / 5) * 5)
+    if h < 700 and not os.path.exists(done) and \
+            arc_settings_int(os.path.join(game, "saves", "settings.bin"), "uiscale", scale, 100):
+        try:
+            os.makedirs(state, exist_ok=True)
+            open(done, "w").close()
+        except OSError:
+            pass
+    return ["-width", str(w), "-height", str(h)]
+
+
+GAMES = {"mindustry.desktop.DesktopLauncher": mindustry}
+
+
+def aot(java_bin, classpath, vm, name):
+    """Returns the JVM options for the AOT cache and, when there is none yet, the command that builds it from the
+    record of an earlier run. Java writes the record when the game exits normally; Steam's own exit kills it first,
+    so a run without a record makes the next one record again."""
+    # The key covers what Java checks before it uses a cache; if it differs, Java ignores the cache and starts slow.
+    home = os.path.dirname(os.path.dirname(os.path.realpath(java_bin)))
+    files = [os.path.join(home, "lib", "modules")] + classpath
+    try:
+        key = hashlib.sha256(repr([(f, os.stat(f).st_mtime_ns, os.stat(f).st_size) for f in files] + vm).encode())
+        cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "duodeck-java")
+        os.makedirs(cache, exist_ok=True)
+    except OSError:
+        return [], None
+    base = os.path.join(cache, "%s-%s" % (name, key.hexdigest()[:16]))
+    try:
+        with open(base + ".aot", "rb") as f:
+            if f.read(4) == AOT_MAGIC:
+                return ["-XX:AOTCache=" + base + ".aot"], None
+    except OSError:
+        pass
+    for old in glob.glob(os.path.join(glob.escape(cache), glob.escape(name) + "-*")):
+        if not old.startswith(base):
+            os.remove(old)
+    try:
+        recorded = os.path.getsize(base + ".record") > 0
+    except OSError:
+        recorded = False
+    if recorded:
+        build = [java_bin] + vm + ["-XX:AOTMode=create", "-XX:AOTConfiguration=" + base + ".record",
+                                   "-XX:AOTCache=" + base + ".part", "-cp", ":".join(classpath)]
+        # The record is dropped either way: a failed build makes the next start record again.
+        build = ["systemd-run", "--user", "--quiet", "--collect", "--unit=duodeck-java-aot-" + key.hexdigest()[:16],
+                 "-p", "Nice=19", "-p", "IOSchedulingClass=idle", "sh", "-c",
+                 '"$@" && mv "$0.part" "$0.aot"; rm -f "$0.record" "$0.part"', base] + build
+        return [], build
+    return ["-XX:AOTMode=record", "-XX:AOTConfiguration=" + base + ".record"], "record"
+
+
+args = sys.argv[1:]
+for i, arg in enumerate(args):
+    cfg = config(arg)
+    if cfg:
+        break
+else:
+    sys.exit("duodeck-java: expected Steam's command for a game with a packr launcher and its json: %s" % args)
+
+game = os.path.dirname(os.path.abspath(arg))
+# packr starts the game in the launcher's folder; the class path and the game's own files are relative to it
+os.chdir(game)
+classpath = [NATIVES] + [os.path.join(game, p) for p in cfg["classPath"]]
+java_bin = java(game, cfg)
+vm = list(cfg.get("vmArgs", []))
+if cfg.get("useZgcIfSupportedOs"):
+    vm.append("-XX:+UseZGC")
+aot_vm, build = aot(java_bin, classpath, vm, os.path.basename(arg)) if os.environ.get("DUODECK_JAVA_AOT") != "0" \
+    else ([], None)
+game_args = []
+size = screen() if cfg["mainClass"] in GAMES else None
+if size:
+    game_args = GAMES[cfg["mainClass"]](game, size)
+prefix = args[:i]
+# Steam can put a compatibility tool between its reaper and the game (Mindustry gets Steam Linux Runtime 1.0 through
+# FEX); Java would then run in that x86 container without its own files, so only Steam's own launch steps are kept.
+if "SteamLaunch" in prefix and "--" in prefix[prefix.index("SteamLaunch"):]:
+    prefix = prefix[:prefix.index("--", prefix.index("SteamLaunch")) + 1]
+cmd = prefix + [java_bin] + vm + aot_vm + ["-cp", ":".join(classpath), cfg["mainClass"]] + game_args + args[i + 1:]
+if not build:
+    os.execvp(cmd[0], cmd)
+# The cache is built after the game, when its memory is free again, and outside Steam's process tree, which Steam
+# waits for. If this wrapper does not get there, the next start builds it.
+for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(s, lambda *_: None)
+try:
+    rc = subprocess.call(cmd)
+except OSError as e:
+    sys.exit("duodeck-java: %s" % e)
+if build == "record":
+    aot_vm, build = aot(java_bin, classpath, vm, os.path.basename(arg))
+if build and build != "record":
+    subprocess.call(build, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+sys.exit(rc)
