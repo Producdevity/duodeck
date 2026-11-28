@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs a game at a smaller screen size. Steam launch option:  duodeck-res 480x360 %command%
+# gamescope gives games their own X server. This sets that server's screen size before the game starts, so the game
+# draws at that size, and the display scales the picture to the panel without GPU work. Steam's per-game "Game
+# resolution" does the same, but it offers no 4:3 size below 640x480. The size is put back when the game exits.
+case $1 in
+  [1-9]*x[1-9]*) w=${1%x*} h=${1#*x}; shift ;;
+  *) echo "usage: duodeck-res <width>x<height> %command%" >&2; exit 2 ;;
+esac
+case $w$h in *[!0-9]*) echo "duodeck-res: bad size $w x $h" >&2; exit 2 ;; esac
+[ $# -gt 0 ] || { echo "usage: duodeck-res <width>x<height> %command%" >&2; exit 2; }
+
+# The game's server is the one in DISPLAY (gamescope's second X server, :1); gamescope reads the request from the first.
+n=${DISPLAY#:}; n=${n%%.*}
+case $n in ''|*[!0-9]*) exec "$@" ;; esac
+size() { DISPLAY=:$n xrandr --current 2>/dev/null | sed -n 's/.* current \([0-9]*\) x \([0-9]*\),.*/\1 \2/p'; }
+set_mode() { DISPLAY=:0 xprop -root -f GAMESCOPE_XWAYLAND_MODE_CONTROL 32c -set GAMESCOPE_XWAYLAND_MODE_CONTROL "$n,$1,$2,0"; }
+old=$(size)
+set_mode "$w" "$h" || exec "$@"
+i=0
+while [ "$(size)" != "$w $h" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+"$@"
+rc=$?
+[ -n "$old" ] && set_mode $old
+exit $rc

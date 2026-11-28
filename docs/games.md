@@ -335,6 +335,11 @@ and none of them is 4:3 and smaller than 640x480; the closest is 640x360, a 16:9
 set through Steam's client interface (`SteamClient.Apps.SetAppResolutionOverride`). Balatro stores the size it ran
 at in its `settings.jkr` and writes it again at every start, so going back to the default restores 640x480.
 
+`duodeck-res` sets the same size from a launch option, without the client interface:
+`duodeck-res 480x360 %command%`. It sets the size of the game's X server through gamescope before the game starts and
+puts the old size back when the game exits. Checked on 2026-11-28 with Balatro: the game's server reported 480x360
+within 0.1 s, before the game started, and 640x480 again after it exited.
+
 Lowering bloom and CRT in Balatro's own settings is the other lever (60 fps with a new install's defaults).
 Panfrost's compressed-buffer packing (`PAN_MESA_DEBUG=forcepack %command%`) did not help: 35.5-35.6 fps in 3 runs
 against 34.6-35.6 without it, same GPU load.
