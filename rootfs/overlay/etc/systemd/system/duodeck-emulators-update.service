@@ -1,0 +1,10 @@
+[Unit]
+Description=Install new emulator releases for emulators that have automatic updates on
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=steam
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/duodeck-emulators update --auto

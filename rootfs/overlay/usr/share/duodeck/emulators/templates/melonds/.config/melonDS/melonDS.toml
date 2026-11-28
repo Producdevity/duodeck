@@ -1,0 +1,43 @@
+[JIT]
+Enable = true
+
+[3D]
+Renderer = 0
+
+[3D.Soft]
+Threaded = true
+
+[Screen]
+VSync = false
+
+[Instance0]
+JoystickID = 0
+
+[Instance0.Joystick]
+A = 1
+B = 0
+X = 3
+Y = 2
+L = 4
+R = 5
+Select = 6
+Start = 7
+Up = 257
+Right = 258
+Down = 260
+Left = 264
+
+[Instance0.Window0]
+ScreenLayout = 0
+ScreenSizing = 4
+IntegerScaling = false
+ScreenAspectTop = 0
+ShowOSD = true
+
+[Instance0.Window1]
+Enabled = true
+ScreenLayout = 0
+ScreenSizing = 5
+IntegerScaling = false
+ScreenAspectBot = 0
+ShowOSD = false

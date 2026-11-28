@@ -1,0 +1,237 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""DuoDeck emulator manager: install, update and roll back emulators, and list the games Steam will show.
+
+  duodeck-emulators [--json] overview [--refresh]            every emulator: current build, previous, newest (for the UI)
+  duodeck-emulators [--json] list [EMULATOR]                 installed builds
+  duodeck-emulators [--json] available [EMULATOR] [--refresh] releases that can be installed
+  duodeck-emulators [--json] install EMULATOR VERSION|stable [--file PATH --sha256 HEX] [--progress|--background]
+  duodeck-emulators [--json] use EMULATOR VERSION|builtin    switch builds; the one it replaces stays as the rollback
+  duodeck-emulators [--json] rollback EMULATOR               go back to the build used before
+  duodeck-emulators [--json] remove EMULATOR VERSION [--force]
+  duodeck-emulators [--json] update [--auto]                 newer releases; --auto installs them where enabled
+  duodeck-emulators [--json] config [KEY VALUE]              auto_update.EMULATOR on|off, system_emulator.SYSTEM EMULATOR|default
+  duodeck-emulators [--json] status [--job ID]               running jobs
+  duodeck-emulators [--json] games                           the game folders and the games found in them
+  duodeck-emulators install --system EMULATOR image          image build only: unpack the pinned release into /usr/lib
+
+Builds a user installs live in ~/.local/share/duodeck/emulators of the steam user; the ones that come with DuoDeck
+stay untouched. Steam's shortcuts start duodeck-emu, which picks the current build each time, so switching builds
+needs no Steam restart. docs/emulators.md.
+"""
+import json
+import os
+import signal
+import sys
+import time
+
+sys.path.insert(0, "/usr/lib/duodeck/python")
+import duodeck_emulators as E  # noqa: E402
+
+JSON_OUT = False
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def take(argv, flag, has_value=False):
+    if flag not in argv:
+        return None
+    i = argv.index(flag)
+    if has_value:
+        if i + 1 >= len(argv):
+            raise E.Failure("usage", "%s needs a value" % flag)
+        value = argv[i + 1]
+        del argv[i:i + 2]
+        return value
+    del argv[i]
+    return True
+
+
+def mb(n):
+    return "%d MB" % ((n or 0) >> 20)
+
+
+def human(obj, command):
+    if command == "overview":
+        for e in obj["emulators"]:
+            latest = e.get("latest") or {}
+            new = "  update: %s" % latest["version"] if latest.get("newer") else ""
+            cur = e["current"] or "not installed"
+            if cur == "builtin" and e.get("builtin"):
+                cur = "builtin (%s)" % e["builtin"]["upstream_version"]
+            print("%-10s %-26s auto %-3s%s%s" % (e["emulator"], cur, "on" if e["auto_update"] else "off",
+                                                 "  rollback: %s" % e["previous"] if e["previous"] else "", new))
+            if e.get("error"):
+                print("           %s" % e["error"]["message"])
+    elif command == "list":
+        for b in obj["builds"]:
+            print("%-10s %-10s %-10s %-8s %s" % (b["emulator"], b["version"], b["upstream_version"],
+                                               "current" if b.get("current") else "", b.get("source") or ""))
+    elif command == "available":
+        for r in obj["releases"]:
+            print("%-10s %-10s %8s %s" % (r["emulator"], r["version"], mb(r.get("size")),
+                                          "installed" if r["installed"] else "built in" if r["builtin"] else ""))
+    elif command == "games":
+        for s in obj["systems"]:
+            print("%-13s %-10s %3d  %s" % (s["system"], s["emulator"], len(s["games"]), s["folder"]))
+    elif command == "update":
+        if not obj["updates"]:
+            print("everything is up to date")
+        for u in obj["updates"]:
+            state = "error: %s" % u["error"]["message"] if u.get("error") else \
+                "installed" if u.get("result") else "available"
+            print("%-10s %s -> %s  %s" % (u["emulator"], u["current"], u["version"], state))
+    elif command in ("use", "rollback"):
+        print("%s now uses %s (rollback: %s)" % (obj["emulator"], obj["current"], obj.get("previous") or "none"))
+    elif command == "install" and "current" in obj:
+        print("%s %s installed and in use (rollback: %s)" % (obj["emulator"], obj["current"], obj.get("previous") or "none"))
+    else:
+        print(json.dumps(obj, indent=1, sort_keys=True))
+
+
+def background(argv):
+    job = "%d-%d" % (int(time.time()), os.getpid())
+    os.makedirs(os.path.join(E.ROOT, "jobs"), exist_ok=True)
+    E.write_json(E.job_path(job), {"job": job, "state": "starting", "started": time.time(), "argv": argv})
+    pid = os.fork()
+    if pid:
+        os.waitpid(pid, 0)
+        return job
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    fd = os.open(os.devnull, os.O_RDWR)
+    for n in (0, 1, 2):
+        os.dup2(fd, n)
+    progress = E.Progress("job", job)
+    progress.state["argv"] = argv
+    try:
+        code = run(argv, progress)
+    except E.Failure as e:
+        progress.finish(error=dict(e.extra, code=e.code, message=e.message))
+        code = 1
+    except BaseException as e:  # noqa: BLE001
+        progress.finish(error={"code": "crash", "message": "%s: %s" % (type(e).__name__, e)})
+        code = 1
+    os._exit(code)
+
+
+def listing(emu):
+    out = []
+    for name in [emu] if emu else E.catalog()["emulators"]:
+        cur = E.current_build(name)
+        for b in E.builds(name):
+            item = E.public(b)
+            item.update(emulator=name, current=bool(cur and cur["version"] == b["version"]),
+                        previous=E.state()["previous"].get(name) == b["version"])
+            out.append(item)
+    return out
+
+
+def games():
+    E.ensure_folders()
+    found = {}
+    for g in E.scan_games():
+        found.setdefault(g["system"], []).append(g["path"])
+    out = []
+    for system, spec in E.systems().items():
+        emu = E.system_emulator(system)
+        out.append({"system": system, "name": spec["name"], "emulator": emu, "folder": os.path.join(E.ROMS, system),
+                    "installed": bool(E.current_build(emu)), "games": found.get(system, [])})
+    return {"systems": out, "bios": E.BIOS}
+
+
+def run(argv, progress=None):
+    cmd, rest = (argv[0], argv[1:]) if argv else ("help", [])
+    if cmd == "overview":
+        result = E.overview(bool(take(rest, "--refresh")))
+    elif cmd == "list":
+        result = {"builds": listing(rest[0] if rest else None)}
+    elif cmd == "available":
+        refresh = bool(take(rest, "--refresh"))
+        result = {"releases": E.available(rest[0] if rest else None, refresh)}
+    elif cmd == "install":
+        system = bool(take(rest, "--system"))
+        file, sha = take(rest, "--file", True), take(rest, "--sha256", True)
+        if len(rest) != 2:
+            raise E.Failure("usage", "install EMULATOR VERSION|stable")
+        result = E.install(rest[0], rest[1], file, sha, progress, system)
+    elif cmd == "use":
+        if len(rest) != 2:
+            raise E.Failure("usage", "use EMULATOR VERSION|builtin")
+        result = E.use(*rest)
+    elif cmd == "rollback":
+        if len(rest) != 1:
+            raise E.Failure("usage", "rollback EMULATOR")
+        result = E.rollback(rest[0])
+    elif cmd == "remove":
+        force = bool(take(rest, "--force"))
+        if len(rest) != 2:
+            raise E.Failure("usage", "remove EMULATOR VERSION")
+        result = E.remove(rest[0], rest[1], force)
+    elif cmd == "update":
+        result = {"updates": E.updates(bool(take(rest, "--auto")))}
+    elif cmd == "config":
+        result = E.configure(*rest[:2]) if rest else E.configure()
+    elif cmd == "status":
+        job = take(rest, "--job", True)
+        if job:
+            result = E.read_json(E.job_path(job))
+            if result is None:
+                raise E.Failure("not_found", "no job %s" % job)
+        else:
+            result = {"jobs": E.jobs()}
+    elif cmd == "games":
+        result = games()
+    else:
+        print(__doc__)
+        return 0 if cmd in ("help", "--help", "-h") else 2
+    result = dict(result) if isinstance(result, dict) else {"result": result}
+    result["ok"] = True
+    if progress and progress.mode:
+        progress.finish(result)
+        if progress.mode == "stream":
+            emit({"event": "done", "ok": True, "result": result})
+        return 0
+    if JSON_OUT:
+        emit(result)
+    else:
+        human(result, cmd)
+    return 0
+
+
+def main(argv):
+    global JSON_OUT
+    argv = list(argv)
+    if "--system" not in argv:
+        E.as_steam_user()
+    JSON_OUT = bool(take(argv, "--json"))
+    stream = bool(take(argv, "--progress"))
+    detach = bool(take(argv, "--background"))
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    progress = E.Progress("stream" if stream else None)
+    try:
+        if detach:
+            job = background(argv)
+            emit({"ok": True, "job": job}) if JSON_OUT else print(job)
+            return 0
+        return run(argv, progress)
+    except (E.Failure, OSError) as e:
+        if isinstance(e, E.Failure):
+            err = dict(e.extra, code=e.code, message=e.message)
+        else:
+            err = {"code": E.error_code(e), "message": str(e)}
+        if stream:
+            emit({"event": "done", "ok": False, "error": err})
+        elif JSON_OUT:
+            emit({"ok": False, "error": err})
+        else:
+            print("duodeck-emulators: %s" % err["message"], file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
