@@ -1,2 +1,5 @@
 cache/
 out/
+.agents/
+AGENTS.md
+CLAUDE.md
