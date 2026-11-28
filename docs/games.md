@@ -95,10 +95,41 @@ Limits:
   provide; this was not checked.
 - One game has been started through Steam with this option: TIS-100 (see the table of games below).
 
+Sarek is not the default for Direct3D 11 games. WineD3D cannot run them here, but the choice applies to the whole
+prefix, not to one API. A Direct3D 9 game would get Sarek's `d3d9` too, which was 15-23 % slower in the test
+programs above. Launchers that need xalia, Direct3D 10 and Sarek's missing features are untested, and only one game
+has been run with it. Before it becomes a default, more Direct3D 11 games and a launcher need testing, and Direct3D 9
+should probably stay on WineD3D.
+
 ## Linux games (x86)
 
 Steam runs them under its FEX tool. The tool needs an x86 system, which DuoDeck builds from Arch Linux packages
 (`tools/build-fex-rootfs.sh`) and ships as a 303 MB compressed image.
+
+How Steam starts a Linux game depends on the game:
+
+- A game that asks for a Steam Linux Runtime (VVVVVV asks for 3.0, Hotline Miami for 1.0) goes through FEX and then
+  that runtime's container. Forcing a runtime under Compatibility does the same.
+- A game that asks for none gets Steam's "native" setting: Steam starts its x86 program directly, with no FEX in the
+  command. Into the Breach and Mindustry are such games. Without help that program cannot run on an arm64 system,
+  and the game ends at once.
+
+DuoDeck registers a kernel handler for x86 and x86-64 programs (`/usr/lib/binfmt.d/duodeck-fex.conf`), so the
+"native" setting works with no setting per game. The handler, `/usr/lib/duodeck/fex-binfmt`, runs the program
+under Steam's FEX with the same x86 system. Old games built for Steam's first runtime (scout) need libraries this
+system lacks, such as 32-bit SDL2, fontconfig and OpenAL. When Steam Linux Runtime 1.0 is installed, the handler also
+offers scout's libraries, but only those the system does not have, so it never replaces a newer one. They are
+linked in `~/.local/share/duodeck-fex/legacy`. Half-Life: Blue Shift's 32-bit program started this way; without
+scout's libraries it stopped at once because 32-bit SDL2 was missing.
+
+Limits of the handler:
+
+- It runs x86 programs for the `steam` user only. For root and other users an x86 program still fails, now with a
+  message. arm64 programs are not affected.
+- Without Steam's FEX tool (app 3127680) or the x86 system it stops at once with a message.
+- Games that ask for a runtime keep Steam's own chain: FEX starts the programs inside it itself, and the handler is
+  named so that FEX does not hand them to the kernel.
+- Forcing Steam Linux Runtime 1.0 under Compatibility is still an option for a game that fails this way.
 
 Hotline Miami's Linux version reaches its main menu this way, but its controller does not work, so use
 Proton 11.0 (ARM64) for it. At the main menu:
@@ -256,17 +287,21 @@ time. One run per row unless a range is given.
 | Game | Version and how it runs | Result | Menu | In the game | Limit | Best setting |
 |---|---|---|---|---|---|---|
 | VVVVVV | Linux x86-64, FEX (Steam picks Steam Linux Runtime 3.0) | Runs; gamepad works | 60.1 fps, slowest 5 % 17 ms | 60.1 fps in the first room, 17 ms | None; GPU 18 % at 200 MHz, a third of the CPU | As installed |
-| Into the Breach | Linux x86-64 (OpenGL), FEX | Runs only with Steam Linux Runtime 1.0 (scout) forced under Compatibility; with no tool selected it exits at once | 59.0 fps, 19 ms (draws at 1280x720, its smallest size) | Not tested | GPU 37 % | Force Steam Linux Runtime 1.0 (scout) |
-| TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Runs; play needs the on-screen keyboard (Steam + X) | 3.6-4.1 fps with WineD3D; 58.3 fps, 32 ms with `duodeck-sarek` | 59.6 fps with `duodeck-sarek`, a program running | WineD3D's command thread (72-83 % of a core) | `duodeck-sarek %command%` |
+| Into the Breach | Linux x86-64 (OpenGL), FEX through DuoDeck's x86 handler (Steam's "native" setting) | Runs with no tool selected; before the handler it exited at once | 59.1-59.3 fps, slowest 5 % 18 ms (3 runs; draws at 1280x720, its smallest size) | Not tested | GPU 37 % | As installed |
+| TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Runs; play needs the on-screen keyboard (Steam + X) | 3.6-4.1 fps with WineD3D; 54.0-58.3 fps, 32-33 ms with `duodeck-sarek` (4 runs; 57-60 fps reach the screen) | 59.6 fps with `duodeck-sarek`, a program running | WineD3D's command thread (72-83 % of a core) | Proton 11.0 (ARM64) and `duodeck-sarek %command%` (set) |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Runs; gamepad works | 44.3-45.7 fps, 25-29 ms (3 runs) | 36.4 fps, 36 ms in the first area | Game's main thread, 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title (2 runs); not checked in the game |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | None found |
-| Mindustry | Linux x86-64 with its own x86 Java 25, FEX | Crashes at start, twice: a Java exception, then a JVM segmentation fault | - | - | - | - |
+| Mindustry | Linux x86-64 with its own x86 Java 25, FEX | Crashes while loading at every start (5 of 5): the JVM's compiled code hits a segmentation fault at a different place each time | - | - | FEX running the JVM's generated code | None found |
 
 What did not work:
 
 - Half-Life: Blue Shift with FEX's OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%`) exited
   after 46 s without a window. The Windows version under Proton 11.0 ARM64 stops with "Failed to create SDL Window,
   unsupported video mode".
+- Mindustry, with each of these, crashed the same way or did not load: `-XX:-UseCompactObjectHeaders`,
+  `-XX:TieredStopAtLevel=1`, `FEX_MULTIBLOCK=0` (crashed); `FEX_SMCCHECKS=full` and `-Xint` (no crash, but too slow
+  to finish loading in 5 and 7 minutes); Steam Linux Runtime 1.0 forced (crashed). An arm64 Java cannot replace the
+  bundled one: the game ships its SDL glue library for x86-64 only.
 - Risk of Rain (2013) and Evil Genius ask to accept a licence agreement before installing; they were not installed.
 
 The first start of some games shows a Steam notice first (On-Screen Keyboard, Magnifier Tool) that waits for A.
