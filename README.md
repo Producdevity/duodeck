@@ -1,7 +1,8 @@
 # DuoDeck
 
-A SteamOS-style Linux for the Anbernic RG DS. The goal: boot into Steam's Big Picture, run lightweight
-Windows games through Proton and FEX, and put the second screen to work.
+A SteamOS-style Arch Linux ARM for the Anbernic RG DS. Steam's Big Picture runs on the top screen in the Steam
+Deck's client mode. The bottom screen runs a small LÖVE app that shows the game being played, performance,
+downloads and quick controls, or acts as the Deck's two trackpads.
 
 The RG DS has an RK3568 (four Cortex-A55 cores, Mali-G52), 3 GB of RAM and two 640x480 touchscreens.
 [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) showed that Valve's arm64 Steam client and
@@ -9,13 +10,30 @@ lightweight games run on a 1 GB H700 handheld; DuoDeck starts from that work.
 
 ## Status
 
-Hardware bring-up, with no release download. An SD card image you build yourself boots Arch Linux ARM on the RG DS
-with our kernel, reachable over Wi-Fi SSH. On a development RG DS, Steam starts at boot in the Steam Deck's client
-mode under gamescope and was logged on 50 s after power-on. No freshly built image with it has been booted yet.
-[The device notes](devices/anbernic-rg-ds/README.md#duodeck-image) say what was checked, and
-[Running games](docs/games.md) says which games ran.
+Alpha, and for the RG DS only. There is no release download yet: you build the SD card image yourself. A release
+comes after a freshly built image has been flashed and tested from start to finish.
 
-## Build and flash
+On a development RG DS:
+
+- Steam starts at boot under gamescope and was logged on 50 s after power-on.
+- The buttons and sticks show up in Steam as a Steam Deck controller.
+- Windows games run with Proton 11.0 (ARM64): Direct3D 9 on WineD3D, and Direct3D 11 with DXVK-Sarek as a per-game
+  option. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
+- x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
+- PortMaster ports and emulators show up in the Steam library.
+- Steam's performance overlay and brightness slider work. Sleep turns both screens off and pauses Steam and the
+  game; it is not a kernel suspend yet.
+
+Steam itself is not in the image: the device downloads Valve's arm64 client on first start.
+[Running games](docs/games.md) lists what was tried and how it ran, and [the device notes](devices/anbernic-rg-ds/README.md#duodeck-image)
+say what was checked on the hardware. [Bottom screen](docs/bottom-screen.md) and [PortMaster](docs/portmaster.md)
+describe those parts.
+
+## Install
+
+No image is published yet. The first alpha release comes with an install guide.
+
+## Build
 
 Verified on an Apple Silicon Mac with Docker. The SD card is erased.
 
@@ -25,7 +43,7 @@ tools/build-kernel.sh
 tools/build-fex-rootfs.sh
 tools/build-rootfs.sh
 tools/build-image.sh
-tools/flash.sh disk5 61891149824
+tools/flash.sh <disk> <size-in-bytes>
 ```
 
 `build-image.sh` lets `~/.ssh/id_ed25519.pub` log in as root (set `SSH_KEY` for another key); there are no
@@ -57,6 +75,13 @@ release on first start. DuoDeck's `mod_DuoDeck.txt` and `libgl_DuoDeck.txt` foll
 files (`docs/portmaster.md`).
 The low-battery power-off and the journal and core-dump limits are adapted from
 [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later).
+`packages/` also holds patched builds of [gamescope](https://github.com/ValveSoftware/gamescope) and
+[InputPlumber](https://github.com/ShadowBlip/InputPlumber), and builds of Mesa, GTK 2 and Azahar, each under its own
+licence (see its `PKGBUILD`).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
