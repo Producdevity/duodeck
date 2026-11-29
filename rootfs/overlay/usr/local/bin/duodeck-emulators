@@ -12,8 +12,16 @@
   duodeck-emulators [--json] update [--auto]                 newer releases; --auto installs them where enabled
   duodeck-emulators [--json] config [KEY VALUE]              auto_update.EMULATOR on|off, system_emulator.SYSTEM EMULATOR|default
   duodeck-emulators [--json] status [--job ID]               running jobs
+  duodeck-emulators [--json] cancel JOB                      stop a running job; a source build resumes next time
   duodeck-emulators [--json] games                           the game folders and the games found in them
+  duodeck-emulators [--json] covers                          fetch libretro covers for every game into the cache
   duodeck-emulators install --system EMULATOR image          image build only: unpack the pinned release into /usr/lib
+  duodeck-emulators build-tools EMULATOR                     as root: install the packages a source build needs
+  duodeck-emulators [--json] pack EMULATOR VERSION FOLDER    a store build as a .tar.xz release asset (not published)
+  duodeck-emulators [--json] reset-settings EMULATOR         DuoDeck's settings again; the user's stay as .bak
+
+Azahar and Dolphin publish no Linux aarch64 builds, so installing one of their releases builds it from the official
+source on this device, at the lowest priority; an interrupted build resumes on the next install.
 
 Builds a user installs live in ~/.local/share/duodeck/emulators of the steam user; the ones that come with DuoDeck
 stay untouched. Steam's shortcuts start duodeck-emu, which picks the current build each time, so switching builds
@@ -108,6 +116,10 @@ def background(argv):
         os.dup2(fd, n)
     progress = E.Progress("job", job)
     progress.state["argv"] = argv
+
+    def cancelled(*_):
+        raise E.Failure("cancelled", "cancelled")
+    signal.signal(signal.SIGTERM, cancelled)
     try:
         code = run(argv, progress)
     except E.Failure as e:
@@ -142,6 +154,20 @@ def games():
         out.append({"system": system, "name": spec["name"], "emulator": emu, "folder": os.path.join(E.ROMS, system),
                     "installed": bool(E.current_build(emu)), "games": found.get(system, [])})
     return {"systems": out, "bios": E.BIOS}
+
+
+def covers():
+    import duodeck_emulator_art as A
+    import duodeck_emulator_covers as C
+    found_games = E.scan_games()
+    for g in found_games:
+        if g["system"] in ("nds", "n3ds", "psp") or g["path"].lower().endswith(".pbp"):
+            info = A.game_info(g["path"])
+            g["title"], g["serial"] = info.get("title"), info.get("serial")
+    found = C.fetch_all(found_games, E.systems())
+    return {"games": [{"path": g["path"], "system": g["system"], "match": found[g["path"]].get("name"),
+                       "boxart": bool(found[g["path"]].get("boxart")), "title": bool(found[g["path"]].get("title")),
+                       "snap": bool(found[g["path"]].get("snap"))} for g in found_games]}
 
 
 def run(argv, progress=None):
@@ -184,8 +210,28 @@ def run(argv, progress=None):
                 raise E.Failure("not_found", "no job %s" % job)
         else:
             result = {"jobs": E.jobs()}
+    elif cmd == "cancel":
+        if len(rest) != 1:
+            raise E.Failure("usage", "cancel JOB")
+        result = E.cancel_job(rest[0])
     elif cmd == "games":
         result = games()
+    elif cmd == "covers":
+        result = covers()
+    elif cmd == "build-tools":
+        if len(rest) != 1:
+            raise E.Failure("usage", "build-tools EMULATOR")
+        if os.getuid() != 0:
+            raise E.Failure("needs_root", "build-tools installs packages and needs root")
+        result = E.install_build_tools(rest[0])
+    elif cmd == "reset-settings":
+        if len(rest) != 1:
+            raise E.Failure("usage", "reset-settings EMULATOR")
+        result = E.reset_settings(rest[0])
+    elif cmd == "pack":
+        if len(rest) != 3:
+            raise E.Failure("usage", "pack EMULATOR VERSION FOLDER")
+        result = E.pack(*rest)
     else:
         print(__doc__)
         return 0 if cmd in ("help", "--help", "-h") else 2
@@ -206,7 +252,7 @@ def run(argv, progress=None):
 def main(argv):
     global JSON_OUT
     argv = list(argv)
-    if "--system" not in argv:
+    if "--system" not in argv and "build-tools" not in argv:
         E.as_steam_user()
     JSON_OUT = bool(take(argv, "--json"))
     stream = bool(take(argv, "--progress"))

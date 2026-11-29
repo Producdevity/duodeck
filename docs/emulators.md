@@ -1,0 +1,159 @@
+# Emulators
+
+DuoDeck ships RetroArch, melonDS, PPSSPP and Azahar. GBA DS (Game Boy Advance on both screens) is an optional
+install, Dolphin (GameCube, Wii) an optional, experimental one.
+Each emulator and each game is an entry in Steam's library. Steam's controller layout works as it is; no emulator
+needs setup before the first game.
+
+## Adding games
+
+Put games in `~/Emulation/roms/<system>/` of the `steam` user (`/home/steam/Emulation/roms/...`). The folders are
+created the first time Steam starts, each with a `_readme.txt` that lists the file types it takes. Steam picks up
+new games the next time it starts (or run `duodeck-ports-sync` while Steam is stopped).
+
+| Folder | System | Emulator | Files |
+| --- | --- | --- | --- |
+| `nes` | NES | RetroArch (Nestopia) | `.nes .zip` |
+| `snes` | Super Nintendo | RetroArch (Snes9x) | `.sfc .smc .zip` |
+| `gb`, `gbc` | Game Boy, Game Boy Color | RetroArch (Gambatte) | `.gb .gbc .zip` |
+| `gba` | Game Boy Advance | RetroArch (mGBA); GBA DS for the games it supports, once installed | `.gba .zip` |
+| `nds` | Nintendo DS | melonDS | `.nds .dsi .zip` |
+| `n3ds` | Nintendo 3DS | Azahar | `.3ds .3dsx .cci .cxi` |
+| `psp` | PlayStation Portable | PPSSPP | `.iso .cso .chd .pbp`, or a homebrew folder with `EBOOT.PBP` |
+| `psx` | PlayStation | RetroArch (PCSX ReARMed) | `.cue .chd .pbp .m3u` |
+| `megadrive`, `mastersystem`, `gamegear`, `segacd` | Sega | RetroArch (Genesis Plus GX) | `.md .bin .sms .gg .cue .chd` |
+| `gc`, `wii` | GameCube, Wii | Dolphin, once installed | `.iso .rvz .gcz .wbfs .ciso .dol` |
+
+The `_readme.txt` in each folder is the complete list. Multi-disc games: list the `.cue` files in an `.m3u`; Steam
+then shows one entry for the game.
+
+BIOS files go in `~/Emulation/bios/`. DuoDeck does not include or download any. Mega-CD games need
+one; for the PlayStation it is optional. The readme of those folders names the file.
+
+## In Steam
+
+- Collection "Emulators": one entry per emulator, which opens its own menu.
+- One collection per system ("Nintendo DS", "PlayStation Portable", ...): one entry per game, which starts the game
+  directly.
+- Game artwork comes from the libretro project. Its database
+  ([libretro-database](https://github.com/libretro/libretro-database)) names the game by the file's CRC32, by the
+  product code in the file (DS, 3DS, PSP) or by its file name, and
+  [libretro-thumbnails](https://github.com/libretro-thumbnails) has the box art (portrait capsule), title screen (wide
+  capsule) and a gameplay screenshot (page header) under that name. For DS and 3DS games, whose screenshots show
+  both screens, the wide pictures use the top screen. Images are cached in `~/.cache/duodeck/covers`.
+- Steam's start never waits for artwork. A new game gets its entry at once with Steam's placeholder; a background job
+  at the lowest CPU and disk priority then fetches the covers and draws the artwork, which Steam shows from its next
+  start. Its log is `~/.local/share/duodeck/ports-sync-art.log`. `duodeck-emulators covers` fetches all covers at
+  once.
+- Games the database does not know (most homebrew), and all games while offline, get artwork made on the device: the
+  icon and title inside the game file where the format has them (DS, 3DS, PSP), otherwise a card with the title in
+  the system's colour. Custom artwork set in Steam is kept.
+- Dolphin's entry is "Dolphin (Experimental)" and its game collections are "Nintendo GameCube (Experimental)" and
+  "Nintendo Wii (Experimental)".
+- Removing a game file removes its entry at the next Steam start.
+
+## Dual screen
+
+Nintendo DS games open with the top screen on the main display and the touch screen on the bottom display; touches
+on the bottom display go to the game. Nintendo 3DS games do the same in Azahar.
+
+An emulator shows its second screen in a window of its own. Gamescope puts a window on the bottom display when its
+title marks it as the second screen: `[w2] ...` (melonDS's second window) or a title with "secondary", "sub",
+"bottom" or "screen 2" (`--secondary-title` in `duodeck-session`). Touches on the bottom display go to that window.
+
+- Nintendo DS homebrew that reads its own files (NitroFS or the SD card) gets a virtual SD card from melonDS with the
+  game on it (`dldi.bin` in `~/.config/melonDS`). Commercial games never see it.
+- A Game Boy Advance game in the DS's second slot: put the `.gba` next to the `.nds` with the same name
+  (`Game.nds` and `Game.gba`). melonDS starts the DS game with it inserted, for the DS games that use one.
+- [GBA DS](https://github.com/kyannon/gba-ds) plays Game Boy Advance games with the game on the top screen and, for
+  the games it knows, a live map, the game's HUD or its logo on the bottom screen. Once installed
+  (`duodeck-emulators install gbads stable`), each Game Boy Advance game starts in GBA DS if GBA DS supports it
+  (`gba-ds --supported`) and in RetroArch otherwise; `duodeck-emulators config system_emulator.gba retroarch`
+  keeps all of them in RetroArch. GBA DS opens its second window only when SDL reports two displays, and Xwayland
+  under gamescope has one, so DuoDeck starts it with `duodeck-sdl-second-display.so`, which reports a second display
+  and titles the window on it `[w2] ...`.
+
+Azahar renders with Vulkan. Panfrost's OpenGL stops at version 3.1 and Azahar needs 4.3, so DuoDeck starts Azahar
+with `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, which makes Mesa offer its Vulkan driver (PanVK) on this GPU, as ROCKNIX
+does on the same chip family. The settings DuoDeck writes for a first start follow ROCKNIX's: native resolution,
+SPIR-V shaders compiled in the background, the shader JIT off.
+
+## Controls
+
+Steam's default gamepad layout. Quit a game from the Steam menu (Exit game), or with the emulator's keys:
+
+| Emulator | Quit | Save / load state | Menu |
+| --- | --- | --- | --- |
+| RetroArch | Select + Start | Select + R1 / Select + L1 | L3 + R3 |
+| Azahar | Steam menu > Exit game | Select + R1 / Select + L1 | - |
+| GBA DS | Select + Start | Select + R1 / Select + L1 | L3, or swipe up on the bottom screen |
+| melonDS, PPSSPP, Dolphin | Steam menu > Exit game | emulator menu | - |
+
+In Azahar and melonDS, R3 swaps the two screens.
+
+Settings changed inside an emulator are kept. DuoDeck only writes an emulator's settings when they do not exist yet.
+`duodeck-emulators reset-settings <emulator>` writes DuoDeck's settings again and keeps the old file next to it
+as `.bak`.
+
+## Saves
+
+Saves stay in each emulator's own folder: `~/.config/retroarch/saves` and `states`, `~/.config/melonDS` (next to the
+game for DS saves: `.sav` beside the `.nds`), `~/.config/ppsspp/PSP/SAVEDATA`, `~/.local/share/azahar-emu`,
+`~/.local/share/dolphin-emu`. GBA DS reads and writes the same battery saves as RetroArch's mGBA
+(`~/.config/retroarch/saves/mGBA/*.srm`), so a game keeps its progress in either; its states and menu settings are
+in `~/.local/share/gba-ds` and its settings file is `~/.config/gba-ds/gba-ds.cfg`.
+
+## Updating emulators
+
+`duodeck-emulators` installs and switches emulator builds. Run it as root or as `steam`:
+
+```
+duodeck-emulators overview              # each emulator: build in use, rollback build, newer release
+duodeck-emulators available melonds     # releases that can be installed
+duodeck-emulators install melonds stable
+duodeck-emulators rollback melonds      # back to the build used before
+duodeck-emulators use melonds builtin   # back to the build DuoDeck shipped
+duodeck-emulators config auto_update.melonds on
+```
+
+- Releases come from the emulator's official GitHub releases (melonDS, PPSSPP, GBA DS). A release without a
+  published sha256 is refused. GBA DS's own update check is off; DuoDeck installs its releases. RetroArch and its cores come with DuoDeck's system packages and update with DuoDeck.
+- Azahar and Dolphin have no Linux arm64 releases, so installing one of them builds it from the project's own
+  source on the device. Azahar uses the source archive attached to its GitHub release, checked against its
+  sha256 that GitHub publishes for it. Dolphin uses a release tag from its git repository; the clone must check
+  out the commit pinned in DuoDeck's catalogue, or for a newer tag the commit GitHub reports for that tag.
+- The update timer never starts a source build. It reports the newer version, and the build starts when you
+  install it.
+- A source build needs the compiler and build tools. They are not in the image. Install them once as root:
+  `duodeck-emulators build-tools azahar` (or `dolphin`).
+- A source build runs at the lowest CPU and disk priority, one compile job at a time unless
+  `duodeck-emulators config build_jobs N` says otherwise, and is the first process the kernel stops if memory
+  runs out. If it is interrupted, running the same install again continues where it stopped. The build is
+  started with `--version` before it replaces the build in use.
+- Azahar also ships with the image as a system package; `use azahar builtin` goes back to it.
+- An installed build is checked before use: its libraries must all be found on DuoDeck.
+- Each emulator keeps the build in use and the one before it. The build DuoDeck shipped is never removed.
+- With automatic updates on, a daily timer (`duodeck-emulators-update.timer`) installs new releases. It skips an
+  emulator that is running.
+- Steam entries start whichever build is current, so switching needs no Steam restart.
+- `duodeck-emulators config system_emulator.<system> <emulator>` changes the emulator a system uses.
+
+Builds a user installs are under `~/.local/share/duodeck/emulators`. Source builds work in
+`~/.local/share/duodeck/emulators/build` and remove it when they finish.
+
+`duodeck-emulators pack <emulator> <version> <folder>` writes an installed build as an archive with its
+sha256, the format a DuoDeck release asset would use. DuoDeck does not publish such archives yet.
+
+`duodeck-emulators cancel <job>` stops an install started with `--background`.
+
+## Credits
+
+- [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later): the Azahar controller shortcuts, melonDS's
+  swap-screens shortcut, resetting settings with a `.bak` copy, and refusing downloads that are not HTTPS.
+- [ROCKNIX](https://github.com/ROCKNIX/distribution) (GPL-2.0): Azahar's renderer settings for Mali GPUs on
+  PanVK (Vulkan, no shader JIT, SPIR-V without the optimizer), which Armada's Azahar settings also come from.
+- [GBA DS](https://github.com/kyannon/gba-ds) (GPL-3.0): the two-screen Game Boy Advance emulator, and the
+  example of starting only the games it supports in it and the rest in RetroArch (its `banana-play.sh`).
+- [libretro-thumbnails](https://github.com/libretro-thumbnails) and
+  [libretro-database](https://github.com/libretro/libretro-database): game covers and the names and checksums used
+  to find them.

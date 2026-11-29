@@ -1,3 +1,4 @@
+# Swap-screens shortcut adapted from Armada decky/armada-emulation/templates/melonds/melonDS.toml (armada-os/armada, GPL-2.0-or-later).
 [JIT]
 Enable = true
 
@@ -9,6 +10,12 @@ Threaded = true
 
 [Screen]
 VSync = false
+
+# homebrew gets a virtual SD card with the game on it, which homebrew that loads its files from the game
+# (NitroFS) needs; commercial games never see it
+[DLDI]
+Enable = true
+ImageSize = 1
 
 [Instance0]
 JoystickID = 0
@@ -26,6 +33,7 @@ Up = 257
 Right = 258
 Down = 260
 Left = 264
+HK_SwapScreens = 10
 
 [Instance0.Window0]
 ScreenLayout = 0

@@ -3,6 +3,7 @@
  "emulators": {
   "retroarch": {
    "name": "RetroArch",
+   "tagline": "Classic consoles and handhelds",
    "description": "Older consoles and handhelds through libretro cores. Updated with DuoDeck.",
    "icon": "/usr/share/pixmaps/com.libretro.RetroArch.svg",
    "color": "#2d1f5c",
@@ -12,6 +13,7 @@
   },
   "melonds": {
    "name": "melonDS",
+   "tagline": "Nintendo DS",
    "description": "Nintendo DS, top screen on the main display and the touch screen on the bottom one.",
    "icon": "usr/share/icons/hicolor/256x256/apps/net.kuribo64.melonDS.png",
    "color": "#7a1d2b",
@@ -35,6 +37,7 @@
   },
   "ppsspp": {
    "name": "PPSSPP",
+   "tagline": "PlayStation Portable",
    "description": "PlayStation Portable.",
    "icon": "/usr/share/icons/hicolor/512x512/apps/ppsspp.png",
    "color": "#123a63",
@@ -56,49 +59,168 @@
   },
   "azahar": {
    "name": "Azahar",
-   "description": "Nintendo 3DS, both screens. Built by DuoDeck from Azahar's release source.",
+   "tagline": "Nintendo 3DS",
+   "description": "Nintendo 3DS on both screens, touch on the bottom one. Built from Azahar's release source.",
    "icon": "/usr/share/icons/hicolor/512x512/apps/org.azahar_emu.Azahar.png",
    "color": "#1f4f4a",
    "builtin": {"package": "azahar", "exe": "/usr/bin/azahar"},
+   "exe": "bin/azahar",
    "process": ["azahar"],
+   "smoke": {"libraries": ["bin/azahar"], "args": ["--version"]},
+   "build": {
+    "packages": [
+     "qt6-base",
+     "qt6-multimedia",
+     "qt6-tools",
+     "sdl2-compat",
+     "libusb",
+     "openal",
+     "glslang",
+     "python",
+     "vulkan-headers"
+    ],
+    "cmake": [
+     "-DENABLE_TESTS=OFF",
+     "-DENABLE_ROOM=OFF",
+     "-DENABLE_WEB_SERVICE=OFF",
+     "-DENABLE_QT_TRANSLATION=OFF",
+     "-DENABLE_QT_UPDATE_CHECKER=OFF",
+     "-DENABLE_DISCORD_RPC=OFF",
+     "-DENABLE_LTO=OFF",
+     "-DENABLE_FFMPEG=OFF",
+     "-DCITRA_WARNINGS_AS_ERRORS=OFF",
+     "-DUSE_SYSTEM_SDL2=ON"
+    ],
+    "mem_per_job_mb": 1000,
+    "disk_mb": 4096
+   },
+   "sources": [
+    {
+     "id": "azahar-source",
+     "name": "Azahar",
+     "type": "github",
+     "repo": "azahar-emu/azahar",
+     "asset": "^azahar-unified-source-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar\\.xz$",
+     "format": "source",
+     "min": "2127.0.1",
+     "sha256": {"2127.0.1": "303304254e3847821017fd091a5e3cbfd754727b6efac1f4ed2a9f3ef34eb881"}
+    }
+   ]
+  },
+  "gbads": {
+   "name": "GBA DS",
+   "tagline": "Game Boy Advance on two screens",
+   "description": "Game Boy Advance with the game's map, a HUD or its logo on the bottom screen. DuoDeck starts the games it has a second screen for in it; the other Game Boy Advance games stay in RetroArch.",
+   "icon": "images/icon.png",
+   "color": "#4a2c8a",
+   "exe": "gba-ds",
+   "process": ["gba-ds"],
+   "supports": ["--supported"],
+   "smoke": {"libraries": ["gba-ds"], "args": ["--version"]},
+   "sources": [
+    {
+     "id": "gbads",
+     "name": "GBA DS",
+     "type": "github",
+     "repo": "kyannon/gba-ds",
+     "asset": "^gba-ds-v([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-linux-aarch64\\.zip$",
+     "format": "zip",
+     "folder": "gba-ds",
+     "min": "1.6.5"
+    }
+   ]
+  },
+  "dolphin": {
+   "name": "Dolphin",
+   "tagline": "GameCube · Wii · Experimental",
+   "description": "Experimental: GameCube and Wii. Not installed by default; installing builds it from Dolphin's source on the device. Most 3D games run well below full speed on this GPU.",
+   "icon": "share/icons/hicolor/256x256/apps/dolphin-emu.png",
+   "color": "#1d3f6e",
+   "exe": "bin/dolphin-emu",
+   "process": ["dolphin-emu"],
    "experimental": true,
-   "sources": []
+   "optional": true,
+   "smoke": {"libraries": ["bin/dolphin-emu"], "args": ["--version"]},
+   "build": {
+    "packages": ["qt6-base", "qt6-svg", "libevdev", "libxi", "libxrandr", "alsa-lib", "libpulse", "python"],
+    "skip_submodules": [
+     "Externals/Qt",
+     "Externals/FFmpeg-bin",
+     "Externals/libadrenotools",
+     "Externals/wil",
+     "Externals/gtest",
+     "Externals/mGBA/mgba"
+    ],
+    "cmake": [
+     "-DENABLE_TESTS=OFF",
+     "-DENABLE_ANALYTICS=OFF",
+     "-DENABLE_AUTOUPDATE=OFF",
+     "-DUSE_DISCORD_PRESENCE=OFF",
+     "-DENCODE_FRAMEDUMPS=OFF",
+     "-DENABLE_LLVM=OFF",
+     "-DUSE_MGBA=OFF",
+     "-DUSE_UPNP=OFF",
+     "-DENABLE_LTO=OFF",
+     "-DDISTRIBUTOR=DuoDeck"
+    ],
+    "mem_per_job_mb": 1100,
+    "disk_mb": 5120
+   },
+   "sources": [
+    {
+     "id": "dolphin-source",
+     "name": "Dolphin",
+     "type": "git-tag",
+     "repo": "dolphin-emu/dolphin",
+     "tag": "^([0-9]{4}[a-z]?)$",
+     "min": "2609b",
+     "commits": {"2609b": "3a5b3743b18da3e8f04cbc44f20dc50fbd3a9ef3"}
+    }
+   ]
   }
  },
  "systems": {
-  "nes": {"name": "NES", "full": "Nintendo Entertainment System", "emulator": "retroarch", "core": "nestopia",
-          "ext": [".nes", ".fds", ".unf", ".unif", ".zip", ".7z"], "color": "#8c1c1c"},
-  "snes": {"name": "SNES", "full": "Super Nintendo", "emulator": "retroarch", "core": "snes9x",
+  "nes": {"name": "NES", "full": "Nintendo Entertainment System",
+          "libretro": "Nintendo - Nintendo Entertainment System", "db": "no-intro", "emulator": "retroarch",
+          "core": "nestopia", "ext": [".nes", ".fds", ".unf", ".unif", ".zip", ".7z"], "color": "#8c1c1c"},
+  "snes": {"name": "SNES", "full": "Super Nintendo", "libretro": "Nintendo - Super Nintendo Entertainment System",
+           "db": "no-intro", "emulator": "retroarch", "core": "snes9x",
            "ext": [".sfc", ".smc", ".fig", ".swc", ".bs", ".zip", ".7z"], "color": "#4b3a8c"},
-  "gb": {"name": "Game Boy", "full": "Game Boy", "emulator": "retroarch", "core": "gambatte",
-         "ext": [".gb", ".zip", ".7z"], "color": "#5b6b2a"},
-  "gbc": {"name": "Game Boy Color", "full": "Game Boy Color", "emulator": "retroarch", "core": "gambatte",
-          "ext": [".gbc", ".gb", ".zip", ".7z"], "color": "#5a2d82"},
-  "gba": {"name": "Game Boy Advance", "full": "Game Boy Advance", "emulator": "retroarch", "core": "mgba",
-          "ext": [".gba", ".zip", ".7z"], "color": "#3b2a7a"},
-  "nds": {"name": "Nintendo DS", "full": "Nintendo DS", "emulator": "melonds",
-          "ext": [".nds", ".dsi", ".zip", ".7z"], "color": "#7a1d2b",
+  "gb": {"name": "Game Boy", "full": "Game Boy", "libretro": "Nintendo - Game Boy", "db": "no-intro",
+         "emulator": "retroarch", "core": "gambatte", "ext": [".gb", ".zip", ".7z"], "color": "#5b6b2a"},
+  "gbc": {"name": "Game Boy Color", "full": "Game Boy Color", "libretro": "Nintendo - Game Boy Color", "db": "no-intro",
+          "emulator": "retroarch", "core": "gambatte", "ext": [".gbc", ".gb", ".zip", ".7z"], "color": "#5a2d82"},
+  "gba": {"name": "Game Boy Advance", "full": "Game Boy Advance", "libretro": "Nintendo - Game Boy Advance",
+          "db": "no-intro", "emulator": "retroarch", "core": "mgba", "ext": [".gba", ".zip", ".7z"], "color": "#3b2a7a",
+          "two_screens": "gbads"},
+  "nds": {"name": "Nintendo DS", "full": "Nintendo DS", "libretro": "Nintendo - Nintendo DS", "db": "no-intro",
+          "emulator": "melonds", "ext": [".nds", ".dsi", ".zip", ".7z"], "color": "#7a1d2b",
           "bios": "Not needed: melonDS boots games directly. DS BIOS and firmware files are optional."},
-  "n3ds": {"name": "Nintendo 3DS", "full": "Nintendo 3DS", "emulator": "azahar",
-           "ext": [".3ds", ".cci", ".cxi", ".3dsx", ".zcci", ".zcxi", ".z3dsx"], "color": "#1f4f4a"},
-  "psp": {"name": "PSP", "full": "PlayStation Portable", "emulator": "ppsspp",
-          "ext": [".iso", ".cso", ".chd", ".pbp", ".elf"], "color": "#123a63"},
-  "psx": {"name": "PlayStation", "full": "PlayStation", "emulator": "retroarch", "core": "pcsx_rearmed",
+  "n3ds": {"name": "Nintendo 3DS", "full": "Nintendo 3DS", "libretro": "Nintendo - Nintendo 3DS", "db": "no-intro",
+           "emulator": "azahar", "ext": [".3ds", ".cci", ".cxi", ".3dsx", ".zcci", ".zcxi", ".z3dsx"],
+           "color": "#1f4f4a"},
+  "gc": {"name": "GameCube", "full": "Nintendo GameCube", "libretro": "Nintendo - GameCube", "db": "redump",
+         "emulator": "dolphin", "ext": [".iso", ".gcm", ".rvz", ".ciso", ".gcz", ".dol", ".elf", ".m3u"],
+         "color": "#4a3f8f"},
+  "wii": {"name": "Wii", "full": "Nintendo Wii", "libretro": "Nintendo - Wii", "db": "redump", "emulator": "dolphin",
+          "ext": [".iso", ".rvz", ".wbfs", ".ciso", ".gcz", ".wad", ".dol", ".elf"], "color": "#5d6b78"},
+  "psp": {"name": "PSP", "full": "PlayStation Portable", "libretro": "Sony - PlayStation Portable", "db": "no-intro",
+          "emulator": "ppsspp", "ext": [".iso", ".cso", ".chd", ".pbp", ".elf"], "color": "#123a63"},
+  "psx": {"name": "PlayStation", "full": "PlayStation", "libretro": "Sony - PlayStation", "db": "redump",
+          "emulator": "retroarch", "core": "pcsx_rearmed",
           "ext": [".m3u", ".cue", ".chd", ".pbp", ".iso", ".img", ".ccd", ".exe"], "color": "#3d3d46",
           "bios": "Optional: scph5501.bin (or scph1001.bin) in ~/Emulation/bios improves compatibility."},
-  "megadrive": {"name": "Mega Drive", "full": "Sega Mega Drive / Genesis", "emulator": "retroarch",
-                "core": "genesis_plus_gx", "ext": [".md", ".gen", ".smd", ".bin", ".68k", ".zip", ".7z"], "color": "#1b1b1b"},
-  "mastersystem": {"name": "Master System", "full": "Sega Master System", "emulator": "retroarch",
-                   "core": "genesis_plus_gx", "ext": [".sms", ".zip", ".7z"], "color": "#14306b"},
-  "gamegear": {"name": "Game Gear", "full": "Sega Game Gear", "emulator": "retroarch", "core": "genesis_plus_gx",
-               "ext": [".gg", ".zip", ".7z"], "color": "#24264a"},
-  "segacd": {"name": "Mega-CD", "full": "Sega Mega-CD / Sega CD", "emulator": "retroarch", "core": "genesis_plus_gx",
+  "megadrive": {"name": "Mega Drive", "full": "Sega Mega Drive / Genesis", "libretro": "Sega - Mega Drive - Genesis",
+                "db": "no-intro", "emulator": "retroarch", "core": "genesis_plus_gx",
+                "ext": [".md", ".gen", ".smd", ".bin", ".68k", ".zip", ".7z"], "color": "#1b1b1b"},
+  "mastersystem": {"name": "Master System", "full": "Sega Master System", "libretro": "Sega - Master System - Mark III",
+                   "db": "no-intro", "emulator": "retroarch", "core": "genesis_plus_gx", "ext": [".sms", ".zip", ".7z"],
+                   "color": "#14306b"},
+  "gamegear": {"name": "Game Gear", "full": "Sega Game Gear", "libretro": "Sega - Game Gear", "db": "no-intro",
+               "emulator": "retroarch", "core": "genesis_plus_gx", "ext": [".gg", ".zip", ".7z"], "color": "#24264a"},
+  "segacd": {"name": "Mega-CD", "full": "Sega Mega-CD / Sega CD", "libretro": "Sega - Mega-CD - Sega CD",
+             "db": "redump", "emulator": "retroarch", "core": "genesis_plus_gx",
              "ext": [".m3u", ".cue", ".chd", ".iso"], "color": "#2b2b38",
-             "bios": "Needed: bios_CD_U.bin, bios_CD_E.bin or bios_CD_J.bin in ~/Emulation/bios."},
-  "sega32x": {"name": "32X", "full": "Sega 32X", "emulator": "retroarch", "core": "picodrive",
-              "ext": [".32x", ".zip", ".7z"], "color": "#5a1414"},
-  "pcengine": {"name": "PC Engine", "full": "PC Engine / TurboGrafx-16", "emulator": "retroarch",
-               "core": "mednafen_pce_fast", "ext": [".pce", ".m3u", ".cue", ".chd", ".zip", ".7z"], "color": "#5c4a1a",
-               "bios": "CD games need syscard3.pce in ~/Emulation/bios."}
+             "bios": "Needed: bios_CD_U.bin, bios_CD_E.bin or bios_CD_J.bin in ~/Emulation/bios."}
  }
 }

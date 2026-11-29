@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Settings reset and HTTPS-only downloads adapted from Armada decky/armada-emulation/py_modules/armada_emulation/setup.py
+# and decky/shared/armada-apps/py_modules/armada_apps/installers.py (armada-os/armada, GPL-2.0-or-later).
 """Emulators for DuoDeck: which builds are installed, where they come from, how they start and where the games are.
 
 Used by duodeck-emulators (install, update, roll back), duodeck-emu (starts an emulator or a game) and
@@ -15,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -32,10 +35,14 @@ ROMS = os.path.join(EMULATION, "roms")
 BIOS = os.path.join(EMULATION, "bios")
 PACMAN_DB = "/var/lib/pacman/local"
 LIBRETRO = "/usr/lib/libretro"
+SECOND_DISPLAY = os.environ.get("DUODECK_SECOND_DISPLAY_SO", "/usr/lib/duodeck/duodeck-sdl-second-display.so")
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
 USER_AGENT = "duodeck-emulators/1"
 SMOKE_TIMEOUT = 20
+BUILD_ROOT = os.path.join(ROOT, "build")
+BUILD_TOOLS = {"cmake": "cmake", "ninja": "ninja", "gcc": "gcc", "g++": "gcc", "git": "git", "pkg-config": "pkgconf",
+               "make": "make"}
 
 
 class Failure(Exception):
@@ -87,7 +94,8 @@ def free_bytes(path):
 
 
 def version_key(text):
-    return [int(p) if p.isdigit() else p for p in re.split(r"[.\-+_]", text or "") if p]
+    """Orders 1.9 < 1.10 and Dolphin's 2609 < 2609a < 2609b."""
+    return [(1, int(p)) if p.isdigit() else (0, p) for p in re.findall(r"[0-9]+|[a-z]+", (text or "").lower())]
 
 
 class Lock:
@@ -241,8 +249,15 @@ def current_build(emu):
 # ---------------------------------------------------------------- upstream releases
 
 def http_get(url, accept=None, timeout=30):
+    """HTTPS only, redirects included (as Armada's installers.download_to)."""
+    if not url.startswith("https://"):
+        raise Failure("insecure_url", "refusing a non-HTTPS download: %s" % url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept or "*/*"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    r = urllib.request.urlopen(req, timeout=timeout)
+    if not (r.geturl() or url).startswith("https://"):
+        r.close()
+        raise Failure("insecure_url", "refusing a redirect to a non-HTTPS address: %s" % r.geturl())
+    return r
 
 
 def github_releases(repo, refresh=False):
@@ -269,6 +284,23 @@ def github_releases(repo, refresh=False):
     return keep
 
 
+def github_tags(repo, refresh=False):
+    """Release tags and the commit each one names. Projects like Dolphin tag releases without GitHub releases."""
+    cache = os.path.join(ROOT, "cache", "tags-%s.json" % repo.replace("/", "_"))
+    data = read_json(cache)
+    if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
+        return data["tags"]
+    try:
+        with http_get("https://api.github.com/repos/%s/tags?per_page=50" % repo, "application/vnd.github+json") as r:
+            tags = [{"tag": t["name"], "commit": t["commit"]["sha"]} for t in json.load(r)]
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
+        if data:
+            return data["tags"]
+        raise Failure("network", "cannot read the tags of %s: %s" % (repo, e))
+    write_json(cache, {"fetched": time.time(), "tags": tags})
+    return tags
+
+
 def available(emu=None, refresh=False):
     emus = [emu] if emu else list(catalog()["emulators"])
     out = []
@@ -277,6 +309,9 @@ def available(emu=None, refresh=False):
         have = {b["version"] for b in store_builds(e)}
         builtin = builtin_build(e)
         for src in spec.get("sources", []):
+            if src["type"] == "git-tag":
+                out += tag_entries(e, src, have, builtin, refresh)
+                continue
             if src["type"] != "github":
                 continue
             pattern = re.compile(src["asset"])
@@ -295,18 +330,46 @@ def available(emu=None, refresh=False):
                     out.append({"emulator": e, "version": upstream, "upstream_version": upstream, "source": src["id"],
                                 "name": "%s %s" % (src["name"], upstream), "url": asset["url"], "size": asset["size"],
                                 "sha256": sha, "verified": "sha256" if sha else None, "format": src["format"],
+                                "folder": src.get("folder"),
                                 "published": rel["published"], "tag": rel["tag"], "repo": src["repo"],
                                 "installed": upstream in have,
-                                "builtin": bool(builtin and builtin["upstream_version"] == upstream)})
+                                "builtin": bool(builtin and builtin["upstream_version"] == upstream),
+                                "build": src["format"] == "source"})
                     break
     out.sort(key=lambda x: (x["emulator"], version_key(x["upstream_version"])), reverse=True)
     return out
 
 
+def tag_entries(emu, src, have, builtin, refresh):
+    """Source releases from git tags. A pinned commit is checked against the tag; a newer tag is fetched by the
+    commit GitHub reports for it, and the clone must check out exactly that commit."""
+    pattern, pins, out = re.compile(src["tag"]), src.get("commits", {}), []
+    for t in github_tags(src["repo"], refresh):
+        m = pattern.match(t["tag"])
+        if not m:
+            continue
+        upstream = m.group(1)
+        if src.get("min") and version_key(upstream) < version_key(src["min"]):
+            continue
+        if upstream in pins and pins[upstream] != t["commit"]:
+            continue
+        out.append({"emulator": emu, "version": upstream, "upstream_version": upstream, "source": src["id"],
+                    "name": "%s %s" % (src["name"], upstream), "url": "https://github.com/%s.git" % src["repo"],
+                    "size": src.get("size", 0), "commit": t["commit"], "sha256": None,
+                    "verified": "pinned commit" if upstream in pins else "tag commit", "format": "source-git",
+                    "published": None, "tag": t["tag"], "repo": src["repo"], "installed": upstream in have,
+                    "builtin": bool(builtin and builtin["upstream_version"] == upstream), "build": True})
+    return out
+
+
+def verified(entry):
+    return bool(entry.get("sha256") or entry.get("commit"))
+
+
 def pick_entry(emu, version, entries):
     entries = [e for e in entries if e["emulator"] == emu]
     if version in ("stable", "latest"):
-        ok = [e for e in entries if e.get("sha256")]
+        ok = [e for e in entries if verified(e)]
         if not ok:
             raise Failure("not_available", "no verified release of %s is available" % emu)
         return ok[0]
@@ -409,12 +472,34 @@ def clean_env(extra=None):
     return env
 
 
-def unpack(archive, fmt, staging, progress):
+def unpack(archive, fmt, staging, progress, folder=None):
     """Unpacks a release into staging/app. AppImages are unpacked with their own runtime, so no FUSE is needed
-    at start and the emulator starts without mounting anything."""
+    at start and the emulator starts without mounting anything. A plain zip gives the folder named in the catalogue."""
     progress.update("unpack", force=True)
     work = os.path.join(staging, "work")
     os.makedirs(work)
+    if fmt == "zip":
+        prefix = (folder or "").strip("/") + "/"
+        app = os.path.join(staging, "app")
+        with zipfile.ZipFile(archive) as z:
+            members = [m for m in z.infolist() if m.filename.startswith(prefix) and m.filename != prefix]
+            if prefix == "/" or not members:
+                raise Failure("bad_archive", "no %s folder in %s" % (prefix, os.path.basename(archive)))
+            for m in members:
+                rel = os.path.normpath(m.filename[len(prefix):])
+                if rel.startswith("..") or os.path.isabs(rel):
+                    raise Failure("bad_archive", "%s has a path outside its folder" % os.path.basename(archive))
+                dst = os.path.join(app, rel)
+                if m.is_dir():
+                    os.makedirs(dst, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with z.open(m) as src, open(dst, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                mode = (m.external_attr >> 16) & 0o777
+                os.chmod(dst, 0o755 if mode & 0o111 else 0o644)
+        remove_tree(work)
+        return
     if fmt == "zip-appimage":
         with zipfile.ZipFile(archive) as z:
             members = [m for m in z.infolist() if m.filename.endswith(".AppImage") and "/" not in m.filename.strip("/")]
@@ -426,6 +511,14 @@ def unpack(archive, fmt, staging, progress):
     elif fmt == "appimage":
         image = os.path.join(work, "app.AppImage")
         shutil.copyfile(archive, image)
+    elif fmt == "tar":
+        # a build made by `duodeck-emulators pack`: one app/ folder, built for the same install path
+        with tarfile.open(archive) as t:
+            if any(not (m.name == "app" or m.name.startswith("app/")) for m in t.getmembers()):
+                raise Failure("bad_archive", "%s is not a DuoDeck emulator build" % os.path.basename(archive))
+            t.extractall(staging, filter="data")
+        remove_tree(work)
+        return
     else:
         raise Failure("bad_archive", "unknown format %s" % fmt)
     os.chmod(image, 0o755)
@@ -511,11 +604,14 @@ def install(emu, version="stable", file=None, sha256=None, progress=None, system
             if not m:
                 raise Failure("bad_archive", "%s does not look like a %s release" % (os.path.basename(file), emu))
             entry = {"emulator": emu, "version": m.group(1), "upstream_version": m.group(1), "source": "file",
-                     "format": src["format"], "sha256": sha256, "name": "%s %s" % (src["name"], m.group(1))}
+                     "format": src["format"], "folder": src.get("folder"), "sha256": sha256,
+                     "name": "%s %s" % (src["name"], m.group(1))}
         else:
             entry = pick_entry(emu, version, available(emu))
-        if not entry.get("sha256"):
+        if not verified(entry):
             raise Failure("unverified", "%s has no published sha256; refusing it" % entry["name"])
+        if entry["format"] in ("source", "source-git"):
+            return build_install(emu, entry, progress, file)
     with (contextlib.nullcontext() if system else Lock()):
         target = os.path.join(base, entry["version"])
         if not system and os.path.isdir(target) and read_json(os.path.join(target, "build.json")):
@@ -527,7 +623,7 @@ def install(emu, version="stable", file=None, sha256=None, progress=None, system
         try:
             archive = file or download(entry, os.path.join(staging, "download"), progress)
             progress.update("check", force=True)
-            unpack(archive, entry["format"], staging, progress)
+            unpack(archive, entry["format"], staging, progress, entry.get("folder"))
             remove_tree(os.path.join(staging, "download"))
             progress.update("test", force=True)
             smoke_out = None if system else smoke(emu, os.path.join(staging, "app"))
@@ -550,6 +646,210 @@ def install(emu, version="stable", file=None, sha256=None, progress=None, system
     result = use(emu, entry["version"])
     result["installed"] = info
     return result
+
+
+# ---------------------------------------------------------------- builds from source
+
+def build_spec(emu):
+    spec = emulator(emu).get("build")
+    if not spec:
+        raise Failure("not_available", "%s has no source build recipe" % emu)
+    return spec
+
+
+def missing_tools(emu):
+    """pacman packages a source build of this emulator needs that are not installed."""
+    spec = build_spec(emu)
+    need = {pkg for tool, pkg in BUILD_TOOLS.items() if not shutil.which(tool)}
+    need |= {pkg for pkg in spec.get("packages", []) if not pacman_version(pkg)}
+    return sorted(need)
+
+
+def install_build_tools(emu):
+    """Root only: installs what a source build needs from the Arch Linux ARM repositories."""
+    need = missing_tools(emu)
+    if need:
+        p = subprocess.run(["pacman", "-S", "--needed", "--noconfirm"] + need)
+        if p.returncode != 0:
+            raise Failure("pacman", "pacman could not install %s" % " ".join(need))
+    return {"emulator": emu, "installed": need}
+
+
+def build_jobs(per_job_mb):
+    """Parallel compilers that fit next to a running Steam: what MemAvailable leaves after 600 MB of headroom."""
+    avail = 0
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1]) >> 10
+    except OSError:
+        pass
+    cores = max(1, (os.cpu_count() or 2) - 1)
+    want = settings().get("build_jobs")
+    if want:
+        return max(1, min(int(want), cores))
+    return max(1, min(cores, (avail - 600) // per_job_mb))
+
+
+def _quiet():
+    os.nice(19)
+    try:
+        with open("/proc/self/oom_score_adj", "w") as f:
+            f.write("1000")
+    except OSError:
+        pass
+
+
+def run_logged(argv, log, progress=None, cwd=None, env=None):
+    """Runs one build step at the lowest CPU and IO priority, its output appended to the log. Ninja's [n/m]
+    lines drive the progress. A SIGTERM stops the whole step; the work tree stays, so the next run resumes."""
+    if shutil.which("ionice"):
+        argv = ["ionice", "-c", "3"] + argv
+    with open(log, "a") as out:
+        out.write("$ %s\n" % " ".join(argv))
+        out.flush()
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             preexec_fn=_quiet, start_new_session=True)
+
+        def stop(signum, frame):
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            raise Failure("interrupted", "the build was stopped; running the install again resumes it")
+        old = signal.signal(signal.SIGTERM, stop)
+        tail = []
+        try:
+            for raw in p.stdout:
+                line = raw.decode(errors="replace")
+                out.write(line)
+                tail = (tail + [line])[-30:]
+                m = re.match(r"\[(\d+)/(\d+)\]", line)
+                if m and progress:
+                    progress.update("build", int(m.group(1)), int(m.group(2)))
+            p.wait()
+        finally:
+            signal.signal(signal.SIGTERM, old)
+    if p.returncode != 0:
+        raise Failure("build_failed", "%s failed (log: %s): %s" % (os.path.basename(argv[-1] if argv[0] == "ionice" else argv[0]),
+                                                                  log, "".join(tail)[-600:]))
+
+
+def fetch_source(entry, work, progress, file=None):
+    """The source tree in work/src: a release tarball checked against its sha256, or a git tag checked out at
+    exactly the expected commit with the submodules a Linux build uses."""
+    src = os.path.join(work, "src")
+    if os.path.isfile(os.path.join(work, "src.ok")):
+        return src
+    remove_tree(src)
+    log = os.path.join(work, "build.log")
+    if entry["format"] == "source":
+        archive = file or download(entry, os.path.join(work, "download"), progress)
+        if file and sha256_file(file) != entry["sha256"]:
+            raise Failure("checksum", "%s does not match the release's sha256" % file)
+        progress.update("unpack", force=True)
+        tmp = os.path.join(work, "unpack")
+        remove_tree(tmp)
+        with tarfile.open(archive) as t:
+            t.extractall(tmp, filter="data")
+        tops = os.listdir(tmp)
+        os.rename(os.path.join(tmp, tops[0]) if len(tops) == 1 else tmp, src)
+        remove_tree(tmp)
+        remove_tree(os.path.join(work, "download"))
+    else:
+        progress.update("download", force=True)
+        skip = set(entry.get("skip_submodules") or [])
+        run_logged(["git", "clone", "--depth", "1", "--branch", entry["tag"], "--no-recurse-submodules",
+                    entry["url"], src], log)
+        head = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], stdout=subprocess.PIPE).stdout.decode().strip()
+        if head != entry["commit"]:
+            remove_tree(src)
+            raise Failure("checksum", "tag %s is commit %s, expected %s" % (entry["tag"], head, entry["commit"]))
+        p = subprocess.run(["git", "-C", src, "config", "-f", ".gitmodules", "--get-regexp", r"\.path$"],
+                           stdout=subprocess.PIPE)
+        paths = [l.split(None, 1)[1] for l in p.stdout.decode().splitlines() if l.split(None, 1)[1] not in skip]
+        if paths:
+            # recursive: some submodules have their own (Dolphin's cubeb needs sanitizers-cmake)
+            run_logged(["git", "-C", src, "submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "4",
+                        "--"] + paths, log)
+    with open(os.path.join(work, "src.ok"), "w") as f:
+        f.write(entry.get("commit") or entry.get("sha256") or "")
+    return src
+
+
+def build_install(emu, entry, progress, file=None):
+    """Builds a release from source on this device, tests it and makes it current. The work tree under
+    build/ survives an interruption so the next run continues where this one stopped."""
+    spec = build_spec(emu)
+    need = missing_tools(emu)
+    if need:
+        raise Failure("needs_build_tools", "building %s needs: %s (as root: duodeck-emulators build-tools %s)"
+                      % (emu, " ".join(need), emu), packages=need)
+    base = _mkdirs(os.path.join(ROOT, emu))
+    if free_bytes(base) < (spec.get("disk_mb", 4096) << 20) + RESERVE:
+        raise Failure("no_space", "building %s needs about %d MB free" % (emu, spec.get("disk_mb", 4096)))
+    target = os.path.join(base, entry["version"])
+    prefix = os.path.join(target, "app")
+    with Lock():
+        if os.path.isdir(target) and read_json(os.path.join(target, "build.json")):
+            return use(emu, entry["version"])
+        work = _mkdirs(os.path.join(BUILD_ROOT, "%s-%s" % (emu, entry["version"])))
+        log = os.path.join(work, "build.log")
+        started = time.time()
+        src = fetch_source(dict(entry, skip_submodules=spec.get("skip_submodules")), work, progress, file)
+        build = os.path.join(work, "build")
+        env = clean_env({"LC_ALL": "C"})
+        if not os.path.isfile(os.path.join(build, "build.ninja")):
+            progress.update("configure", force=True)
+            run_logged(["cmake", "-S", os.path.join(src, spec.get("subdir", "")), "-B", build, "-G", "Ninja",
+                        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_INSTALL_PREFIX=" + prefix] + spec.get("cmake", []),
+                       log, env=env)
+        jobs = build_jobs(spec.get("mem_per_job_mb", 900))
+        progress.update("build", force=True)
+        run_logged(["ninja", "-C", build, "-j", str(jobs), "-l", str(os.cpu_count() or 4)], log, progress, env=env)
+        staging = tempfile.mkdtemp(prefix=".tmp-", dir=base)
+        try:
+            progress.update("test", force=True)
+            run_logged(["cmake", "--install", build], log, env=dict(env, DESTDIR=staging))
+            os.rename(staging + prefix, os.path.join(staging, "app"))
+            for top in os.listdir(staging):
+                if top != "app":
+                    remove_tree(os.path.join(staging, top))
+            smoke_out = smoke(emu, os.path.join(staging, "app"))
+            info = {"version": entry["version"], "upstream_version": entry["upstream_version"],
+                    "source": entry["source"], "name": entry["name"], "sha256": entry.get("sha256"),
+                    "commit": entry.get("commit"), "installed": time.time(), "url": entry.get("url"),
+                    "smoke": smoke_out, "built_here": True, "build_seconds": round(time.time() - started),
+                    "size": tree_size(staging)}
+            write_json(os.path.join(staging, "build.json"), info)
+            remove_tree(target)
+            os.rename(staging, target)
+        except BaseException:
+            remove_tree(staging)
+            raise
+        remove_tree(work)
+    result = use(emu, entry["version"])
+    result["installed"] = info
+    return result
+
+
+def pack(emu, version, folder):
+    """A store build as a release asset for other DuoDeck devices: app/ in a .tar.xz plus its sha256.
+    Publishing it is a separate, manual step."""
+    b = find_build(emu, version)
+    if not b or b["builtin"]:
+        raise Failure("not_installed", "%s %s is not an installed store build" % (emu, version))
+    os.makedirs(folder, exist_ok=True)
+    name = "%s-%s-duodeck-aarch64.tar.xz" % (emu, version)
+    path = os.path.join(folder, name)
+    with tarfile.open(path + ".part", "w:xz") as t:
+        t.add(b["path"], arcname="app")
+    os.replace(path + ".part", path)
+    digest = sha256_file(path)
+    with open(path + ".sha256", "w") as f:
+        f.write("%s  %s\n" % (digest, name))
+    return {"emulator": emu, "version": version, "file": path, "sha256": digest, "size": os.path.getsize(path)}
 
 
 def _mkdirs(path):
@@ -630,9 +930,13 @@ def updates(auto=False):
         if cur and version_key(cur["upstream_version"]) >= version_key(newest["upstream_version"]):
             continue
         item = {"emulator": emu, "version": newest["version"], "name": newest["name"],
-                "current": cur and cur["version"]}
+                "current": cur and cur["version"], "build": bool(newest.get("build"))}
         if auto:
-            if running(emu):
+            if newest.get("build"):
+                item["error"] = {"code": "needs_build",
+                                 "message": "%s %s builds from source; start it from the Emulators tab" % (
+                                     spec["name"], newest["version"])}
+            elif running(emu):
                 item["error"] = {"code": "in_use", "message": "%s is running; trying again next time" % emu}
             else:
                 try:
@@ -647,9 +951,19 @@ def configure(key=None, value=None):
     conf = settings()
     if key is None:
         return conf
+    if key == "build_jobs":
+        if value != "auto" and not (value or "").isdigit():
+            raise Failure("bad_value", "build_jobs is a number or auto")
+        if value == "auto":
+            conf.pop("build_jobs", None)
+        else:
+            conf["build_jobs"] = int(value)
+        with Lock(".select.lock", wait=10):
+            write_json(os.path.join(ROOT, "settings.json"), conf)
+        return conf
     m = re.match(r"(auto_update)\.([a-z0-9]+)$", key) or re.match(r"(system_emulator)\.([a-z0-9]+)$", key)
     if not m:
-        raise Failure("bad_key", "keys: auto_update.EMULATOR, system_emulator.SYSTEM")
+        raise Failure("bad_key", "keys: auto_update.EMULATOR, system_emulator.SYSTEM, build_jobs")
     table, name = m.groups()
     if table == "auto_update":
         emulator(name)
@@ -692,6 +1006,17 @@ def jobs():
     return out
 
 
+def cancel_job(job):
+    """Stops a running job. A source build keeps what it compiled; installing again continues from there."""
+    data = read_json(job_path(job))
+    if data is None:
+        raise Failure("not_found", "no job %s" % job)
+    if data.get("state") != "running" or not pid_alive(data.get("pid")):
+        raise Failure("not_running", "job %s is not running" % job)
+    os.kill(int(data["pid"]), signal.SIGTERM)
+    return {"job": job, "cancelled": True}
+
+
 def pid_alive(pid):
     try:
         os.kill(int(pid), 0)
@@ -715,6 +1040,10 @@ def overview(refresh=False):
                 "current_version": cur and cur["upstream_version"], "previous": st["previous"].get(emu),
                 "builtin": public(builtin_build(emu)), "auto_update": bool(conf["auto_update"].get(emu)),
                 "experimental": bool(spec.get("experimental")), "updatable": bool(spec.get("sources")),
+                "optional": bool(spec.get("optional")), "has_settings": os.path.isdir(os.path.join(TEMPLATES, emu)),
+                "builds_from_source": any(s.get("format") in ("source", "source-git") or s["type"] == "git-tag"
+                                          for s in spec.get("sources", [])),
+                "build_minutes": (spec.get("build") or {}).get("minutes"),
                 "systems": [s for s, v in systems().items() if system_emulator(s) == emu], "latest": None}
         if spec.get("sources"):
             try:
@@ -734,6 +1063,32 @@ def system_emulator(system):
     return settings()["system_emulator"].get(system) or systems()[system]["emulator"]
 
 
+def game_emulator(game):
+    """The emulator a game starts in. A system can name a two-screen emulator for the games that emulator has a
+    second screen for (GBA DS for some Game Boy Advance games); the others use the system's emulator. An emulator
+    the user picked for the system takes every game."""
+    system = game["system"]
+    if settings()["system_emulator"].get(system):
+        return settings()["system_emulator"][system]
+    dual = systems()[system].get("two_screens")
+    if dual and current_build(dual) and supports(dual, game["path"]):
+        return dual
+    return systems()[system]["emulator"]
+
+
+def supports(emu, path):
+    check = emulator(emu).get("supports")
+    b = current_build(emu)
+    if not check or not b:
+        return False
+    try:
+        p = subprocess.run([b["exe"]] + check + [path], env=clean_env(), stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0
+
+
 def system_of(path):
     """The system a game belongs to: the folder under ~/Emulation/roms it is in."""
     rel = os.path.relpath(os.path.abspath(path), ROMS)
@@ -744,9 +1099,13 @@ def system_of(path):
 
 
 def ensure_folders():
-    """~/Emulation/roms/<system> for every system, each with a note on the files it takes."""
+    """~/Emulation/roms/<system> for every system, each with a note on the files it takes. Systems of an optional
+    emulator (Dolphin) get their folders once it is installed."""
     made = []
     for name, spec in systems().items():
+        emu = system_emulator(name)
+        if emulator(emu).get("optional") and not current_build(emu):
+            continue
         folder = os.path.join(ROMS, name)
         if not os.path.isdir(folder):
             os.makedirs(folder)
@@ -816,15 +1175,26 @@ def clean_title(path):
     name = os.path.basename(path)
     if name.upper() == "EBOOT.PBP":
         name = os.path.basename(os.path.dirname(path))
-    name = os.path.splitext(name)[0]
+    return display_title(os.path.splitext(name)[0]) or os.path.basename(path)
+
+
+def display_title(name):
+    """A No-Intro or Redump style name as people say it: no tags, and "Legend of Zelda, The - X" as
+    "The Legend of Zelda - X"."""
     name = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", name).replace("_", " ").strip()
-    return name or os.path.basename(path)
+    head, sep, tail = name.partition(" - ")
+    m = re.match(r"(.+), (The|A|An)$", head)
+    if m:
+        head = "%s %s" % (m.group(2), m.group(1))
+    return head + sep + tail
 
 
 # ---------------------------------------------------------------- starting
 
-def seed(emu):
-    """Copies the emulator's DuoDeck settings into its config folder the first time, never over a user's file."""
+def seed(emu, reset=False):
+    """Copies the emulator's DuoDeck settings into its config folder the first time, never over a user's file.
+    With reset, DuoDeck's settings replace the user's, which stay next to them as .bak (as Armada's Reset
+    Configuration does); the file is never missing in between."""
     folder = os.path.join(TEMPLATES, emu)
     if not os.path.isdir(folder):
         return []
@@ -834,16 +1204,31 @@ def seed(emu):
             src = os.path.join(base, name)
             rel = os.path.relpath(src, folder)
             dst = os.path.join(HOME, rel)
-            if os.path.exists(dst):
+            present = os.path.lexists(dst)
+            if present and not reset:
                 continue
+            if present and not os.path.isfile(dst):
+                raise Failure("not_a_file", "%s is not a regular file; leaving it alone" % dst)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(src, encoding="utf-8") as f:
                 text = f.read().replace("@HOME@", HOME).replace("@EMULATION@", EMULATION)
             with open(dst + ".duodeck-tmp", "w", encoding="utf-8") as f:
                 f.write(text)
+            if present:
+                shutil.copy2(dst, dst + ".bak")
             os.replace(dst + ".duodeck-tmp", dst)
             done.append(dst)
     return done
+
+
+def reset_settings(emu):
+    emulator(emu)
+    if running(emu):
+        raise Failure("in_use", "%s is running; close it first" % emulator(emu)["name"])
+    files = seed(emu, reset=True)
+    if not files:
+        raise Failure("no_settings", "DuoDeck has no settings for %s" % emulator(emu)["name"])
+    return {"emulator": emu, "files": files, "backups": [f + ".bak" for f in files if os.path.exists(f + ".bak")]}
 
 
 def command(emu, game=None):
@@ -867,6 +1252,10 @@ def command(emu, game=None):
         argv += ["-stylesheet", os.path.join(TEMPLATES, "melonds.qss")]
         if game:
             argv.append(game["path"])
+            # a GBA game beside the DS game, under the same name, goes in the DS's Slot-2
+            slot2 = os.path.splitext(game["path"])[0] + ".gba"
+            if os.path.isfile(slot2):
+                argv.append(slot2)
         env["QT_QPA_PLATFORM"] = "xcb"
     elif emu == "ppsspp":
         argv = [exe, "--fullscreen"]
@@ -878,6 +1267,20 @@ def command(emu, game=None):
         if game:
             argv += ["-f", game["path"]]
         env["QT_QPA_PLATFORM"] = "xcb"
+        # Panfrost's OpenGL stops at 3.1 and Azahar needs 4.3; Mesa lists PanVK on Bifrost only with this flag
+        env["PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"] = "1"
+    elif emu == "gbads":
+        argv = [exe] + ([game["path"]] if game else [])
+        env["SDL_VIDEODRIVER"] = "x11"
+        # one settings file outside the build folder, so updates keep it (GBA DS reads no other file with this)
+        env["GBADS_CONFIG"] = os.path.join(HOME, ".config/gba-ds/gba-ds.cfg")
+        if os.path.exists(SECOND_DISPLAY):
+            env["LD_PRELOAD"] = SECOND_DISPLAY
+    elif emu == "dolphin":
+        # -b quits Dolphin when the game stops, so Steam's "exit game" ends at the library
+        argv = [exe] + (["-b", "-e", game["path"]] if game else [])
+        env["QT_QPA_PLATFORM"] = "xcb"
+        env["PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"] = "1"
     else:
         argv = [exe] + ([game["path"]] if game else [])
     return argv, env

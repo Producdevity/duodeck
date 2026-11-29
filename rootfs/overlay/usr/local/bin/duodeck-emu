@@ -3,7 +3,8 @@
 """Starts an emulator, or a game in the emulator its system uses. Steam's emulator and game shortcuts run this.
 
   duodeck-emu open EMULATOR     the emulator's own interface
-  duodeck-emu play FILE         a game under ~/Emulation/roms/<system>/
+  duodeck-emu play FILE         a game under ~/Emulation/roms/<system>/, in its system's emulator (or in a two-screen
+                                emulator that supports it, such as GBA DS)
   duodeck-emu command FILE      prints what play would run
 
 The emulator's DuoDeck settings (screens, controls, renderer) are copied into its config folder the first time;
@@ -31,7 +32,7 @@ def main(argv):
             E.ensure_folders()
             E.exec_emulator(argv[1])
         g = game(argv[1])
-        emu = E.system_emulator(g["system"])
+        emu = E.game_emulator(g)
         if argv[0] == "command":
             cmd, env = E.command(emu, g)
             print(" ".join(["%s=%s" % kv for kv in env.items()] + [shlex.quote(a) for a in cmd]))

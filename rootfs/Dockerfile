@@ -6,6 +6,7 @@ COPY src/ /src/
 RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck-screenshot.c \
  && dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
       libc6-dev $(dpkg-query -W -f '${Package}\n' 'libgcc-*-dev') linux-libc-dev >/duodeck-screenshot.debian.tsv
+RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /duodeck-sdl-second-display.so /src/duodeck-sdl-second-display.c
 
 FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -47,6 +48,7 @@ COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/
 # The Debian packages duodeck-screenshot is statically linked from, for the release's source archive
 COPY --from=tools /duodeck-screenshot.debian.tsv /usr/share/duodeck/
+COPY --from=tools /duodeck-sdl-second-display.so /usr/lib/duodeck/
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
