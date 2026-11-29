@@ -524,7 +524,8 @@ def unpack(archive, fmt, staging, progress, folder=None):
     os.chmod(image, 0o755)
     p = subprocess.run([image, "--appimage-extract"], cwd=work, env=clean_env({"APPIMAGE_EXTRACT_AND_RUN": ""}),
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=600)
-    root = os.path.join(work, "squashfs-root")
+    # newer AppImage runtimes extract to AppDir and leave squashfs-root as a link to it
+    root = os.path.realpath(os.path.join(work, "squashfs-root"))
     if p.returncode != 0 or not os.path.isdir(root):
         raise Failure("bad_archive", "cannot unpack the AppImage: %s" % p.stderr.decode(errors="replace")[-300:])
     os.rename(root, os.path.join(staging, "app"))
