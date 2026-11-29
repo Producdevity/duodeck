@@ -177,7 +177,11 @@ app fps 35.1, 34.9, 35.5 on Status against 35.1, 35.3, 35.5 on Trackpads).
 
 The app draws only when something on the shown page changed and sleeps 50 ms between polls. While a finger holds a
 button, drags a slider or rests on a trackpad it wakes once per frame of the panel (60 Hz) instead, so each move is drawn
-in the next frame. Slow readings run every 5 s, the clock every second, the Perf page every 0.5 s.
+in the next frame. On the Trackpads page while a game has the focus it draws at most 30 times a second, as the
+measurements above were taken at 60. The pads reach Steam at the same rate either way; only the dot on the page follows
+the finger less closely. A finger moving along the page's tab (2026-11-29, 10 s each): 26.8 draws/s and 9.9 % of one
+core for the app with OpenBlok focused, 51.2 draws/s and 14.4 % with Steam's own UI focused. The cost to a game's
+frame rate at 30 draws/s was not measured. Slow readings run every 5 s, the clock every second, the Perf page every 0.5 s.
 
 ## Running it by hand
 

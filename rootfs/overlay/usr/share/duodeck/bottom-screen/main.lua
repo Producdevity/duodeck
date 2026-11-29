@@ -20,6 +20,9 @@ local LIVE_DIR = os.getenv("DUODECK_BOTTOM_LIVE")
 -- wakes once per FRAME instead (the panel's refresh), so moves are drawn as they come. Waiting in SDL for the next
 -- event instead cost more CPU, idle and while drawing, for no lower latency.
 local IDLE_WAIT, FRAME = 0.05, 1 / 60
+-- While a game has the focus the Trackpads page draws half as often: its frames took about 7 % of Balatro's frame rate
+-- at 60 Hz. The pads reach Steam through InputPlumber either way; only the drawn dot follows the finger less closely.
+local PADS_GAME_FRAME = 1 / 30
 -- Shortest time between two system writes while a slider moves; the last value is always written when it stops.
 -- Each backlight write runs a udev rule (70-duodeck-backlight.rules) and each volume change starts pactl.
 local BRIGHT_GAP, VOL_GAP = 0.05, 0.2
@@ -781,14 +784,15 @@ function love.run()
     end
     local now = love.timer.getTime()
     tick(now)
-    if dirty and lg.isActive() and now - drawn_at >= FRAME - 0.002 then
+    local frame = (S.page == TRACKPADS and S.play) and PADS_GAME_FRAME or FRAME
+    if dirty and lg.isActive() and now - drawn_at >= frame - 0.002 then
       draw()
       drawn_at = now
     end
     local wait = IDLE_WAIT
     if dirty or held or S.drag or (S.page == TRACKPADS and next(S.touches) ~= nil) then
-      local slot = drawn_at + FRAME - love.timer.getTime()
-      wait = slot > 0.001 and slot or FRAME
+      local slot = drawn_at + frame - love.timer.getTime()
+      wait = slot > 0.001 and slot or frame
     end
     love.timer.sleep(wait)
   end
