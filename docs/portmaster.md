@@ -30,6 +30,11 @@ Steam's session. Nothing from PortMaster is in the image; `duodeck-portmaster` d
   `bind_directories` use symlinks instead of bind mounts. `duodeck-port` unmounts whatever a port left mounted when
   it exits, as Steam counts the game as running while a `squashfuse` process is left.
 - **Steam's environment.** Both wrappers drop Steam's `LD_LIBRARY_PATH` and `LD_PRELOAD`, as `duodeck-love` does.
+- **No Steam account access.** Valve's `libsteam_api.so` finds the running Steam client only through `$HOME/.steam`
+  (`steam.pid` and `sdkarm64/steamclient.so`). `duodeck-port` gives ports `~/.duodeck-port-home` as `HOME`, with
+  links to the real `.config`, `.local` and `.cache` and no `.steam`, so a port that ships Valve's library cannot
+  reach Steam or the signed-in account: `SteamAPI_Init` fails as it does with Steam not running, and ports run as
+  they would without Steam. Files a port writes straight into `$HOME` go to that folder.
 - **Graphics.** Ports draw into gamescope through Xwayland. PortMaster's default for OpenGL ports is gl4es on GBM
   (`LIBGL_FB=4`), which needs the DRM device that gamescope holds, so `libgl_DuoDeck.txt` leaves gl4es off and ports use
   Mesa's OpenGL, as on ROCKNIX. `duodeck-port` sets `LD_LIBRARY_PATH` to `/usr/lib/duodeck/mesa-nollvm/lib`, a Mesa
@@ -101,6 +106,11 @@ Stopping GreenOvercast and The Swapper from Steam ended them, and Steam showed t
 `squashfuse` mount left. GreenOvercast was checked again with the Mesa without LLVM, started directly instead of from
 Steam: it draws its service menu.
 
+Checked on 2026-11-29, with Steam running: a test port that loads Valve's `libsteam_api.so` (the x86-64 build from an
+installed Steam game, run through FEX) and calls `SteamAPI_IsSteamRunning`. With the session's `HOME` it found Steam
+and `steamclient.so`; through `duodeck-port` it found neither, `SteamAPI_Init` returned false and no `steamclient.so`
+was loaded. 2048, OpenBlok and The Swapper, started from their shortcuts, drew as before.
+
 ### Sound
 
 Checked on 2026-11-27 on the internal speaker (`alsa_output.platform-sound.HiFi__Speaker__sink`, volume 50 %), each
@@ -127,10 +137,6 @@ audible was not checked by ear.
   cannot make ASTC mipmaps, so these textures stay incomplete. Its font and detail textures, which the port already
   leaves uncompressed under gl4es, show it: with those left uncompressed the menu text draws correctly. The fix
   belongs in the port; with the port's ASTC hook off, the whole menu draws correctly.
-- **A port's own `libsteam_api.so` is not checked.** Ports run as `steam` inside the Steam session, where
-  `~/.steam/sdkarm64/steamclient.so` and the running client are reachable, so Valve's real library in a port could
-  talk to Steam as the signed-in account. The only one among the ports checked, The Swapper's, is a 10 KB stub: its
-  functions return without loading anything, and it uses no network or files beyond `fopen`.
 - Only aarch64 ports. 32-bit (armhf) ports need a 32-bit userland, which DuoDeck does not have.
 - Ports that bring their own SDL built for KMSDRM only, or that draw with gl4es on GBM regardless of `libgl_*.txt`,
   cannot draw inside gamescope.

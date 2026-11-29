@@ -7,6 +7,14 @@ script=$1
 [ -f "$script" ] || { echo "duodeck-port: no launch script: $script" >&2; exit 1; }
 shift
 unset LD_PRELOAD
+# Valve's libsteam_api.so finds the running Steam client only through $HOME/.steam (steam.pid, sdkarm64/steamclient.so).
+# A port gets a home without it, so a copy shipped with a port fails SteamAPI_Init. .config, .local and .cache are
+# the real ones.
+real_home=${HOME:?}
+export HOME=$real_home/.duodeck-port-home
+for d in .config .local .cache; do
+  mkdir -p "$real_home/$d" "$HOME" && { [ -e "$HOME/$d" ] || [ -L "$HOME/$d" ] || ln -s "$real_home/$d" "$HOME/$d"; }
+done
 # Mesa without LLVM: PortMaster's Mono exports its own LLVM symbols, which crash the system Mesa's libLLVM
 export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib
 export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
