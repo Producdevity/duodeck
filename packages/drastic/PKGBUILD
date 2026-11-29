@@ -1,0 +1,30 @@
+# DraStic (Nintendo DS) by Exophase, closed-source freeware, from the copy ROCKNIX packages, plus DuoDeck's hook
+# that puts the two DS screens on the two displays.
+pkgname=drastic
+pkgver=2.5.2.2
+pkgrel=1
+pkgdesc='Nintendo DS emulator (DraStic), with the DuoDeck two-display hook'
+arch=(aarch64)
+url='https://drastic-ds.com'
+license=(LicenseRef-DraStic-freeware GPL-3.0-or-later)
+depends=(sdl2-compat alsa-lib zlib gcc-libs)
+makedepends=(gcc)
+options=(!strip !debug)
+source=("drastic-$pkgver.tar.gz::https://github.com/ROCKNIX/packages/raw/e09577d0c3bddf82501196da28e51b570579b8ba/drastic.tar.gz"
+        duodeck-drastic.c)
+sha256sums=('b7bbeb7493bcc355619880c0929cf2709e264f0785ab709a9c305e73b1199b30'
+            '600c17247303c8809930bb33dc853e3a5c29b0a02af064c9cfae35a6eab355bc')
+
+build() {
+  gcc -O2 -Wall -Wextra -Werror -shared -fPIC -o duodeck-drastic.so duodeck-drastic.c -ldl
+}
+
+package() {
+  cd drastic/drastic_aarch64
+  install -Dm755 drastic -t "$pkgdir/usr/lib/drastic"
+  install -Dm644 game_database.xml usrcheat.dat drastic_logo_0.raw drastic_logo_1.raw -t "$pkgdir/usr/lib/drastic"
+  # DraStic's own open BIOS replacement; the Nintendo BIOS and firmware are left out
+  install -Dm644 system/drastic_bios_arm7.bin system/drastic_bios_arm9.bin system/drastic_bios_readme.txt \
+    -t "$pkgdir/usr/lib/drastic/system"
+  install -Dm755 "$srcdir/duodeck-drastic.so" -t "$pkgdir/usr/lib/duodeck"
+}

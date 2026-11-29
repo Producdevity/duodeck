@@ -30,9 +30,9 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
 # performance overlay, Mesa with Panfrost's buffer fix and without software rasterisers (packages/mesa), Mesa without
 # LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom screen's trackpads
-# (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), melonDS (DS)
-# with DuoDeck's patches, and the PlayStation and Sega libretro cores from upstream, which Arch Linux ARM ships years
-# or months behind or not at all.
+# (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), DraStic (DS)
+# with its two-screen hook, melonDS (DS) with DuoDeck's patches, and the PlayStation and Sega libretro cores from
+# upstream, which Arch Linux ARM ships years or months behind or not at all.
 # A repository update must not replace the patched gamescope or InputPlumber.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
