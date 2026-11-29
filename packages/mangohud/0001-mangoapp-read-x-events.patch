@@ -1,0 +1,20 @@
+Subject: [PATCH] mangoapp: read X events
+
+mangoapp never processed the events of its X connection. Every PropertyNotify for
+the root window, which gamescope rewrites on each focus change, stayed in Xlib's
+queue, so mangoapp grew by about 220 bytes per event: half a gigabyte after a few
+hours of a game that changes focus every frame.
+---
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index 709bcb6..de951e1 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -383,6 +383,8 @@ int main(int, char**)
+                     PropModeReplace, (unsigned char *)&value, 1);
+     // Main loop
+     while (!glfwWindowShouldClose(window)){
++        // Nothing else reads this connection's X events; unread ones stay queued in memory for good.
++        glfwPollEvents();
+         real_params = get_params();
+         check_keybinds(*real_params);
+         if (!real_params->no_display && new_frame){

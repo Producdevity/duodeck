@@ -3,18 +3,21 @@
 _pkgname=MangoHud
 pkgname=mangohud
 pkgver=0.8.4
-pkgrel=1
+pkgrel=1.1
 pkgdesc='Vulkan and OpenGL overlay for FPS, CPU and GPU load, and mangoapp for gamescope'
 arch=(aarch64)
 url='https://github.com/flightlessmango/MangoHud'
 license=(MIT)
 makedepends=(cmocka git glslang libxrandr meson python-mako vulkan-headers)
 depends=(dbus fmt glfw libglvnd libx11 libxkbcommon vulkan-icd-loader wayland)
-source=("$pkgname-$pkgver.tar.xz::https://github.com/flightlessmango/MangoHud/releases/download/v$pkgver/$_pkgname-v$pkgver-Source.tar.xz")
-b2sums=('06bdfcd26e14ff544e4dea4e39b8f7da6119d87fc7e14f381cf8c47bba69508a4768b8584600424adb8ca2a2f6f4c2d84d63683addeb83bd0dd9a1e055febdb8')
+source=("$pkgname-$pkgver.tar.xz::https://github.com/flightlessmango/MangoHud/releases/download/v$pkgver/$_pkgname-v$pkgver-Source.tar.xz"
+        0001-mangoapp-read-x-events.patch)
+b2sums=('06bdfcd26e14ff544e4dea4e39b8f7da6119d87fc7e14f381cf8c47bba69508a4768b8584600424adb8ca2a2f6f4c2d84d63683addeb83bd0dd9a1e055febdb8'
+        '5ec86728b3f579e6f6147c355ca2173c9e0695969f8729c431d36de24b6d5efaab38421af40935353293851014ef68a99621418ca0b0602f2713d01dfcb8ccf9')
 
 prepare() {
   cd "$_pkgname-v$pkgver"
+  patch -Np1 -i ../0001-mangoapp-read-x-events.patch
   sed -i "s/  cmocka = subproject('cmocka')//g" meson.build
   sed -i "s/cmocka_dep = cmocka.get_variable('cmocka_dep')/cmocka_dep = dependency('cmocka')/g" meson.build
 }
