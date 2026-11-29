@@ -4,9 +4,15 @@ PortMaster) in the "PortMaster" collection, with artwork made from each port's c
 emulator in the "Emulators" collection; and one per game under ~/Emulation/roms in a collection per system
 ("Nintendo DS", "PlayStation Portable", ...), with artwork made from the emulator's icon or the game file itself.
 
-  duodeck-ports-sync            changes Steam's files; refuses while Steam runs (duodeck-steam runs it first)
+  duodeck-ports-sync            changes Steam's files; refuses while Steam runs (duodeck-steam runs it first),
+                                then starts --art in the background
   duodeck-ports-sync --check    exits 1 if Steam's files need changes, 0 if not, 2 on errors; reads only
   duodeck-ports-sync --dry-run  prints the changes
+  duodeck-ports-sync --art      makes the artwork that is missing or out of date, at idle priority; Steam shows it
+                                from its next start. Safe while Steam runs.
+
+Steam's start never waits for artwork: new shortcuts point at their icon file before it exists, and Steam shows
+its own placeholder until the artwork job has written the images.
 
 Runs as the steam user, for the Steam account that logged in last. It edits that account's shortcuts.vdf, its
 grid artwork, the collections' lists of shortcuts in localconfig.vdf (Steam keeps shortcuts out of the synced part
@@ -205,7 +211,7 @@ def art(port):
 
     def png(img):
         out = io.BytesIO()
-        img.save(out, "PNG", optimize=True)
+        img.save(out, "PNG", compress_level=1)
         return out.getvalue()
 
     if port.get("scene"):
@@ -483,12 +489,8 @@ def main():
     if end != len(raw) or vdf_dump(root) != raw or len(root) != 1 or root[0][1].lower() != b"shortcuts":
         raise ValueError("%s has an unexpected layout, not changing it" % path)
     items = root[0][2]
-    try:
-        state = json.loads(STATE.read_text())
-    except (OSError, ValueError):
-        state = {}
     grid = cfg / "grid"
-    changes, art_todo = [], []
+    changes = []
 
     ours = {}
     for item in items:
@@ -518,11 +520,11 @@ def main():
                 put(item[2], 1, b"AppName", p["name"].encode())
                 put(item[2], 1, b"StartDir", quote(p["start"]).encode())
                 changes.append("update %s" % p["name"])
+        if p["needs_art"] and get(item[2], "icon") != str(icon_path(appid)).encode():
+            put(item[2], 1, b"icon", str(icon_path(appid)).encode())
+            if not changes or changes[-1] != "add %s" % p["name"]:
+                changes.append("icon %s" % p["name"])
         keep.setdefault(p["collection"], []).append(appid)
-        if state.get(str(appid)) != p["fingerprint"] or \
-                p["needs_art"] and not (grid / ("%dp.png" % appid)).exists():
-            art_todo.append((appid, item[2], p))
-            changes.append("artwork %s" % p["name"])
     removed = []
     for item in ours.values():
         removed.append(get(item[2], "appid", 0))
@@ -562,30 +564,10 @@ def main():
     write = writer(cfg)
     for i, item in enumerate(items):
         item[1] = str(i).encode()
-    for appid, entry, p in art_todo:
-        try:
-            images = p["make_art"]()
-        except Exception as e:  # noqa: BLE001
-            print("duodeck-ports-sync: no artwork for %s: %s" % (p["name"], e))
-            continue
-        grid.mkdir(parents=True, exist_ok=True)
-        for kind, suffix in GRID_SUFFIX.items():
-            target = grid / ("%d%s.png" % (appid, suffix))
-            if kind in images:
-                target.write_bytes(images[kind])
-            else:
-                target.unlink(missing_ok=True)
-        if "icon" in images:
-            icon = DATA / "icons" / ("%d.png" % appid)
-            icon.parent.mkdir(parents=True, exist_ok=True)
-            icon.write_bytes(images["icon"])
-            put(entry, 1, b"icon", str(icon).encode())
-        state[str(appid)] = p["fingerprint"]
     for appid in removed:
         for suffix in GRID_SUFFIX.values():
             (grid / ("%d%s.png" % (appid, suffix))).unlink(missing_ok=True)
-        (DATA / "icons" / ("%d.png" % appid)).unlink(missing_ok=True)
-        state.pop(str(appid), None)
+        icon_path(appid).unlink(missing_ok=True)
     data = vdf_dump(root)
     if data != raw:
         write(path, data)
@@ -599,13 +581,112 @@ def main():
             changed = True
     if changed:
         write(local_path, set_local_collections(local, collections))
-    STATE.write_text(json.dumps(state, indent=1))
     return 0
+
+
+def icon_path(appid):
+    return DATA / "icons" / ("%d.png" % appid)
+
+
+def put_file(path, data):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def start_art():
+    """Starts the artwork job detached from Steam's start, at idle CPU and disk priority."""
+    import subprocess
+    log = DATA / "ports-sync-art.log"
+    try:
+        if log.stat().st_size > 256 << 10:
+            log.unlink()
+    except OSError:
+        pass
+    with open(log, "a") as out:
+        subprocess.Popen(["nice", "-n", "19", "ionice", "-c", "3", os.path.abspath(__file__), "--art"],
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def art_main():
+    """Writes the grid images and icons of the shortcuts whose artwork is missing or out of date. It never edits
+    shortcuts.vdf, so it runs while Steam does; one job runs at a time and at most one more waits."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    waiting = open(DATA / "ports-sync-art.wait", "w")
+    try:
+        fcntl.flock(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    running = open(DATA / "ports-sync-art.lock", "w")
+    fcntl.flock(running, fcntl.LOCK_EX)
+    fcntl.flock(waiting, fcntl.LOCK_UN)
+    cfg = steam_user()
+    path = cfg / "shortcuts.vdf" if cfg else None
+    if not path or not path.exists():
+        return 0
+    root, _ = vdf_load(path.read_bytes())
+    appids = {}
+    for item in root[0][2]:
+        exe = unquote(get(item[2], "Exe"))
+        if exe in OWNED:
+            appids[(exe, get(item[2], "LaunchOptions").decode(errors="surrogateescape"))] = get(item[2], "appid", 0)
+    try:
+        state = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        state = {}
+    grid = cfg / "grid"
+    start = time.time()
+    done = 0
+    for p in find_ports() + (find_emulation(create=False) or []):
+        appid = appids.get((p["exe"], p["args"]))
+        if appid is None or state.get(str(appid)) == p["fingerprint"] and \
+                (not p["needs_art"] or (grid / ("%dp.png" % appid)).exists()):
+            continue
+        t = time.time()
+        try:
+            images = p["make_art"]()
+        except Exception as e:  # noqa: BLE001
+            print("duodeck-ports-sync: no artwork for %s: %s" % (p["name"], e))
+            continue
+        grid.mkdir(parents=True, exist_ok=True)
+        for kind, suffix in GRID_SUFFIX.items():
+            target = grid / ("%d%s.png" % (appid, suffix))
+            if kind in images:
+                put_file(target, images[kind])
+            else:
+                target.unlink(missing_ok=True)
+        icon = icon_path(appid)
+        if "icon" in images:
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            put_file(icon, images["icon"])
+        else:
+            icon.unlink(missing_ok=True)
+        state[str(appid)] = p["fingerprint"]
+        put_file(STATE, json.dumps(state, indent=1).encode())
+        done += 1
+        print("%s artwork %s (%.1f s)" % (time.strftime("%FT%TZ", time.gmtime()), p["name"], time.time() - t))
+    stale = [k for k in state if int(k) not in appids.values()]
+    for k in stale:
+        del state[k]
+    if stale:
+        put_file(STATE, json.dumps(state, indent=1).encode())
+    if done:
+        print("%s artwork: %d shortcuts in %.0f s" % (time.strftime("%FT%TZ", time.gmtime()), done, time.time() - start))
+    return 0
+
+
+def run():
+    if "--art" in sys.argv:
+        return art_main()
+    rc = main()
+    if rc == 0 and not {"--check", "--dry-run"} & set(sys.argv):
+        start_art()
+    return rc
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(run())
     except (OSError, ValueError, IndexError, struct.error) as e:
         # 1 means "changes needed" to --check
         print("duodeck-ports-sync: %s" % e, file=sys.stderr)

@@ -66,7 +66,10 @@ For the account that signed in last (`config/loginusers.vdf`), under `userdata/<
   `duodeck-portmaster` for PortMaster). Other entries are kept byte for byte. A shortcut whose script is gone is
   removed, with its artwork.
 - `grid/<appid>p.png`, `_hero.png`, `_logo.png` and `<appid>.png`: the artwork, written again only when the port's
-  images change (`~/.local/share/duodeck/ports-sync.json`). Icons are in `~/.local/share/duodeck/icons/`.
+  images change (`~/.local/share/duodeck/ports-sync.json`). Icons are in `~/.local/share/duodeck/icons/`. The sync
+  starts `duodeck-ports-sync --art` in the background at idle priority, so Steam's start never waits for artwork;
+  a new shortcut shows Steam's placeholder until its next start. The job's log is
+  `~/.local/share/duodeck/ports-sync-art.log`.
 - `localconfig.vdf`, `WebStorage` > `user-collections`: Steam keeps non-Steam shortcuts out of the synced part of a
   collection and lists them here, per machine. Only the **PortMaster** collection's list changes.
 - `cloudstorage/cloud-storage-namespace-1.json`: Steam's local copy of the synced collections. It is changed only
