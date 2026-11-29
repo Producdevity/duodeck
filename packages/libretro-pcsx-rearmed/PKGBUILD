@@ -1,0 +1,24 @@
+# PCSX ReARMed for RetroArch, from upstream's main branch. Arch Linux ARM's libretro-pcsx-rearmed is still build
+# 1179 from 2016, which has no arm64 dynarec: on the RK3568 two 3D games ran at 54 and 59 fps with one core at 90%.
+# This build holds 60 fps in both at about 30% of one core.
+pkgname=libretro-pcsx-rearmed
+_commit=69dbebafa1bd71e873a054c1751636907044f0fe
+pkgver=20261127.213143.g69dbebafa1bd
+pkgrel=1
+pkgdesc='Sony PlayStation core, with the arm64 dynarec'
+arch=(aarch64)
+url='https://github.com/libretro/pcsx_rearmed'
+license=(GPL-2.0-or-later)
+depends=(glibc zlib libretro-core-info)
+source=("$pkgname-$_commit.tar.gz::https://github.com/libretro/pcsx_rearmed/archive/$_commit.tar.gz")
+sha256sums=('68fd6b84e7209621f9ffe031bc259cd5ad5208160ba265c2d84db93f9720de96')
+
+build() {
+  cd "pcsx_rearmed-$_commit"
+  make -f Makefile.libretro platform=unix
+}
+
+package() {
+  cd "pcsx_rearmed-$_commit"
+  install -Dm644 pcsx_rearmed_libretro.so -t "$pkgdir/usr/lib/libretro"
+}

@@ -1,0 +1,50 @@
+Subject: [PATCH] panfrost: keep the CPU mapping of cached BOs
+
+When the last reference to a BO goes away, panfrost_bo_unreference()
+unmapped it before putting it in the BO cache. A BO taken from the cache
+again was mapped with a new mmap(), and every page the CPU then touched
+took a page fault. Games that stream vertex and uniform data through
+transient BOs paid that on every frame.
+
+A cached BO now keeps its CPU mapping; panfrost_bo_free() unmaps it when
+the BO is really freed (cache eviction, a purged BO, or a BO that is not
+cached). A cached BO's pages can still be purged by the kernel, but
+panfrost_bo_cache_fetch() frees such a BO before it is used.
+
+Titan Souls (Proton, Mali-G52, title screen): 45.2-45.9 fps before,
+56.1-58.6 fps after, three runs each.
+---
+ src/gallium/drivers/panfrost/pan_bo.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+--- a/src/gallium/drivers/panfrost/pan_bo.c
++++ b/src/gallium/drivers/panfrost/pan_bo.c
+@@ -120,11 +120,15 @@
+    return NULL;
+ }
+ 
++static void panfrost_bo_munmap(struct panfrost_bo *bo);
++
+ static void
+ panfrost_bo_free(struct panfrost_bo *bo)
+ {
+    PAN_TRACE_FUNC(PAN_TRACE_GL_BO);
+ 
++   panfrost_bo_munmap(bo);
++
+    struct pan_kmod_bo *kmod_bo = bo->kmod_bo;
+    struct pan_kmod_vm *vm = bo->dev->kmod.vm;
+    uint64_t gpu_va = bo->ptr.gpu;
+@@ -444,8 +448,10 @@
+     * the slot has been returned already.
+     */
+    if (bo->dev && p_atomic_read(&bo->refcnt) == 0) {
+-      /* When the reference count goes to zero, we need to cleanup */
+-      panfrost_bo_munmap(bo);
++      /* A cached BO keeps its CPU mapping, so taking it from the cache
++       * again costs no mmap() and no page faults; panfrost_bo_free()
++       * unmaps it. Shared BOs are not cached and are freed below.
++       */
+ 
+       if (dev->debug & (PAN_DBG_TRACE | PAN_DBG_SYNC))
+          pandecode_inject_free(dev->decode_ctx, bo->ptr.gpu,
