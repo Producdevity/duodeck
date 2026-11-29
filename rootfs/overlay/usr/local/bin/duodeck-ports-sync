@@ -36,7 +36,7 @@ STEAM = Path.home() / ".local/share/Steam"
 DATA = Path.home() / ".local/share/duodeck"
 STATE = DATA / "ports-sync.json"
 BACKUP = DATA / "ports-sync-backup"
-ART_VERSION = 1
+ART_VERSION = 4
 # Steam's custom artwork types: portrait capsule, hero, logo, wide capsule
 CAPSULE, HERO, LOGO, WIDE = 0, 1, 2, 3
 GRID_SUFFIX = {CAPSULE: "p", HERO: "_hero", LOGO: "_logo", WIDE: ""}
@@ -107,21 +107,22 @@ def stamp(*paths):
     return h.hexdigest()
 
 
-def find_emulation(create):
+def find_emulation(create, with_covers=False):
     """Shortcuts for the installed emulators and for the games in ~/Emulation/roms (docs/emulators.md); None when
-    they cannot be listed, so the ones Steam has are kept as they are."""
+    they cannot be listed, so the ones Steam has are kept as they are. Game covers are only looked up (and
+    downloaded) with_covers, by the artwork job."""
     if not os.path.isdir(LIB):
         return []
     sys.path.insert(0, LIB)
     try:
         import duodeck_emulators as E
-        return emulation_entries(E, create)
+        return emulation_entries(E, create, with_covers)
     except Exception as e:  # noqa: BLE001
         print("duodeck-ports-sync: cannot list emulators and games, leaving their shortcuts as they are: %s" % e)
         return None
 
 
-def emulation_entries(E, create):
+def emulation_entries(E, create, with_covers):
     try:
         catalog = E.catalog()
     except E.Failure:
@@ -141,22 +142,41 @@ def emulation_entries(E, create):
         icon = spec.get("icon")
         if icon and not os.path.isabs(icon) and build.get("path"):
             icon = os.path.join(build["path"], icon)
-        out.append({"name": spec["name"], "exe": EMU_EXE, "args": "open " + emu, "start": str(Path.home()),
+        title = spec["name"] + (" (Experimental)" if spec.get("experimental") else "")
+        out.append({"name": title, "exe": EMU_EXE, "args": "open " + emu, "start": str(Path.home()),
                     "collection": EMULATORS_COLLECTION, "needs_art": True,
                     "fingerprint": "%d:%s" % (ART_VERSION, stamp(icon, E.CATALOG)),
                     "make_art": lambda spec=spec, icon=icon: art_module().emulator_art(
-                        spec["name"], spec["color"], art_module().load_icon(icon), spec.get("description", ""))})
+                        spec["name"], spec["color"], art_module().load_icon(icon), spec.get("tagline", ""))})
     systems = E.systems()
-    for game in E.scan_games():
+    games = E.scan_games()
+    for game in games:
+        # a PlayStation eboot carries the disc's serial, which names the game in the libretro database
+        if game["system"] in ("nds", "n3ds", "psp") or game["path"].lower().endswith(".pbp"):
+            info = art_module().game_info(game["path"])
+            game["title"], game["serial"] = info.get("title"), info.get("serial")
+    found = {}
+    if with_covers:
+        try:
+            import duodeck_emulator_covers as C
+            found = C.fetch_all(games, systems)
+        except Exception as e:  # noqa: BLE001
+            print("duodeck-ports-sync: no game covers: %s" % e)
+    for game in games:
         spec, path = systems[game["system"]], game["path"]
         name = E.clean_title(path)
         if os.path.basename(path).upper() == "EBOOT.PBP":
-            name = art_module().game_info(path).get("title") or name
+            name = game.get("title") or name
+        cov = found.get(path) or {}
+        cov_key = ",".join([cov.get("name") or ""] + [k for k in ("boxart", "title", "snap") if cov.get(k)])
         out.append({"name": name, "exe": EMU_EXE, "args": "play " + quote(path), "start": os.path.dirname(path),
-                    "collection": spec["full"],
-                    "needs_art": True, "fingerprint": "%d:%s:%s" % (ART_VERSION, spec["color"], stamp(path)),
-                    "make_art": lambda name=name, spec=spec, path=path: art_module().game_art(
-                        name, spec["name"], spec["color"], art_module().game_info(path))})
+                    "collection": spec["full"] + (" (Experimental)" if catalog["emulators"][
+                        E.system_emulator(game["system"])].get("experimental") else ""),
+                    "needs_art": True,
+                    "fingerprint": "%d:%s:%s:%s" % (ART_VERSION, spec["color"], stamp(path), cov_key),
+                    "make_art": lambda name=name, spec=spec, path=path, cov=cov: art_module().cover_art(
+                        E.display_title(cov["name"]) if cov.get("name") else name, spec["name"], spec["color"],
+                        art_module().game_info(path), cov)})
     return out
 
 
@@ -637,7 +657,7 @@ def art_main():
     grid = cfg / "grid"
     start = time.time()
     done = 0
-    for p in find_ports() + (find_emulation(create=False) or []):
+    for p in find_ports() + (find_emulation(create=False, with_covers=True) or []):
         appid = appids.get((p["exe"], p["args"]))
         if appid is None or state.get(str(appid)) == p["fingerprint"] and \
                 (not p["needs_art"] or (grid / ("%dp.png" % appid)).exists()):
