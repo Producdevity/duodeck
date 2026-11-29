@@ -227,6 +227,15 @@ def main():
     check("-L /usr/lib/libretro/mgba_libretro.so" in out and "--fullscreen" in out, "GBA plays in RetroArch with mGBA")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/nds/Test Game (Europe).nds", user="steam")
     check("/usr/bin/melonDS -f " in out, "DS game plays in melonDS")
+    # the stand-ins for melonDS and RetroArch exit at once; only melonDS leaves its process ID for duodeck-gpu-clock
+    clock = "/tmp/gpu-clock"
+    os.makedirs(clock, exist_ok=True)
+    os.chmod(clock, 0o777)
+    sh("/usr/local/bin/duodeck-emu", "play", ROMS + "/nds/Test Game (Europe).nds", user="steam",
+       env={"DUODECK_GPU_CLOCK_DIR": clock})
+    sh("/usr/local/bin/duodeck-emu", "play", ROMS + "/gba/Blind Jump.gba", user="steam",
+       env={"DUODECK_GPU_CLOCK_DIR": clock})
+    check(len(os.listdir(clock)) == 1, "melonDS asks for the highest GPU clock, RetroArch does not")
 
     if os.path.isdir("/art"):
         for name, s in shortcuts.items():

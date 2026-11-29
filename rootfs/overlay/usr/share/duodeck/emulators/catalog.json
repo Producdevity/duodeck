@@ -20,6 +20,7 @@
    "builtin": {"package": "melonds", "exe": "/usr/bin/melonDS"},
    "exe": "bin/melonDS",
    "process": ["melonDS"],
+   "gpu_clock": "high",
    "smoke": {"libraries": ["bin/melonDS"]},
    "build": {
     "packages": [

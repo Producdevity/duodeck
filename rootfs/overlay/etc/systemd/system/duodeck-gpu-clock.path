@@ -1,0 +1,8 @@
+[Unit]
+Description=GPU clock requests from emulators
+
+[Path]
+DirectoryNotEmpty=/run/duodeck-gpu-clock
+
+[Install]
+WantedBy=multi-user.target

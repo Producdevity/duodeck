@@ -84,7 +84,9 @@ DuoDeck builds melonDS from its release source with a few patches (`packages/mel
 only when it changed, both screens go up in one upload, the 3D frame a game captures is read back in the GPU's own
 pixel order, and debug messages from the emulated console stay out of the log. Upstream melonDS switches itself to its
 CPU renderer for good when it cannot get an OpenGL context; DuoDeck's build shows an error and quits instead, and the
-first start after an update moves settings left on the CPU renderer back to OpenGL.
+first start after an update moves settings left on the CPU renderer back to OpenGL. The emulation waits for every 3D
+frame that the GPU draws, so while melonDS runs the GPU stays at its highest clock (`duodeck-gpu-clock`); the clock
+governor would otherwise keep it low, as the GPU is idle for much of each frame.
 
 The PlayStation runs in SwanStation, which draws on the GPU (OpenGL, twice the PlayStation's resolution), when a
 PlayStation BIOS is in `~/Emulation/bios` (for example `scph5501.bin`). Without one, and for CloneCD (`.ccd`) images,

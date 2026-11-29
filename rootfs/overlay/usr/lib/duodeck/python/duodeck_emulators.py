@@ -36,6 +36,7 @@ BIOS = os.path.join(EMULATION, "bios")
 PACMAN_DB = "/var/lib/pacman/local"
 LIBRETRO = "/usr/lib/libretro"
 SECOND_DISPLAY = os.environ.get("DUODECK_SECOND_DISPLAY_SO", "/usr/lib/duodeck/duodeck-sdl-second-display.so")
+GPU_CLOCK = os.environ.get("DUODECK_GPU_CLOCK_DIR", "/run/duodeck-gpu-clock")
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
 USER_AGENT = "duodeck-emulators/1"
@@ -1385,10 +1386,21 @@ def command(emu, game=None):
     return argv, env
 
 
+def request_gpu_clock(emu):
+    """duodeck-gpu-clock keeps the GPU at its highest clock while this process, the emulator after exec, runs."""
+    if emulator(emu).get("gpu_clock") != "high":
+        return
+    try:
+        open(os.path.join(GPU_CLOCK, str(os.getpid())), "w").close()
+    except OSError:
+        pass
+
+
 def exec_emulator(emu, game=None):
     seed(emu)
     migrate(emu)
     argv, env = command(emu, game)
+    request_gpu_clock(emu)
     os.environ.pop("LD_PRELOAD", None)
     os.environ.pop("LD_LIBRARY_PATH", None)
     os.environ.update(env)

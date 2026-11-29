@@ -1,0 +1,6 @@
+[Unit]
+Description=Hold the GPU at its highest clock while an emulator that asked for it runs
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/duodeck-gpu-clock
