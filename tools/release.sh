@@ -19,8 +19,11 @@ commit=$(git rev-parse --verify "${2:-HEAD}^{commit}")
 DEVICE_NAME=${DEVICE_NAME:-anbernic-rg-ds}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "version must look like 0.1.0-alpha.1"; exit 1; }
 
-swap=$(sysctl -n vm.swapusage 2>/dev/null | awk '{ gsub("M", ""); if ($3 > 0) printf "%d", $6 * 100 / $3 }')
-[ "${swap:-0}" -le 50 ] || { echo "swap is ${swap}% used; builds wait until it is under 50%"; exit 1; }
+# Old paged-out swap is not pressure: memory_pressure's free percentage is what decides
+free_pct=$(memory_pressure -Q 2>/dev/null | sed -n 's/.*free percentage: \([0-9]*\)%.*/\1/p')
+[ "${free_pct:-100}" -ge 15 ] || { echo "only ${free_pct}% of memory is free; builds wait until 15% is"; exit 1; }
+free_gb=$(df -g . | awk 'NR == 2 { print $4 }')
+[ "$free_gb" -ge 15 ] || { echo "only $free_gb GB of disk is free; builds need 15 GB"; exit 1; }
 
 rel=$PWD/out/release/$version
 wt=$rel/src
