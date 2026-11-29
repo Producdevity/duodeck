@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.7
+pkgrel=1.9
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -82,6 +82,8 @@ source=(
   0006-steamcompmgr-make-the-blank-overlay-layer-optional.patch
   0007-drm-show-one-window-on-a-second-display.patch
   0008-drm-let-a-companion-window-have-the-second-display.patch
+  0009-steamcompmgr-write-root-focus-properties-only-on-change.patch
+  0010-steamcompmgr-damage-on-the-second-display-does-not-refocus.patch
 )
 b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff03d0a73d75cbc76f15198ba19d8c0185e676aa27fa8b3dfba576ae0278'
         'SKIP'
@@ -98,7 +100,9 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         'be75ebf5a19be73617fc7ea5d9bc715e7dc70afbab1cd4ff117172afc46bac5bb638ce3f675339e2ed621f2b766ed295c291e3ae5b6dc95c7528bdb4ec7336c5'
         'e70985e0c3ac6a13638cb9d6cdffa81e441d745a356414e761fb7c8b942e2ef9216be174f313ec6b600fdeb65d6b02c18fc56efa4163d32b07feb0e14ea740e3'
         '67f5beeeb4098edb6b2287c6afb995e9fbab03fb57dfcb7ea9ec62fd82d8dfa5e158eeff37850c4aad9cb9e405454e6204b40fb41a23fd3a454e740945ab8646'
-        'c9f5f7d2f153113601d4d2cd10336bb14c5a735133a44beb8cfaae5fb5f6ee40b1dadfb43f5dc144cd5e4436c9ab0d620a6e3ca9209f1045cfd6f8c1e2314138')
+        'c9f5f7d2f153113601d4d2cd10336bb14c5a735133a44beb8cfaae5fb5f6ee40b1dadfb43f5dc144cd5e4436c9ab0d620a6e3ca9209f1045cfd6f8c1e2314138'
+        '732eec74bdc5c207964688a64dfb01ee21d62b5b4f6f57297caf6a1e152ddcf09191c05951abc767516e8bf42785fcbe9af9a5b854c08b3beb4b1ec733bbf527'
+        '6a6384399c70c045e13bdd01621583dde40ef9f1d3ce38a945ccfd488ba6ccd27ddfce7fa94b8d72465e36013a626442204ece4bcb31170a9559564f9f7a5ef6')
 
 prepare() {
   cd gamescope
@@ -111,6 +115,8 @@ prepare() {
   patch -Np1 -i ../0006-steamcompmgr-make-the-blank-overlay-layer-optional.patch
   patch -Np1 -i ../0007-drm-show-one-window-on-a-second-display.patch
   patch -Np1 -i ../0008-drm-let-a-companion-window-have-the-second-display.patch
+  patch -Np1 -i ../0009-steamcompmgr-write-root-focus-properties-only-on-change.patch
+  patch -Np1 -i ../0010-steamcompmgr-damage-on-the-second-display-does-not-refocus.patch
 
   meson subprojects download
 

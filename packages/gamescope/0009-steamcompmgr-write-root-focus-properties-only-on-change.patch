@@ -1,0 +1,85 @@
+Subject: [PATCH] steamcompmgr: write the root focus properties only when they change
+
+Every focus recompute rewrote eight root properties, even with the same values.
+Each write is a PropertyNotify to every client that watches the root window:
+Steam's client, and mangoapp, which never reads its X events and kept every one
+in memory. While the focus was recomputed on every frame (DraStic with its
+second-screen window), that was about 300 MB per hour.
+---
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 6e76a75..2d9a6b7 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -969,6 +969,19 @@ Window x11_win(steamcompmgr_win_t *w) {
+ }
+ 
+ static std::atomic<uint64_t> s_ulFocusSerial = 0ul;
++
++// Every write reaches Steam and mangoapp as a PropertyNotify, even when the value is the same, and the focus can be
++// recomputed on every frame. mangoapp never reads its X events, so each one stays queued in its memory.
++static void set_root_focus_prop( Display *dpy, Window root, Atom atom, const void *pData, size_t uBytes, int nItems )
++{
++	static std::unordered_map<Atom, std::string> s_Written;
++	std::string value( (const char *)pData, uBytes );
++	auto [ it, bInserted ] = s_Written.try_emplace( atom, value );
++	if ( !bInserted && it->second == value )
++		return;
++	it->second = std::move( value );
++	XChangeProperty( dpy, root, atom, XA_CARDINAL, 32, PropModeReplace, (const unsigned char *)pData, nItems );
++}
+ void MakeFocusDirty()
+ {
+ 	s_ulFocusSerial++;
+@@ -5501,11 +5514,11 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 		focusable_windows.push_back( focusable_window->pid );
+ 	}
+ 
+-	XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusableAppsAtom, XA_CARDINAL, 32, PropModeReplace,
+-					 (unsigned char *)focusable_appids.data(), focusable_appids.size() );
++	set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusableAppsAtom, focusable_appids.data(),
++		focusable_appids.size() * sizeof( focusable_appids[0] ), focusable_appids.size() );
+ 
+-	XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusableWindowsAtom, XA_CARDINAL, 32, PropModeReplace,
+-					 (unsigned char *)focusable_windows.data(), focusable_windows.size() );
++	set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusableWindowsAtom, focusable_windows.data(),
++		focusable_windows.size() * sizeof( focusable_windows[0] ), focusable_windows.size() );
+ 
+ 	gameFocused = pick_primary_focus_and_override( pFocus, root_ctx->focusControlWindow, vecPossibleFocusWindows, true, vecFocuscontrolAppIDs,
+ 		pFocus->ulVirtualFocusKey,
+@@ -5801,24 +5814,24 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 	{
+ 		if ( steamMode )
+ 		{
+-			XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusedAppAtom, XA_CARDINAL, 32, PropModeReplace,
+-							(unsigned char *)&focusedAppId, focusedAppId != 0 ? 1 : 0 );
++			set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusedAppAtom, &focusedAppId,
++				focusedAppId != 0 ? sizeof( focusedAppId ) : 0, focusedAppId != 0 ? 1 : 0 );
+ 
+-			XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusedAppGfxAtom, XA_CARDINAL, 32, PropModeReplace,
+-							(unsigned char *)&focusedBaseAppId, focusedBaseAppId != 0 ? 1 : 0 );
++			set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusedAppGfxAtom, &focusedBaseAppId,
++				focusedBaseAppId != 0 ? sizeof( focusedBaseAppId ) : 0, focusedBaseAppId != 0 ? 1 : 0 );
+ 		}
+ 
+-		XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusedWindowAtom, XA_CARDINAL, 32, PropModeReplace,
+-						(unsigned char *)&focusedWindow, focusedWindow != 0 ? 1 : 0 );
++		set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusedWindowAtom, &focusedWindow,
++			focusedWindow != 0 ? sizeof( focusedWindow ) : 0, focusedWindow != 0 ? 1 : 0 );
+ 
+-		XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusDisplay, XA_CARDINAL, 32, PropModeReplace,
+-						(unsigned char *)focused_display, strlen(focused_display) + 1 );
++		set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFocusDisplay, focused_display,
++			strlen( focused_display ) + 1, strlen( focused_display ) + 1 );
+ 
+-		XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeMouseFocusDisplay, XA_CARDINAL, 32, PropModeReplace,
+-						(unsigned char *)focused_mouse_display, strlen(focused_mouse_display) + 1 );
++		set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeMouseFocusDisplay, focused_mouse_display,
++			strlen( focused_mouse_display ) + 1, strlen( focused_mouse_display ) + 1 );
+ 
+-		XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeKeyboardFocusDisplay, XA_CARDINAL, 32, PropModeReplace,
+-						(unsigned char *)focused_keyboard_display, strlen(focused_keyboard_display) + 1 );
++		set_root_focus_prop( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeKeyboardFocusDisplay, focused_keyboard_display,
++			strlen( focused_keyboard_display ) + 1, strlen( focused_keyboard_display ) + 1 );
+ 
+ 		XFlush( root_ctx->dpy );
+ 	}

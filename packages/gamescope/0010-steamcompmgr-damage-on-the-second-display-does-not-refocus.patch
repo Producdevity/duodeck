@@ -1,0 +1,23 @@
+Subject: [PATCH] steamcompmgr: damage on the second display does not refocus
+
+A window that passes the focused window in damage order dirties the focus, so that
+a newer game window can take over. The window on the second display and companions
+are never focus candidates, but a game that draws both screens damages its second
+window after its main one on every frame, so the focus was recomputed on every frame
+for nothing.
+---
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 2d9a6b7..d4c0077 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -6737,7 +6737,9 @@ damage_win(xwayland_ctx_t *ctx, XDamageNotifyEvent *de)
+ 	w->xwayland().damage_sequence = damageSequence++;
+ 
+ 	// If we just passed the focused window, we might be eliglible to take over
+-	if ( focus && focus != w && bHasAppID && bCareAboutWindow &&
++	// A window on the second display never takes part in main display focus.
++	const bool bOnSecondDisplay = ( s_ulSecondaryWinSeq && w->seq == s_ulSecondaryWinSeq ) || w->bSecondaryCompanion;
++	if ( focus && focus != w && bHasAppID && bCareAboutWindow && !bOnSecondDisplay &&
+ 		w->xwayland().damage_sequence > focus->xwayland().damage_sequence)
+ 		MakeFocusDirty();
+ 

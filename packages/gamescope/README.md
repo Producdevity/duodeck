@@ -1,7 +1,7 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with eight patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
-the last two drive its second screen.
+Arch's gamescope 3.17.0 with ten patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+the next two drive its second screen.
 
 | Patch | Why |
 | --- | --- |
@@ -13,6 +13,8 @@ the last two drive its second screen.
 | `0006` turns the blank overlay layer off | In a DRM session gamescope keeps a transparent full-screen layer above the game so the Steam overlay appears without a stutter. The RK3568 display hardware cannot show that pair directly, so every frame was composited. `gamescopectl paint_blank_overlay 1` restores the layer. |
 | `0007` shows one window on a second display | The DRM backend drives one connector. `--secondary-output` gives the other panel to one window. See [Second screen](#second-screen). |
 | `0008` lets a companion window have the second display | A program marked as a companion gets the panel even when it is alone and on Steam's own X server. See [Companion window](#companion-window). |
+| `0009` writes the root focus properties only when they change | Each focus pass rewrote eight root properties, even unchanged. Every write is an X event for Steam's client and for mangoapp, which never read its events before our MangoHud patch. While the focus was recomputed on every frame, mangoapp grew by about 300 MB per hour of play. |
+| `0010` keeps damage on the second display from refocusing | A game that draws both screens, such as DraStic, damages its second-screen window after its main one on every frame. That passed the main window in damage order, so the focus was recomputed on every frame although the second-screen window is never a focus candidate. |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
