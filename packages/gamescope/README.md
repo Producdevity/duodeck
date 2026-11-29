@@ -198,6 +198,10 @@ On the RK3568, `video_port0` drives `DSI-1` and `video_port1` drives `DSI-2`. Ea
 clients delivered. The patch takes `Smart0` and `Cluster0` for `DSI-1`; the main screen keeps `Cluster1`.
 With both screens active, both windows stayed on direct scanout.
 
+Azahar's two windows (a 3DS game, package 3.17.0-1.7, 2026-11-29, three 20 s runs): the main window on `Cluster1`,
+the bottom one on `Cluster0`, and gamescope's own GPU time 0.00% in every run. The GPU load is Azahar's: vertex-tiler
+56-60% and fragment 25-30% at 800 MHz, 40-52 fps. Planes cannot make it cheaper.
+
 ### Tested
 
 Package 3.17.0-1.5 on the RG DS, DuoDeck, `DSI-2` as the main screen, GL clients through Xwayland and `vkcube`
