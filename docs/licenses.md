@@ -40,6 +40,9 @@ The programs DuoDeck builds itself (`packages/`) are built from the upstream rel
 | MangoHud | MIT | [flightlessmango/MangoHud](https://github.com/flightlessmango/MangoHud) |
 | GTK 2 | LGPL-2.1-or-later | [gtk.org](https://www.gtk.org) |
 | Azahar | GPL-2.0-or-later | [azahar-emu.org](https://azahar-emu.org) |
+| DraStic by Exophase (closed-source freeware) | freeware | the copy [ROCKNIX](https://github.com/ROCKNIX/packages) packages, pinned in `packages/drastic` |
+| DraStic's DS BIOS replacement (`drastic_bios_arm7.bin`, `drastic_bios_arm9.bin`) | BSD-2-Clause (`drastic_bios_readme.txt` next to them) | ships with DraStic |
+| `duodeck-drastic.so` | GPL-3.0-or-later | `packages/drastic`; follows [SuperDrastic](https://github.com/JorreFog/SuperDrastic)'s `libdsflip` (MIT) |
 | Arc natives for Mindustry | Apache-2.0 | [Anuken/Arc](https://github.com/Anuken/Arc) |
 | DXVK-Sarek | zlib | [pythonlover02/DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek), built by `tools/build-d3dtests.sh` |
 | `duodeck-steam-ui-scale` | GPL-3.0 | adapted from [DroidDeck](https://github.com/Droid-Deck/DroidDeck) |

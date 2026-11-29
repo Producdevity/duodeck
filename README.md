@@ -84,8 +84,9 @@ The low-battery power-off and the journal and core-dump limits are adapted from
 `duodeck-emulators install gbads stable` downloads its release from GitHub (`docs/emulators.md`).
 `packages/` also holds patched builds of [gamescope](https://github.com/ValveSoftware/gamescope) and
 [InputPlumber](https://github.com/ShadowBlip/InputPlumber), and builds of Mesa, GTK 2 and Azahar, each under its own
-licence (see its `PKGBUILD`). [Licences and sources](docs/licenses.md) lists every component in the image and where
-its source code is.
+licence (see its `PKGBUILD`). Nintendo DS games run in DraStic by Exophase (closed-source freeware); its two-screen
+hook follows [SuperDrastic](https://github.com/JorreFog/SuperDrastic) (MIT). [Licences and sources](docs/licenses.md)
+lists every component in the image and where its source code is.
 
 ## Contributing
 

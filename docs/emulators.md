@@ -1,6 +1,6 @@
 # Emulators
 
-DuoDeck ships RetroArch, melonDS, PPSSPP and Azahar. GBA DS (Game Boy Advance on both screens) is an optional
+DuoDeck ships RetroArch, DraStic, melonDS, PPSSPP and Azahar. GBA DS (Game Boy Advance on both screens) is an optional
 install, Dolphin (GameCube, Wii) an optional, experimental one.
 Each emulator and each game is an entry in Steam's library. Steam's controller layout works as it is; no emulator
 needs setup before the first game.
@@ -17,7 +17,7 @@ new games the next time it starts (or run `duodeck-ports-sync` while Steam is st
 | `snes` | Super Nintendo | RetroArch (Snes9x) | `.sfc .smc .zip` |
 | `gb`, `gbc` | Game Boy, Game Boy Color | RetroArch (Gambatte) | `.gb .gbc .zip` |
 | `gba` | Game Boy Advance | RetroArch (mGBA); GBA DS for the games it supports, once installed | `.gba .zip` |
-| `nds` | Nintendo DS | melonDS | `.nds .dsi .zip` |
+| `nds` | Nintendo DS | DraStic; melonDS for `.dsi` and `.7z` files, games with a GBA game beside them, and games set to it | `.nds .dsi .zip .7z` |
 | `n3ds` | Nintendo 3DS | Azahar | `.3ds .3dsx .cci .cxi` |
 | `psp` | PlayStation Portable | PPSSPP | `.iso .cso .chd .pbp`, or a homebrew folder with `EBOOT.PBP` |
 | `psx` | PlayStation | RetroArch (SwanStation with a BIOS, PCSX ReARMed without) | `.cue .chd .pbp .m3u` |
@@ -57,14 +57,22 @@ one; for the PlayStation it is optional. The readme of those folders names the f
 Nintendo DS games open with the top screen on the main display and the touch screen on the bottom display; touches
 on the bottom display go to the game. Nintendo 3DS games do the same in Azahar.
 
+DraStic draws both DS screens into one window. DuoDeck starts it with `duodeck-drastic.so` (`packages/drastic`),
+which leaves the top screen in that window and shows the bottom screen in a second one, `[w2] DraStic`; touches on
+it move DraStic's stylus. DraStic's own menu (L3) stays on the main display and takes the controller only. The same
+library keeps DraStic's sound and frames even when a game falls behind, and stops its 3D threads from stalling.
+
 An emulator shows its second screen in a window of its own. Gamescope puts a window on the bottom display when its
 title marks it as the second screen: `[w2] ...` (melonDS's second window) or a title with "secondary", "sub",
 "bottom" or "screen 2" (`--secondary-title` in `duodeck-session`). Touches on the bottom display go to that window.
 
+- DS games start in DraStic. `duodeck-emulators config game_emulator.nds/<file> melonds` starts one game in melonDS
+  instead (`default` goes back), and `config system_emulator.nds melonds` all of them; for example for homebrew that
+  DraStic stops on. DSiWare (`.dsi`) and `.7z` files always start in melonDS.
 - Nintendo DS homebrew that reads its own files (NitroFS or the SD card) gets a virtual SD card from melonDS with the
   game on it (`dldi.bin` in `~/.config/melonDS`). Commercial games never see it.
 - A Game Boy Advance game in the DS's second slot: put the `.gba` next to the `.nds` with the same name
-  (`Game.nds` and `Game.gba`). melonDS starts the DS game with it inserted, for the DS games that use one.
+  (`Game.nds` and `Game.gba`). That DS game then starts in melonDS with it inserted, for the DS games that use one.
 - [GBA DS](https://github.com/kyannon/gba-ds) plays Game Boy Advance games with the game on the top screen and, for
   the games it knows, a live map, the game's HUD or its logo on the bottom screen. Once installed
   (`duodeck-emulators install gbads stable`), each Game Boy Advance game starts in GBA DS if GBA DS supports it
@@ -101,9 +109,10 @@ Steam's default gamepad layout. Quit a game from the Steam menu (Exit game), or 
 | RetroArch | Select + Start | Select + R1 / Select + L1 | L3 + R3 |
 | Azahar | Steam menu > Exit game | Select + R1 / Select + L1 | - |
 | GBA DS | Select + Start | Select + R1 / Select + L1 | L3, or swipe up on the bottom screen |
+| DraStic | Steam menu > Exit game | DraStic's menu | L3 |
 | melonDS, PPSSPP, Dolphin | Steam menu > Exit game | emulator menu | - |
 
-In Azahar and melonDS, R3 swaps the two screens.
+In Azahar and melonDS, R3 swaps the two screens. In DraStic, R3 swaps them and R2 fast-forwards.
 
 Settings changed inside an emulator are kept. DuoDeck only writes an emulator's settings when they do not exist yet.
 `duodeck-emulators reset-settings <emulator>` writes DuoDeck's settings again and keeps the old file next to it
@@ -112,10 +121,12 @@ as `.bak`.
 ## Saves
 
 Saves stay in each emulator's own folder: `~/.config/retroarch/saves` and `states`, `~/.config/melonDS` (next to the
-game for DS saves: `.sav` beside the `.nds`), `~/.config/ppsspp/PSP/SAVEDATA`, `~/.local/share/azahar-emu`,
-`~/.local/share/dolphin-emu`. GBA DS reads and writes the same battery saves as RetroArch's mGBA
-(`~/.config/retroarch/saves/mGBA/*.srm`), so a game keeps its progress in either; its states and menu settings are
-in `~/.local/share/gba-ds` and its settings file is `~/.config/gba-ds/gba-ds.cfg`.
+game for DS saves: `.sav` beside the `.nds`), `~/.config/drastic` (states and settings; its in-game save
+`backup/<game>.dsv` is a link to the same `.sav`, so a DS game keeps its progress in DraStic and melonDS),
+`~/.config/ppsspp/PSP/SAVEDATA`, `~/.local/share/azahar-emu`, `~/.local/share/dolphin-emu`. GBA DS reads and
+writes the same battery saves as RetroArch's mGBA (`~/.config/retroarch/saves/mGBA/*.srm`), so a game keeps its
+progress in either; its states and menu settings are in `~/.local/share/gba-ds` and its settings file is
+`~/.config/gba-ds/gba-ds.cfg`.
 
 ## Updating emulators
 
@@ -151,7 +162,8 @@ duodeck-emulators config auto_update.melonds on
 - With automatic updates on, a daily timer (`duodeck-emulators-update.timer`) installs new releases. It skips an
   emulator that is running.
 - Steam entries start whichever build is current, so switching needs no Steam restart.
-- `duodeck-emulators config system_emulator.<system> <emulator>` changes the emulator a system uses.
+- `duodeck-emulators config system_emulator.<system> <emulator>` changes the emulator a system uses, and
+  `config game_emulator.<system>/<file> <emulator>` the one a single game uses.
 
 Builds a user installs are under `~/.local/share/duodeck/emulators`. Source builds work in
 `~/.local/share/duodeck/emulators/build` and remove it when they finish.
@@ -167,6 +179,9 @@ sha256, the format a DuoDeck release asset would use. DuoDeck does not publish s
   swap-screens shortcut, resetting settings with a `.bak` copy, and refusing downloads that are not HTTPS.
 - [ROCKNIX](https://github.com/ROCKNIX/distribution) (GPL-2.0): Azahar's renderer settings for Mali GPUs on
   PanVK (Vulkan, no shader JIT, SPIR-V without the optimizer), which Armada's Azahar settings also come from.
+- [SuperDrastic](https://github.com/JorreFog/SuperDrastic) (MIT): how `duodeck-drastic.so` splits DraStic's two
+  screens into two windows and turns touches on the bottom one into the stylus.
+- [ROCKNIX packages](https://github.com/ROCKNIX/packages): the DraStic copy DuoDeck installs, pinned by checksum.
 - [GBA DS](https://github.com/kyannon/gba-ds) (GPL-3.0): the two-screen Game Boy Advance emulator, and the
   example of starting only the games it supports in it and the rest in RetroArch (its `banana-play.sh`).
 - [libretro-thumbnails](https://github.com/libretro-thumbnails) and
