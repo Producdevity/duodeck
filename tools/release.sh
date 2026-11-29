@@ -50,7 +50,7 @@ reuse() {
   fi
 }
 reuse "$DEVICE_NAME/kernel" "tools/build-kernel.sh $DEVICE_NAME" tools/build-kernel.sh kernel "devices/$DEVICE_NAME"
-reuse fex-rootfs tools/build-fex-rootfs.sh tools/build-fex-rootfs.sh fex-rootfs
+reuse fex-rootfs tools/build-fex-rootfs.sh tools/build-fex-rootfs.sh fex-rootfs packages/fex-mesa packages/mesa
 reuse d3dtest/sarek tools/build-d3dtests.sh tools/build-d3dtests.sh tools/d3dtest
 for name in $(sed -n 's/^for name in \(.*\); do$/\1/p' "$wt/tools/build-rootfs.sh"); do
   recipe=$wt/packages/$name/PKGBUILD

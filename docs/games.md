@@ -104,7 +104,9 @@ should probably stay on WineD3D.
 ## Linux games (x86)
 
 Steam runs them under its FEX tool. The tool needs an x86 system, which DuoDeck builds from Arch Linux packages
-(`tools/build-fex-rootfs.sh`) and ships as a 303 MB compressed image.
+(`tools/build-fex-rootfs.sh`) and ships as a 171 MB compressed image. Its Mesa (`packages/fex-mesa`) has Panfrost as
+its only driver, so an x86 game draws on the GPU or fails at start; Arch's x86 Mesa would fall back to drawing on the
+CPU.
 
 How Steam starts a Linux game depends on the game:
 

@@ -15,6 +15,17 @@ sed "s|@SNAPSHOT@|$snapshot|" /src/pacman.conf >/tmp/pacman.conf
 read -r -a packages <<<"$(sed 's/#.*//' /src/packages.txt | tr '\n' ' ')"
 pacman --config /tmp/pacman.conf --gpgdir "$keys" --root "$root" --dbpath "$root/var/lib/pacman" \
   --cachedir /cache --logfile /dev/null --noscriptlet --noconfirm -Sy "${packages[@]}"
+# Arch's x86 Mesa falls back to llvmpipe or softpipe when Panfrost does not load. DuoDeck's build
+# (packages/fex-mesa) has Panfrost only; Arch's Mesa goes, and with it the LLVM that nothing else needs.
+pac() { pacman --config /tmp/pacman.conf --gpgdir "$keys" --root "$root" --dbpath "$root/var/lib/pacman" \
+  --logfile /dev/null --noconfirm "$@"; }
+mesa_version=$(pac -Q mesa | cut -d' ' -f2)
+pac -Rdd --noscriptlet mesa lib32-mesa >/dev/null
+while orphans=$(pac -Qtdq); [ -n "$orphans" ]; do
+  # shellcheck disable=SC2086
+  pac -Rns --noscriptlet $orphans >/dev/null
+done
+tar -xf /mesa/fex-mesa-x86.tar -C "$root"
 chroot "$root" /usr/bin/ldconfig
 
 {
@@ -24,6 +35,9 @@ chroot "$root" /usr/bin/ldconfig
     awk '/^%/ { key = $0; next } NF { v[key] = v[key] (v[key] ? "," : "") $0 }
          END { gsub(/ /, "_", v["%LICENSE%"]); print v["%NAME%"], v["%VERSION%"], v["%BASE%"], v["%LICENSE%"] }' "$desc"
   done | LC_ALL=C sort
+  # in place of mesa and lib32-mesa: OpenGL, EGL and GBM with Panfrost only, built by packages/fex-mesa/build.sh from
+  # the Mesa release that Arch's mesa packages, so release-sources.sh collects that source package
+  echo "duodeck-fex-mesa $mesa_version mesa MIT_AND_BSD-3-Clause_AND_SGI-B-2.0"
 } >/out/fex-mesa.packages.txt
 
 du -sm "$root" | awk '{ print "installed: " $1 " MB" }'
