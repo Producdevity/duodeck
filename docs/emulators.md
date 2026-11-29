@@ -20,7 +20,7 @@ new games the next time it starts (or run `duodeck-ports-sync` while Steam is st
 | `nds` | Nintendo DS | melonDS | `.nds .dsi .zip` |
 | `n3ds` | Nintendo 3DS | Azahar | `.3ds .3dsx .cci .cxi` |
 | `psp` | PlayStation Portable | PPSSPP | `.iso .cso .chd .pbp`, or a homebrew folder with `EBOOT.PBP` |
-| `psx` | PlayStation | RetroArch (PCSX ReARMed) | `.cue .chd .pbp .m3u` |
+| `psx` | PlayStation | RetroArch (SwanStation with a BIOS, PCSX ReARMed without) | `.cue .chd .pbp .m3u` |
 | `megadrive`, `mastersystem`, `gamegear`, `segacd` | Sega | RetroArch (Genesis Plus GX) | `.md .bin .sms .gg .cue .chd` |
 | `gc`, `wii` | GameCube, Wii | Dolphin, once installed | `.iso .rvz .gcz .wbfs .ciso .dol` |
 
@@ -83,8 +83,9 @@ melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screen
 `MESA_GL_VERSION_OVERRIDE=3.2`. If melonDS cannot get its OpenGL context it switches itself to its CPU renderer and
 saves that in its settings; `duodeck-emulators reset-settings melonds` sets OpenGL again.
 
-The PlayStation runs in PCSX ReARMed, which draws the PlayStation's graphics on the CPU (with NEON) and needs no BIOS
-file. SwanStation, which draws them on the GPU, needs a PlayStation BIOS and is not included.
+The PlayStation runs in SwanStation, which draws on the GPU (OpenGL, twice the PlayStation's resolution), when a
+PlayStation BIOS is in `~/Emulation/bios` (for example `scph5501.bin`). Without one, and for CloneCD (`.ccd`) images,
+which SwanStation does not read, it runs in PCSX ReARMed, which draws on the CPU and needs no BIOS.
 
 ## Controls
 

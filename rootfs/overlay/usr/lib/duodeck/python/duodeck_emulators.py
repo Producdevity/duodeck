@@ -1232,6 +1232,36 @@ def reset_settings(emu):
     return {"emulator": emu, "files": files, "backups": [f + ".bak" for f in files if os.path.exists(f + ".bak")]}
 
 
+PS1_BIOS = re.compile(r"(scph\d+\w*|psxonpsp660|ps1_rom|openbios)\.bin", re.I)
+
+
+def ps1_bios():
+    """A PlayStation BIOS in ~/Emulation/bios, as SwanStation finds them: by name and size."""
+    try:
+        names = sorted(os.listdir(BIOS))
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(BIOS, name)
+        if PS1_BIOS.fullmatch(name) and os.path.isfile(path) and \
+                os.path.getsize(path) in (512 * 1024, 4 * 1024 * 1024, 0x3E66F0):
+            return path
+    return None
+
+
+def retroarch_core(game):
+    """The libretro core for a game. A core that needs a BIOS (core_with_bios), such as SwanStation, which draws
+    PlayStation games on the GPU, is used when that BIOS is there and the core is installed. SwanStation does not
+    read CloneCD (.ccd) images."""
+    system = game["system"]
+    spec = systems()[system]
+    better = spec.get("core_with_bios")
+    if better and system == "psx" and not game["path"].lower().endswith(".ccd") and ps1_bios() and \
+            os.path.exists(os.path.join(LIBRETRO, "%s_libretro.so" % better)):
+        return better
+    return spec["core"]
+
+
 def command(emu, game=None):
     """argv and extra environment that start an emulator, or a game in it."""
     b = current_build(emu)
@@ -1242,9 +1272,10 @@ def command(emu, game=None):
     if emu == "retroarch":
         argv = [exe, "--fullscreen"]
         if game:
-            core = os.path.join(LIBRETRO, "%s_libretro.so" % systems()[game["system"]]["core"])
+            name = retroarch_core(game)
+            core = os.path.join(LIBRETRO, "%s_libretro.so" % name)
             if not os.path.exists(core):
-                raise Failure("not_installed", "the %s core is not installed" % systems()[game["system"]]["core"])
+                raise Failure("not_installed", "the %s core is not installed" % name)
             argv += ["-L", core, game["path"]]
     elif emu == "melonds":
         argv = [exe, "-f"]

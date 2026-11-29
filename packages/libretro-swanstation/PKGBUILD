@@ -1,0 +1,23 @@
+# SwanStation for RetroArch: a GPL fork of DuckStation (PlayStation) with an arm64 recompiler and an OpenGL, OpenGL ES
+# and Vulkan renderer. Not packaged by Arch Linux ARM.
+pkgname=libretro-swanstation
+_commit=631f0fb31b809e0f889d7c551fe695788e39c1d3
+pkgver=20261024.011652.g631f0fb31b80
+pkgrel=1
+pkgdesc='Sony PlayStation core with a hardware renderer'
+arch=(aarch64)
+url='https://github.com/libretro/swanstation'
+license=(GPL-3.0-only)
+depends=(glibc gcc-libs libretro-core-info)
+makedepends=(cmake ninja)
+source=("$pkgname-$_commit.tar.gz::https://github.com/libretro/swanstation/archive/$_commit.tar.gz")
+sha256sums=('a7da357d6eea94b5b88c0cbb8d6d55980d027af34eac96fcd88496ec11202852')
+
+build() {
+  cmake -S "swanstation-$_commit" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build build
+}
+
+package() {
+  install -Dm644 build/swanstation_libretro.so -t "$pkgdir/usr/lib/libretro"
+}
