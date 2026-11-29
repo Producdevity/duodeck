@@ -52,16 +52,23 @@ def install_overlay():
         pwd.getpwnam("steam")
     except KeyError:
         subprocess.run(["useradd", "-m", "steam"], check=True)
-    # RetroArch, melonDS and PPSSPP as pacman would install them, without pulling their dependencies into the image
+    # RetroArch, melonDS, DraStic and PPSSPP as pacman would install them, without pulling their dependencies into
+    # the image
     for name, version, exe in [("retroarch", "1.22.2-1", "/usr/bin/retroarch"), ("melonds", "1.1-1", "/usr/bin/melonDS"),
+                               ("drastic", "2.5.2.2-1", "/usr/lib/drastic/drastic"),
                                ("ppsspp", "1.19.3-1", "/usr/bin/PPSSPPSDL")]:
         db = "/var/lib/pacman/local/%s-%s" % (name, version)
         os.makedirs(db, exist_ok=True)
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
         with open(db + "/desc", "w") as f:
             f.write("%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n" % (name, version))
         with open(exe, "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
         os.chmod(exe, 0o755)
+    os.makedirs("/usr/lib/drastic/system", exist_ok=True)
+    open("/usr/lib/drastic/system/drastic_bios_arm9.bin", "w").close()
+    os.makedirs("/usr/lib/duodeck", exist_ok=True)
+    open("/usr/lib/duodeck/duodeck-drastic.so", "w").close()
     os.makedirs("/usr/lib/libretro", exist_ok=True)
     open("/usr/lib/libretro/mgba_libretro.so", "w").close()
 
@@ -198,7 +205,7 @@ def main():
     rc, out = sh("/usr/local/bin/duodeck-ports-sync", user="steam")
     print(out)
     shortcuts, collections = steam_state()
-    check({"melonDS", "RetroArch", "PPSSPP", "PortMaster", "Test Game", "Second", "Blind Jump", "Ocean Pop"}
+    check({"melonDS", "DraStic", "RetroArch", "PPSSPP", "PortMaster", "Test Game", "Second", "Blind Jump", "Ocean Pop"}
           <= set(shortcuts), "shortcuts for emulators, PortMaster and games")
     check("Hex" not in shortcuts and "notes" not in shortcuts,
           "no shortcuts for games whose emulator is missing or for other files")
@@ -207,7 +214,7 @@ def main():
     check(shortcuts["melonDS"]["args"] == "open melonds", "emulator shortcut runs duodeck-emu open")
     check(sorted(collections) == sorted(["Emulators", "Game Boy Advance", "Nintendo DS", "PlayStation Portable",
                                          "PortMaster"]), "collections: Emulators, one per system with games, PortMaster")
-    check(len(collections["Nintendo DS"]) == 2 and len(collections["Emulators"]) == 3, "collection members")
+    check(len(collections["Nintendo DS"]) == 2 and len(collections["Emulators"]) == 4, "collection members")
     sh("/usr/local/bin/duodeck-ports-sync", "--art", user="steam")
     grid = CFG + "/grid"
     for name in ("melonDS", "Test Game", "Blind Jump"):
@@ -226,13 +233,31 @@ def main():
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/gba/Blind Jump.gba", user="steam")
     check("-L /usr/lib/libretro/mgba_libretro.so" in out and "--fullscreen" in out, "GBA plays in RetroArch with mGBA")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/nds/Test Game (Europe).nds", user="steam")
-    check("/usr/bin/melonDS -f " in out, "DS game plays in melonDS")
+    check("/usr/lib/drastic/drastic " in out and "duodeck-drastic.so" in out, "DS game plays in DraStic, on two screens")
+    game = ROMS + "/nds/Test Game (Europe).nds"
+    sh("/usr/local/bin/duodeck-emu", "play", game, user="steam")
+    dsv = HOME + "/.config/drastic/backup/Test Game (Europe).dsv"
+    check(os.readlink(dsv) == ROMS + "/nds/Test Game (Europe).sav" and
+          os.readlink(HOME + "/.config/drastic/system/drastic_bios_arm9.bin") == "/usr/lib/drastic/system/drastic_bios_arm9.bin" and
+          os.path.isfile(HOME + "/.config/drastic/config/drastic.cfg"),
+          "DraStic's save is the .sav beside the game, its settings are DuoDeck's")
+    rc, out = sh("/usr/local/bin/duodeck-emulators", "--json", "config", "game_emulator.nds/Test Game (Europe).nds", "ppsspp",
+                 user="steam", ok=(1,))
+    check(json.loads(out)["error"]["code"] == "bad_value", "a game's emulator must be one of its system's")
+    jcall("config", "game_emulator.nds/Test Game (Europe).nds", "melonds")
+    rc, out = sh("/usr/local/bin/duodeck-emu", "command", game, user="steam")
+    check("/usr/bin/melonDS -f " in out, "a DS game set to melonDS plays in melonDS")
+    jcall("config", "game_emulator.nds/Test Game (Europe).nds", "default")
+    write_rom("nds/Test Game (Europe).gba", b"\0" * 512)
+    rc, out = sh("/usr/local/bin/duodeck-emu", "command", game, user="steam")
+    check("/usr/bin/melonDS -f " in out, "a DS game with a GBA game beside it plays in melonDS (Slot-2)")
+    os.remove(ROMS + "/nds/Test Game (Europe).gba")
     # the stand-ins for melonDS and RetroArch exit at once; only melonDS leaves its process ID for duodeck-gpu-clock
     clock = "/tmp/gpu-clock"
     os.makedirs(clock, exist_ok=True)
     os.chmod(clock, 0o777)
-    sh("/usr/local/bin/duodeck-emu", "play", ROMS + "/nds/Test Game (Europe).nds", user="steam",
-       env={"DUODECK_GPU_CLOCK_DIR": clock})
+    jcall("config", "game_emulator.nds/Test Game (Europe).nds", "melonds")
+    sh("/usr/local/bin/duodeck-emu", "play", game, user="steam", env={"DUODECK_GPU_CLOCK_DIR": clock})
     sh("/usr/local/bin/duodeck-emu", "play", ROMS + "/gba/Blind Jump.gba", user="steam",
        env={"DUODECK_GPU_CLOCK_DIR": clock})
     check(len(os.listdir(clock)) == 1, "melonDS asks for the highest GPU clock, RetroArch does not")

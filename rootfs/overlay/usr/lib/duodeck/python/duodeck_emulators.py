@@ -36,6 +36,8 @@ BIOS = os.path.join(EMULATION, "bios")
 PACMAN_DB = "/var/lib/pacman/local"
 LIBRETRO = "/usr/lib/libretro"
 SECOND_DISPLAY = os.environ.get("DUODECK_SECOND_DISPLAY_SO", "/usr/lib/duodeck/duodeck-sdl-second-display.so")
+DRASTIC_SCREENS = os.environ.get("DUODECK_DRASTIC_SO", "/usr/lib/duodeck/duodeck-drastic.so")
+DRASTIC_HOME = os.path.join(HOME, ".config/drastic")
 GPU_CLOCK = os.environ.get("DUODECK_GPU_CLOCK_DIR", "/run/duodeck-gpu-clock")
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
@@ -164,6 +166,7 @@ def settings():
     data = read_json(os.path.join(ROOT, "settings.json"), {}) or {}
     data.setdefault("auto_update", {})
     data.setdefault("system_emulator", {})
+    data.setdefault("game_emulator", {})
     return data
 
 
@@ -985,11 +988,26 @@ def configure(key=None, value=None):
         with Lock(".select.lock", wait=10):
             write_json(os.path.join(ROOT, "settings.json"), conf)
         return conf
-    m = re.match(r"(auto_update)\.([a-z0-9]+)$", key) or re.match(r"(system_emulator)\.([a-z0-9]+)$", key)
+    m = re.match(r"(auto_update)\.([a-z0-9]+)$", key) or re.match(r"(system_emulator)\.([a-z0-9]+)$", key) or \
+        re.match(r"(game_emulator)\.(.+)$", key)
     if not m:
-        raise Failure("bad_key", "keys: auto_update.EMULATOR, system_emulator.SYSTEM, build_jobs")
+        raise Failure("bad_key", "keys: auto_update.EMULATOR, system_emulator.SYSTEM, game_emulator.GAME, build_jobs")
     table, name = m.groups()
-    if table == "auto_update":
+    if table == "game_emulator":
+        # GAME is the file's path under ~/Emulation/roms, or a full path to it
+        path = name if os.path.isabs(name) else os.path.join(ROMS, name)
+        system = system_of(path)
+        if not system:
+            raise Failure("bad_key", "%s is not in a system folder under %s" % (name, ROMS))
+        if value == "default":
+            conf["game_emulator"].pop(game_key(path), None)
+        else:
+            emulator(value)
+            if value not in system_emulators(system):
+                raise Failure("bad_value", "%s games play in %s" % (systems()[system]["name"],
+                                                                   ", ".join(system_emulators(system))))
+            conf["game_emulator"][game_key(path)] = value
+    elif table == "auto_update":
         emulator(name)
         if value not in ("on", "off"):
             raise Failure("bad_value", "auto_update is on or off")
@@ -1087,17 +1105,38 @@ def system_emulator(system):
     return settings()["system_emulator"].get(system) or systems()[system]["emulator"]
 
 
+def game_key(path):
+    """A game's name in settings: its path under ~/Emulation/roms."""
+    return os.path.relpath(os.path.abspath(path), ROMS)
+
+
 def game_emulator(game):
-    """The emulator a game starts in. A system can name a two-screen emulator for the games that emulator has a
-    second screen for (GBA DS for some Game Boy Advance games); the others use the system's emulator. An emulator
-    the user picked for the system takes every game."""
+    """The emulator a game starts in. An emulator the user picked for the game comes first, then one picked for its
+    system. A DS game with a Game Boy Advance game beside it under the same name (for the DS's Slot-2) starts in
+    the system's "slot2" emulator (melonDS), and a file type can have an emulator of its own (DSiWare, .dsi, in
+    melonDS). A system can name a two-screen emulator for the games that emulator has
+    a second screen for (GBA DS for some Game Boy Advance games); the others use the system's emulator."""
     system = game["system"]
-    if settings()["system_emulator"].get(system):
-        return settings()["system_emulator"][system]
-    dual = systems()[system].get("two_screens")
+    spec = systems()[system]
+    conf = settings()
+    picked = conf["game_emulator"].get(game_key(game["path"])) or conf["system_emulator"].get(system)
+    if picked:
+        return picked
+    by_ext = spec.get("ext_emulator", {}).get(os.path.splitext(game["path"])[1].lower())
+    if by_ext and current_build(by_ext):
+        return by_ext
+    slot2 = spec.get("slot2")
+    if slot2 and current_build(slot2) and os.path.isfile(os.path.splitext(game["path"])[0] + ".gba"):
+        return slot2
+    dual = spec.get("two_screens")
     if dual and current_build(dual) and supports(dual, game["path"]):
         return dual
-    return systems()[system]["emulator"]
+    return spec["emulator"]
+
+
+def system_emulators(system):
+    spec = systems()[system]
+    return [e for e in [spec["emulator"]] + spec.get("also", []) + [spec.get("slot2"), spec.get("two_screens")] if e]
 
 
 def supports(emu, path):
@@ -1357,6 +1396,11 @@ def command(emu, game=None):
         # melonDS asks for an OpenGL 3.2 core context and otherwise falls back to its CPU renderer. Panfrost
         # reports 3.1 here (no geometry shaders); melonDS's shaders are GLSL 1.40 and need no geometry shaders.
         env["MESA_GL_VERSION_OVERRIDE"] = "3.2"
+    elif emu == "drastic":
+        argv = [exe] + ([game["path"]] if game else [])
+        env["SDL_VIDEODRIVER"] = "x11"
+        if os.path.exists(DRASTIC_SCREENS):
+            env["LD_PRELOAD"] = DRASTIC_SCREENS
     elif emu == "ppsspp":
         argv = [exe, "--fullscreen"]
         if game:
@@ -1386,6 +1430,46 @@ def command(emu, game=None):
     return argv, env
 
 
+def link(target, path):
+    """path becomes a symbolic link to target, unless a file of the user's is there."""
+    if os.path.islink(path):
+        if os.readlink(path) == target:
+            return
+        os.unlink(path)
+    elif os.path.lexists(path):
+        return
+    os.symlink(target, path)
+
+
+def drastic_home(exe, game=None):
+    """DraStic works in its current folder: settings in config/, states in savestates/, its BIOS in system/. DuoDeck
+    gives it ~/.config/drastic with links to the files that come with it, to the Nintendo BIOS and firmware files in
+    ~/Emulation/bios when they are there, and to the game's in-game save: DraStic's backup/<game>.dsv is the
+    <game>.sav beside the game that melonDS also uses (both are the raw save memory)."""
+    src = os.path.dirname(exe)
+    for sub in ("system", "backup", "config"):
+        os.makedirs(os.path.join(DRASTIC_HOME, sub), exist_ok=True)
+    for name in ("game_database.xml", "usrcheat.dat", "drastic_logo_0.raw", "drastic_logo_1.raw",
+                 "system/drastic_bios_arm7.bin", "system/drastic_bios_arm9.bin"):
+        if os.path.exists(os.path.join(src, name)):
+            link(os.path.join(src, name), os.path.join(DRASTIC_HOME, name))
+    for name in ("nds_bios_arm7.bin", "nds_bios_arm9.bin", "nds_firmware.bin"):
+        path = os.path.join(DRASTIC_HOME, "system", name)
+        if os.path.isfile(os.path.join(BIOS, name)):
+            link(os.path.join(BIOS, name), path)
+        elif os.path.islink(path):
+            os.unlink(path)
+    if game:
+        base = os.path.splitext(os.path.basename(game["path"]))[0]
+        link(os.path.splitext(game["path"])[0] + ".sav", os.path.join(DRASTIC_HOME, "backup", base + ".dsv"))
+
+
+def workdir(emu, game=None):
+    if emu == "drastic":
+        return DRASTIC_HOME
+    return os.path.dirname(game["path"]) if game else HOME
+
+
 def request_gpu_clock(emu):
     """duodeck-gpu-clock keeps the GPU at its highest clock while this process, the emulator after exec, runs."""
     if emulator(emu).get("gpu_clock") != "high":
@@ -1400,12 +1484,14 @@ def exec_emulator(emu, game=None):
     seed(emu)
     migrate(emu)
     argv, env = command(emu, game)
+    if emu == "drastic":
+        drastic_home(argv[0], game)
     request_gpu_clock(emu)
     os.environ.pop("LD_PRELOAD", None)
     os.environ.pop("LD_LIBRARY_PATH", None)
     os.environ.update(env)
     try:
-        os.chdir(os.path.dirname(game["path"]) if game else HOME)
+        os.chdir(workdir(emu, game))
     except OSError:
         pass
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)

@@ -11,6 +11,7 @@
   duodeck-emulators [--json] remove EMULATOR VERSION [--force]
   duodeck-emulators [--json] update [--auto]                 newer releases; --auto installs them where enabled
   duodeck-emulators [--json] config [KEY VALUE]              auto_update.EMULATOR on|off, system_emulator.SYSTEM EMULATOR|default
+                                                             game_emulator.GAME EMULATOR|default (GAME: path under ~/Emulation/roms)
   duodeck-emulators [--json] status [--job ID]               running jobs
   duodeck-emulators [--json] cancel JOB                      stop a running job; a source build resumes next time
   duodeck-emulators [--json] games                           the game folders and the games found in them
