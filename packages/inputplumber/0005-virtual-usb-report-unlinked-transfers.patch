@@ -1,0 +1,77 @@
+Subject: [PATCH] Report unlinked transfers to the caller
+
+read() answers an unlink by itself, but a caller that holds an IN
+transfer back (to answer it when there is new data) cannot tell that the
+host has cancelled it. vhci-hcd treats a reply to a cancelled transfer as
+a connection error and detaches the device. take_unlinked() returns the
+sequence numbers of cancelled transfers, and Xfer::seqnum() gives a
+transfer's own.
+---
+ src/virtual_usb.rs | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/src/virtual_usb.rs b/src/virtual_usb.rs
+index e944925..a6c8cb1 100644
+--- a/src/virtual_usb.rs
++++ b/src/virtual_usb.rs
+@@ -116,6 +116,11 @@ impl Xfer {
+     pub fn direction(&self) -> UsbIpDirection {
+         self.cmd.base.direction
+     }
++
++    /// Returns the sequence number the host gave this transfer.
++    pub fn seqnum(&self) -> u32 {
++        self.cmd.base.seqnum.to_primitive()
++    }
+ }
+ 
+ /// Virtual USB Device
+@@ -133,6 +138,8 @@ pub struct VirtualUSBDevice {
+     commands: Option<Receiver<Command>>,
+     /// Sender for sending stop signal to reader thread
+     stop_sender: Option<Sender<Sender<()>>>,
++    /// Sequence numbers of transfers the host has unlinked (cancelled)
++    unlinked: Vec<u32>,
+ }
+ 
+ impl VirtualUSBDevice {
+@@ -145,6 +152,7 @@ impl VirtualUSBDevice {
+             replies: None,
+             commands: None,
+             stop_sender: None,
++            unlinked: Vec::new(),
+         }
+     }
+ 
+@@ -276,6 +284,15 @@ impl VirtualUSBDevice {
+         }
+     }
+ 
++    /// Returns the sequence numbers of the transfers the host has unlinked
++    /// since the last call. read() has already answered the unlink, so a
++    /// transfer held back by the caller must not be answered after its
++    /// sequence number is returned here: vhci-hcd treats a reply to an
++    /// unlinked transfer as a connection error and detaches the device.
++    pub fn take_unlinked(&mut self) -> Vec<u32> {
++        std::mem::take(&mut self.unlinked)
++    }
++
+     /// To write data to an IN endpoint, call write() with the endpoint, data,
+     /// and length.
+     pub fn write(&self, reply: Reply) -> Result<(), Box<dyn Error>> {
+@@ -403,12 +420,13 @@ impl VirtualUSBDevice {
+     }
+ 
+     /// Handle unlinking
+-    fn handle_command_unlink(&self, cmd: &Command) -> Result<(), Box<dyn Error>> {
++    fn handle_command_unlink(&mut self, cmd: &Command) -> Result<(), Box<dyn Error>> {
+         #[cfg(feature = "log")]
+         log::debug!("handle unlink");
+-        let USBIPCommandHeader::CmdUnlink(_) = cmd.header else {
++        let USBIPCommandHeader::CmdUnlink(header) = cmd.header else {
+             return Err("Invalid header for unlink command".into());
+         };
++        self.unlinked.push(header.seqnum.to_primitive());
+ 
+         // TODO: Do we need to do more?
+ 

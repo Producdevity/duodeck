@@ -1,14 +1,16 @@
 # InputPlumber with trackpads from a touchscreen
 
-Arch's InputPlumber 0.85.0 with three patches. The first two let the bottom screen's Trackpads page
+Arch's InputPlumber 0.85.0 with five patches. The first two let the bottom screen's Trackpads page
 ([docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads)) drive the two trackpads of the Steam Deck controller that
-InputPlumber presents to Steam, without a second controller. The third cuts its idle cost.
+InputPlumber presents to Steam, without a second controller. The other three cut its idle cost.
 
 | Patch | Why |
 | --- | --- |
 | `0001` reports touches as touchpads | A touchscreen source normally sends touchscreen motion, which the Deck target ignores. With the source option `touchscreen.touchpads` (a list of `LeftPad`, `RightPad`, `CenterPad`), the touch in slot N moves the pad named by entry N instead, and touches in other slots are dropped. |
 | `0002` manages the `DuoDeck Touchpads` device | InputPlumber skips virtual input devices unless their name is on a list. The page's helper creates its device through uinput. |
 | `0003` waits on idle evdev devices | Each source reads its device every 2.5 ms, input or not. After 1 s without input, a gamepad, keyboard or touchscreen source now waits in `poll()` on the device for up to 16 ms instead of sleeping, so it wakes at once on input and still handles commands such as force feedback within 16 ms. Sources with scheduled events, and other source types, keep the fixed interval. |
+| `0004` leaves idle IN transfers unanswered | The Deck target took one USB transfer per 4 ms poll and answered the mouse and keyboard endpoints with empty data, which the host resubmits at once. It now takes all queued transfers each poll, leaves mouse and keyboard IN transfers unanswered (a real device NAKs them), and holds the controller transfer until its state changes or 16 ms pass. |
+| `0005` (virtual-usb-rs, pinned commit) reports unlinked transfers | A held transfer can be cancelled by the host, for example when Steam closes the device. vhci-hcd detaches the device if it gets a reply to a cancelled transfer, so `take_unlinked()` tells the target which held transfers to drop. The build points Cargo at the patched copy. |
 
 Why not the alternatives in stock 0.85.0:
 
@@ -48,6 +50,21 @@ Trackpads: see [docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads).
 
 All presses arrived in both builds. The rest of the idle cost is the Deck target, which serves Steam's USB polling every
 4 ms (about 84 reports/s).
+
+`0004` and `0005`, same setup, 2026-11-29. CPU and context switches: two 30 s samples per build. Latency: a D-pad press
+written into the gpio-keys device to the first Deck report that shows it, after 2 s idle, 32 presses per round,
+alternating builds:
+
+| | 0.85.0-1.2 | 0.85.0-1.3 (`0004`, `0005`) |
+| --- | --- | --- |
+| InputPlumber CPU, % of one core | 3.8, 3.7 | 3.4, 3.1 |
+| Context switches/s | 1374, 1376 | 882, 865 |
+| Deck reports/s, idle | 83-85 | 54 |
+| Press to Deck report, median (max) | 1.2 ms (9.0), 1.5 ms (9.8) | 0.7 ms (5.3), 0.8 ms (5.2) |
+
+All presses arrived. After a Steam restart, which closes and reopens the controller, the device stayed attached
+(three hidraw nodes) and InputPlumber logged no errors; the kernel logged `urb->status -104` for the cancelled
+transfers and no disconnect.
 
 ## Restarting InputPlumber
 

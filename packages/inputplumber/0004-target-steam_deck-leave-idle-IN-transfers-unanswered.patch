@@ -1,0 +1,149 @@
+Subject: [PATCH] target/steam_deck: leave idle IN transfers unanswered instead
+ of polling one per tick
+
+The deck target handled one USB transfer per 4 ms poll and answered the mouse
+and keyboard interrupt endpoints with empty data, which the host resubmits at
+once. Two thirds of the polling went to those endpoints, and the controller
+report rate was a third of the poll rate. Every poll now takes all queued
+transfers without blocking, leaves the mouse and keyboard IN transfers
+unanswered (a real device NAKs them), and holds the controller transfer until
+the state changes or 16 ms have passed.
+
+A held transfer can be unlinked by the host, for example when Steam closes
+the device. It is then dropped: vhci-hcd detaches the device when it gets a
+reply to a transfer it has unlinked. Needs virtual-usb's take_unlinked().
+---
+ src/input/target/steam_deck.rs | 78 +++++++++++++++++++++++++++++-----
+ 1 file changed, 67 insertions(+), 11 deletions(-)
+
+diff --git a/src/input/target/steam_deck.rs b/src/input/target/steam_deck.rs
+index 64e2448..cc5da13 100644
+--- a/src/input/target/steam_deck.rs
++++ b/src/input/target/steam_deck.rs
+@@ -7,7 +7,7 @@ use std::{
+     error::Error,
+     fmt::Debug,
+     sync::mpsc::{channel, Receiver, TryRecvError},
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ use virtual_usb::{
+@@ -76,6 +76,13 @@ impl Default for SteamDeckConfig {
+ // each other for chords.
+ const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
+ 
++// Interrupt IN endpoint of the controller interface.
++const GAMEPAD_EP: u8 = 3;
++// While the state does not change, the controller report is sent this often. A change is sent at the next poll.
++const IDLE_REPORT_INTERVAL: Duration = Duration::from_millis(16);
++// Upper bound on queued USB transfers handled per poll.
++const MAX_XFERS_PER_POLL: usize = 16;
++
+ pub struct SteamDeckDevice {
+     board_serial: String,
+     chip_id: [u8; 15],
+@@ -92,6 +99,10 @@ pub struct SteamDeckDevice {
+     requested_string_attribute: StringAttribute,
+     serial_number: String,
+     state: PackedInputDataReport,
++    /// The host's outstanding IN transfer on the controller endpoint, answered when there is a report to send.
++    pending_report: Option<Xfer>,
++    state_changed: bool,
++    last_report: Instant,
+ }
+ 
+ impl SteamDeckDevice {
+@@ -125,6 +136,9 @@ impl SteamDeckDevice {
+             requested_string_attribute: StringAttribute::default(),
+             serial_number,
+             state: PackedInputDataReport::default(),
++            pending_report: None,
++            state_changed: true,
++            last_report: Instant::now(),
+         })
+     }
+ 
+@@ -919,6 +933,7 @@ impl TargetInputDevice for SteamDeckDevice {
+     fn write_event(&mut self, event: NativeEvent) -> Result<(), InputError> {
+         log::trace!("Received event: {event:?}");
+         self.update_state(event);
++        self.state_changed = true;
+ 
+         Ok(())
+     }
+@@ -1046,23 +1061,64 @@ impl TargetOutputDevice for SteamDeckDevice {
+         let frame = self.state.frame.to_primitive();
+         self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
+ 
+-        // Read from the device
+-        let xfer = {
++        // Take every transfer the host has queued, without blocking. IN transfers on the mouse and keyboard
++        // endpoints never carry data, so they are left unanswered, as a real device NAKs them; answering them
++        // with empty data made the host resubmit at once, and each poll handled only one transfer, so most of
++        // the polling went to them. The controller endpoint's transfer is held until there is a report to send.
++        // A held transfer that the host has unlinked must never be answered: virtual-usb has already answered the
++        // unlink, and vhci-hcd detaches the device when a reply arrives for a transfer it no longer has.
++        let mut xfers = Vec::new();
++        let unlinked = {
+             let Some(device) = self.device.as_mut() else {
+                 return Ok(vec![]);
+             };
+-            device.blocking_read()?
++            for _ in 0..MAX_XFERS_PER_POLL {
++                if let Some(xfer) = device.read()? {
++                    xfers.push(xfer);
++                }
++            }
++            device.take_unlinked()
+         };
+-        // Handle any non-standard transfers
+-        if let Some(xfer) = xfer {
+-            let reply = self.handle_xfer(xfer);
+-
++        if self
++            .pending_report
++            .as_ref()
++            .is_some_and(|xfer| unlinked.contains(&xfer.seqnum()))
++        {
++            self.pending_report = None;
++        }
++        let mut replies = Vec::new();
++        for xfer in xfers {
++            let is_in = matches!(xfer.direction(), UsbIpDirection::In);
++            if is_in && unlinked.contains(&xfer.seqnum()) {
++                continue;
++            }
++            if is_in && xfer.header().is_none() {
++                if xfer.ep == GAMEPAD_EP {
++                    if let Some(old) = self.pending_report.take() {
++                        replies.push(self.handle_xfer_in_gamepad(old));
++                    }
++                    self.pending_report = Some(xfer);
++                }
++                continue;
++            }
++            if let Some(reply) = self.handle_xfer(xfer) {
++                replies.push(reply);
++            }
++        }
++        if self.pending_report.is_some()
++            && (self.state_changed || self.last_report.elapsed() >= IDLE_REPORT_INTERVAL)
++        {
++            if let Some(xfer) = self.pending_report.take() {
++                replies.push(self.handle_xfer_in_gamepad(xfer));
++            }
++            self.state_changed = false;
++            self.last_report = Instant::now();
++        }
++        if !replies.is_empty() {
+             let Some(device) = self.device.as_mut() else {
+                 return Ok(vec![]);
+             };
+-
+-            // Write to the device if a reply is necessary
+-            if let Some(reply) = reply {
++            for reply in replies {
+                 device.write(reply)?;
+             }
+         }
