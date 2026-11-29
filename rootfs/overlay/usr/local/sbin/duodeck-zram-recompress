@@ -1,0 +1,12 @@
+#!/bin/sh
+# lzo-rle handles live swapping; pages that stay unused are recompressed with zstd for capacity. Every INTERVAL
+# seconds: mark all pages idle, wait, then recompress those still idle (touching a page clears its mark).
+# Needs a secondary algorithm in /etc/systemd/zram-generator.conf (compression-algorithm = lzo-rle zstd).
+INTERVAL=${INTERVAL:-60}
+Z=/sys/block/zram0
+[ -w $Z/recompress ] || { echo "duodeck-zram-recompress: no recompress support"; exit 1; }
+while :; do
+  echo all > $Z/idle
+  sleep "$INTERVAL"
+  echo "type=idle algo=zstd" > $Z/recompress 2>/dev/null
+done
