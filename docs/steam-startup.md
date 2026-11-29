@@ -32,7 +32,7 @@ Cold = session restarted with the page cache dropped (`drop_caches=3`), which is
 
 What each part is:
 
-- Our work before Steam is exec'd (`duodeck-steam`: UI scale, `/dev/shm` clean-up, ports sync, Proton settings
+- Our work before Steam is exec'd (`duodeck-steam`: UI scale, `/dev/shm` and minidump clean-up, ports sync, Proton settings
   check) takes about 1.3 to 1.5 s in total, none of it waiting on anything.
 - Steam launch to webhelper launch is 1.1 s warm and 5 s cold.
 - Webhelper launch to "Starting login" is about 10 s warm and 14 s cold. It is the CEF browser, renderer and GPU
