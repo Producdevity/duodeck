@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Steam artwork for emulators and games, made on the device from what is already there: an emulator's own icon,
 and for games the icon and title inside the game file (DS banner, 3DS SMDH, PSP ICON0/PIC1/PARAM.SFO), otherwise a
-card in the system's colour with the game's name. Nothing is downloaded."""
+card in the system's colour with the game's name. cover_art lays out the libretro covers that
+duodeck_emulator_covers fetched; this module downloads nothing."""
+import functools
 import io
 import os
+import re
 import struct
 import zipfile
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 VERSION = 1
 CAPSULE, HERO, LOGO, WIDE = 0, 1, 2, 3
@@ -21,7 +24,7 @@ ICON_DIRS = ["/usr/share/icons/hicolor/512x512/apps", "/usr/share/icons/hicolor/
 # ---------------------------------------------------------------- what is inside the game files
 
 def nds_info(path):
-    """{title, subtitle, icon} from a DS game's banner."""
+    """{title, publisher, icon} from a DS game's banner."""
     with open(path, "rb") as f:
         head = f.read(0x200)
         if len(head) < 0x200:
@@ -47,7 +50,8 @@ def nds_info(path):
     lines = [l.strip() for l in text.split("\n") if l.strip()]
     if not lines:
         return {"icon": icon}
-    return {"title": lines[0], "subtitle": " ".join(lines[1:-1]) if len(lines) > 2 else None,
+    # three lines are the name split in two ("The Legend of Zelda:" / "Spirit Tracks") and the publisher
+    return {"title": " ".join(lines[:-1]) if len(lines) > 2 else lines[0],
             "publisher": lines[-1] if len(lines) > 1 else None, "icon": icon}
 
 
@@ -81,16 +85,22 @@ def n3dsx_info(path):
         return smdh_info(f.read(size))
 
 
-def sfo_title(data):
+def sfo_title(data, wanted=b"TITLE"):
     if data[:4] != b"\0PSF":
         return None
     keys, values, count = struct.unpack_from("<III", data, 8)
     for i in range(count):
         koff, fmt, length, _, voff = struct.unpack_from("<HHIII", data, 20 + i * 16)
         key = data[keys + koff:data.index(b"\0", keys + koff)]
-        if key == b"TITLE":
+        if key == wanted:
             return data[values + voff:values + voff + length].split(b"\0")[0].decode("utf-8", "replace").strip()
     return None
+
+
+def psp_serial(sfo):
+    """DISC_ID as the libretro database writes it: ULUS10041 is ULUS-10041."""
+    m = re.match(r"([A-Z]{4})(\d{5})$", sfo_title(sfo, b"DISC_ID") or "")
+    return "%s-%s" % m.groups() if m else None
 
 
 def png(data):
@@ -115,7 +125,7 @@ def pbp_info(path):
             f.seek(offs[i])
             return f.read(offs[i + 1] - offs[i])
 
-        return {"title": sfo_title(part(0)), "icon": png(part(1)) if part(1) else None,
+        return {"title": sfo_title(part(0)), "serial": psp_serial(part(0)), "icon": png(part(1)) if part(1) else None,
                 "background": png(part(4)) if part(4) else None}
 
 
@@ -158,7 +168,7 @@ def iso_info(path):
     files = iso_files(path, {"PARAM.SFO", "ICON0.PNG", "PIC1.PNG"})
     if not files:
         return None
-    return {"title": sfo_title(files.get("PARAM.SFO", b"")),
+    return {"title": sfo_title(files.get("PARAM.SFO", b"")), "serial": psp_serial(files.get("PARAM.SFO", b"")),
             "icon": png(files["ICON0.PNG"]) if "ICON0.PNG" in files else None,
             "background": png(files["PIC1.PNG"]) if "PIC1.PNG" in files else None}
 
@@ -184,6 +194,7 @@ def game_info(path):
 
 # ---------------------------------------------------------------- drawing
 
+@functools.lru_cache(maxsize=None)
 def font(size):
     for path in FONTS:
         if os.path.exists(path):
@@ -200,8 +211,10 @@ def mix(a, b, t):
     return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
+@functools.lru_cache(maxsize=16)
 def backdrop(w, h, color):
-    """The system colour as a soft diagonal light: lighter at the top left, deep at the bottom right."""
+    """The system colour as a soft diagonal light: lighter at the top left, deep at the bottom right. The result is
+    cached; callers convert it before drawing on it."""
     base = hex_rgb(color)
     light, deep = mix(base, (255, 255, 255), 0.14), mix(base, (6, 8, 12), 0.68)
     sw, sh = 48, max(2, round(48 * h / w))
@@ -269,14 +282,25 @@ _measure = ImageDraw.Draw(Image.new("L", (1, 1)))
 
 def layout(text, w, h, max_size, min_size, lines=3):
     """The largest size at which text fits w x h in at most `lines` lines: (font, lines, line step, height)."""
-    for size in range(max_size, min_size - 1, -2):
+    def fits(size):
         fnt = font(size)
         out = wrap(_measure, text, fnt, w, lines)
         step = round(size * 1.16)
-        if len(out) * step <= h and not out[-1].endswith("…") and \
-                all(_measure.textlength(line, font=fnt) <= w for line in out):
-            break
-    return fnt, out, step, len(out) * step
+        ok = len(out) * step <= h and not out[-1].endswith("…") and \
+            all(_measure.textlength(line, font=fnt) <= w for line in out)
+        return ok, (fnt, out, step, len(out) * step)
+
+    # smaller text fits at least as well, so the largest size that fits is found by halving the range
+    sizes = list(range(max_size, min_size - 1, -2))
+    lo, hi, best = 0, len(sizes) - 1, None
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        ok, lay = fits(sizes[mid])
+        if ok:
+            best, hi = lay, mid - 1
+        else:
+            lo = mid + 1
+    return best or fits(sizes[-1])[1]
 
 
 def draw_text(img, lay, x, y, w, align="center", color=(255, 255, 255), alpha=255, glow=True):
@@ -327,13 +351,23 @@ def logo_image(text, w=1280, h=400, max_size=150):
     lay = layout(text, w - 80, h - 40, max_size, 96, 1)
     if lay[1][-1].endswith("…") or _measure.textlength(lay[1][0], font=lay[0]) > w - 80:
         lay = layout(text, w - 80, h - 40, max_size, 40, 2)
-    draw_text(img, lay, 40, (h - lay[3]) // 2, w - 80)
+    draw_text(img, lay, 40, (h - lay[3]) // 2, w - 80, align="left")
     return img.crop(img.getbbox() or (0, 0, w, h))
+
+
+def logo_shade(size, strength=0.8):
+    """A mask darkest at the bottom left, where Steam puts the logo over the hero."""
+    w, h = size
+    across = Image.linear_gradient("L").rotate(-90).resize((w, h))
+    down = Image.linear_gradient("L").resize((w, h))
+    across = across.point(lambda v: min(255, int(v * 1.6)))
+    down = down.point(lambda v: min(255, max(0, int((v - 40) * 1.6))))
+    return ImageChops.multiply(across, down).point(lambda v: int(v * strength))
 
 
 def to_png(img):
     out = io.BytesIO()
-    img.convert("RGBA" if img.mode == "RGBA" else "RGB").save(out, "PNG", compress_level=6)
+    img.convert("RGBA" if img.mode == "RGBA" else "RGB").save(out, "PNG", compress_level=1)
     return out.getvalue()
 
 
@@ -451,5 +485,98 @@ def game_art(title, system_name, color, info):
     else:
         sq = backdrop(256, 256, color).convert("RGBA")
         text_block(sq, title, (16, 16, 224, 224), 64, 22, lines=4, anchor_y="middle")
+    out["icon"] = sq
+    return {k: to_png(v) for k, v in out.items()}
+
+
+# ---------------------------------------------------------------- libretro covers
+
+def upscale(img, w, h, cover=True):
+    """Scales a cover or screenshot to cover (or fit in) w x h. Small screenshots grow by a whole factor without
+    smoothing first, so their pixels stay square and sharp."""
+    scale = (max if cover else min)(w / img.width, h / img.height)
+    if img.width <= 640 and scale >= 2:
+        k = int(scale)
+        img = img.resize((img.width * k, img.height * k), Image.NEAREST)
+        scale = (max if cover else min)(w / img.width, h / img.height)
+    return img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.LANCZOS)
+
+
+def framed(img, w, h, margin, dim=0.42):
+    """The whole image inside w x h, over a blurred and darkened copy of itself filling the rest."""
+    rgb = img.convert("RGB")
+    back = ImageEnhance.Brightness(fill(rgb, w, h).filter(ImageFilter.GaussianBlur(max(w, h) / 40))).enhance(dim)
+    canvas = back.convert("RGBA")
+    mark = upscale(img.convert("RGBA"), w - 2 * margin, h - 2 * margin, cover=False)
+    return place(canvas, mark, ((w - mark.width) // 2, (h - mark.height) // 2), max(8, margin // 2))
+
+
+def opened(path):
+    try:
+        img = Image.open(path)
+        img.load()
+        return img.convert("RGBA")
+    except Exception:
+        return None
+
+
+def cover_art(title, system_name, color, info, found):
+    """{type: png} from libretro-thumbnails: box art for the portrait capsule, the title screen for the wide
+    capsule, a gameplay snap for the hero. Missing pieces fall back to the others, then to game_art."""
+    box, ttl, snap = (opened(found[k]) if found.get(k) else None for k in ("boxart", "title", "snap"))
+    if box is None and ttl is None and snap is None:
+        return game_art(title, system_name, color, info)
+    out = {}
+    # DS and 3DS captures stack both screens; the wide pictures use the top one
+    top = lambda img: img.crop((0, 0, img.width, img.height // 2)) if img is not None and img.height > img.width \
+        else img
+    wide_ttl, wide_snap = top(ttl), top(snap)
+    if box is not None:
+        # box art keeps its shape: the whole box, on a blurred fill made from it
+        out[CAPSULE] = framed(box, 600, 900, 28)
+    else:
+        shot = ttl or snap
+        cap = ImageEnhance.Brightness(fill(shot.convert("RGB"), 600, 900).filter(
+            ImageFilter.GaussianBlur(18))).enhance(0.4).convert("RGBA")
+        mark = upscale(shot, 540, 420, cover=False)
+        cap = place(cap, mark, ((600 - mark.width) // 2, 150), 16)
+        text_block(cap, info.get("title") or title, (50, 150 + mark.height + 50, 500, 900 - 150 - mark.height - 110),
+                   72, 34, lines=3)
+        label(cap, system_name, (40, 38), 26)
+        out[CAPSULE] = cap
+    shot = wide_ttl or wide_snap
+    if shot is not None:
+        if shot.width / shot.height >= 1.9:
+            out[WIDE] = fill(upscale(shot, 920, 430), 920, 430).convert("RGBA")
+        else:
+            # the screen at full height, centred; the box beside it when there is one
+            wide = ImageEnhance.Brightness(fill(shot.convert("RGB"), 920, 430).filter(
+                ImageFilter.GaussianBlur(20))).enhance(0.42).convert("RGBA")
+            mark = upscale(shot, 540 if box is not None else 780, 370, cover=False)
+            if box is not None:
+                b = upscale(box, 280, 370, cover=False)
+                x = (920 - mark.width - b.width - 40) // 2
+                wide = place(wide, mark, (x, (430 - mark.height) // 2), 12)
+                wide = place(wide, b, (x + mark.width + 40, (430 - b.height) // 2), 14)
+            else:
+                wide = place(wide, mark, ((920 - mark.width) // 2, (430 - mark.height) // 2), 12)
+            out[WIDE] = wide
+    else:
+        out[WIDE] = framed(box, 920, 430, 24)
+    hero_src = wide_snap or wide_ttl
+    if hero_src is not None:
+        # screenshots often have a frame or overscan border at the edge, which reads as a strip once enlarged
+        dx, dy = round(hero_src.width * 0.07), round(hero_src.height * 0.03)
+        hero_src = hero_src.crop((dx, dy, hero_src.width - dx, hero_src.height - dy))
+        hero = ImageEnhance.Brightness(fill(upscale(hero_src.convert("RGB"), 1920, 620), 1920, 620)).enhance(0.85)
+        out[HERO] = Image.composite(Image.new("RGB", hero.size), hero, logo_shade(hero.size))
+    else:
+        out[HERO] = ImageEnhance.Brightness(fill(box.convert("RGB"), 1920, 620).filter(
+            ImageFilter.GaussianBlur(24))).enhance(0.5)
+    out[LOGO] = logo_image(info.get("title") or title)
+    icon_src = box or ttl or snap
+    sq = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    mark = upscale(icon_src, 256, 256, cover=False)
+    sq.alpha_composite(mark, ((256 - mark.width) // 2, (256 - mark.height) // 2))
     out["icon"] = sq
     return {k: to_png(v) for k, v in out.items()}
