@@ -49,6 +49,10 @@ only alternating pairs say anything. What was tried, in pairs that alternate whi
 Xalia lets a gamepad drive the windows of Windows launchers, such as Hotline Miami's, so DuoDeck leaves it on. A game
 without a launcher window starts about 3 s sooner with `PROTON_USE_XALIA=0 %command%` as its launch options.
 
+Xalia's CPU use, from a 60 s Direct3D 9 test program (2026-11-29). In a new prefix it did not start within 75 s with
+either Proton. In the second start it used 47-72% of one core for its first 10 s with both. After that it used 0-1%
+under GE-Proton 11-14 + DuoDeck and 8-10% under Valve's Proton + DuoDeck.
+
 ## Direct3D 11 games (DXVK-Sarek)
 
 The default for Windows games is WineD3D (`PROTON_USE_WINED3D=1` in `session.conf`). It runs Direct3D 9 but not 11
