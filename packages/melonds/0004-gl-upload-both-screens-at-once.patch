@@ -1,0 +1,44 @@
+diff --git a/src/GPU_OpenGL.cpp b/src/GPU_OpenGL.cpp
+index 888f508..505dec8 100644
+--- a/src/GPU_OpenGL.cpp
++++ b/src/GPU_OpenGL.cpp
+@@ -260,10 +260,15 @@ void GLCompositor::RenderFrame(const GPU& gpu, Renderer3D& renderer) noexcept
+ 
+     if (gpu.Framebuffer[backbuf][0] && gpu.Framebuffer[backbuf][1])
+     {
+-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256*3 + 1, 192, GL_RGBA_INTEGER,
+-                        GL_UNSIGNED_BYTE, gpu.Framebuffer[backbuf][0].get());
+-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 192, 256*3 + 1, 192, GL_RGBA_INTEGER,
+-                        GL_UNSIGNED_BYTE, gpu.Framebuffer[backbuf][1].get());
++        // One upload of the whole texture: the driver replaces its storage instead of waiting for the GPU to
++        // finish reading the previous frame, and after a few frames keeps it linear, so no CPU tiling.
++        constexpr size_t screenSize = (256*3 + 1) * 192;
++        if (!CompInputStaging)
++            CompInputStaging = std::make_unique<u32[]>(screenSize * 2);
++        memcpy(&CompInputStaging[0], gpu.Framebuffer[backbuf][0].get(), screenSize * 4);
++        memcpy(&CompInputStaging[screenSize], gpu.Framebuffer[backbuf][1].get(), screenSize * 4);
++        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256*3 + 1, 192*2, GL_RGBA_INTEGER,
++                        GL_UNSIGNED_BYTE, CompInputStaging.get());
+     }
+ 
+     glActiveTexture(GL_TEXTURE1);
+diff --git a/src/GPU_OpenGL.h b/src/GPU_OpenGL.h
+index 3461ca8..a12271a 100644
+--- a/src/GPU_OpenGL.h
++++ b/src/GPU_OpenGL.h
+@@ -21,6 +21,7 @@
+ #include "OpenGLSupport.h"
+ 
+ #include <array>
++#include <memory>
+ #include <optional>
+ 
+ namespace melonDS
+@@ -64,6 +65,7 @@ private:
+     std::array<CompVertex, 2*3*2> CompVertices {};
+ 
+     GLuint CompScreenInputTex = 0;
++    std::unique_ptr<u32[]> CompInputStaging;
+     std::array<GLuint, 2> CompScreenOutputTex {};
+     std::array<GLuint, 2> CompScreenOutputFB {};
+ };

@@ -1,0 +1,75 @@
+diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
+index 706c75e..2f33610 100644
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -313,6 +313,7 @@ GLRenderer::~GLRenderer()
+ 
+ void GLRenderer::Reset(GPU& gpu)
+ {
++    TexUploadAll = true;
+     // This is where the compositor's Reset() method would be called,
+     // except there's no such method right now.
+ }
+@@ -1175,37 +1176,24 @@ void GLRenderer::RenderFrame(GPU& gpu)
+     if (unibuf) memcpy(unibuf, &ShaderConfig, sizeof(ShaderConfig));
+     glUnmapBuffer(GL_UNIFORM_BUFFER);
+ 
+-    // SUCKY!!!!!!!!!!!!!!!!!!
+-    // TODO: detect when VRAM blocks are modified!
++    // Texture VRAM goes up only when it changed, and always as a whole texture: the driver can then give the
++    // texture new storage instead of waiting for the GPU to finish the previous frame and copying the old one.
++    auto texDirty = gpu.VRAMDirty_Texture.DeriveState(gpu.VRAMMap_Texture, gpu);
++    auto texPalDirty = gpu.VRAMDirty_TexPal.DeriveState(gpu.VRAMMap_TexPal, gpu);
++    bool texChanged = gpu.MakeVRAMFlat_TextureCoherent(texDirty) || TexUploadAll;
++    bool texPalChanged = gpu.MakeVRAMFlat_TexPalCoherent(texPalDirty) || TexUploadAll;
++    TexUploadAll = false;
++
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, TexMemID);
+-    for (int i = 0; i < 4; i++)
+-    {
+-        u32 mask = gpu.VRAMMap_Texture[i];
+-        u8* vram;
+-        if (!mask) continue;
+-        else if (mask & (1<<0)) vram = gpu.VRAM_A;
+-        else if (mask & (1<<1)) vram = gpu.VRAM_B;
+-        else if (mask & (1<<2)) vram = gpu.VRAM_C;
+-        else if (mask & (1<<3)) vram = gpu.VRAM_D;
+-
+-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, i*128, 1024, 128, GL_RED_INTEGER, GL_UNSIGNED_BYTE, vram);
+-    }
++    if (texChanged)
++        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1024, 512, GL_RED_INTEGER, GL_UNSIGNED_BYTE, gpu.VRAMFlat_Texture);
+ 
++    // the palette texture holds the first 96K of the 128K palette space, as six 16K slots
+     glActiveTexture(GL_TEXTURE1);
+     glBindTexture(GL_TEXTURE_2D, TexPalMemID);
+-    for (int i = 0; i < 6; i++)
+-    {
+-        // 6 x 16K chunks
+-        u32 mask = gpu.VRAMMap_TexPal[i];
+-        u8* vram;
+-        if (!mask) continue;
+-        else if (mask & (1<<4)) vram = &gpu.VRAM_E[(i&3)*0x4000];
+-        else if (mask & (1<<5)) vram = gpu.VRAM_F;
+-        else if (mask & (1<<6)) vram = gpu.VRAM_G;
+-
+-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, i*8, 1024, 8, GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, vram);
+-    }
++    if (texPalChanged)
++        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1024, 48, GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, gpu.VRAMFlat_TexPal);
+ 
+     glDisable(GL_SCISSOR_TEST);
+     glEnable(GL_DEPTH_TEST);
+diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
+index b780522..8d0d103 100644
+--- a/src/GPU3D_OpenGL.h
++++ b/src/GPU3D_OpenGL.h
+@@ -149,6 +149,7 @@ private:
+ 
+     GLuint TexMemID {};
+     GLuint TexPalMemID {};
++    bool TexUploadAll = true;
+ 
+     int ScaleFactor {};
+     bool BetterPolygons {};

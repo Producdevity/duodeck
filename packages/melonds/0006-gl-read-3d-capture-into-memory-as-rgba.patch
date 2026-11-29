@@ -1,0 +1,55 @@
+--- a/src/GPU3D_OpenGL.cpp	2026-11-29 05:35:18
++++ b/src/GPU3D_OpenGL.cpp	2026-11-29 05:34:55
+@@ -1291,9 +1291,11 @@
+     glDrawBuffer(GL_COLOR_ATTACHMENT0);
+     glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, 256, 192, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+ 
+-    glBindBuffer(GL_PIXEL_PACK_BUFFER, PixelbufferID);
++    // Read straight into memory in the texture's own RGBA order. Mesa on Panfrost does not read into a pixel buffer on
++    // the GPU: it waits for the frame either way, converts BGRA on the CPU and leaves a second copy out of the buffer.
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, DownscaleFramebuffer);
+-    glReadPixels(0, 0, 256, 192, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
++    glReadPixels(0, 0, 256, 192, GL_RGBA, GL_UNSIGNED_BYTE, CaptureBuffer);
+ }
+ 
+ void GLRenderer::Blit(const GPU& gpu)
+@@ -1310,21 +1312,17 @@
+ {
+     int stride = 256;
+ 
+-    if (line == 0)
+-    {
+-        glBindBuffer(GL_PIXEL_PACK_BUFFER, PixelbufferID);
+-        u8* data = (u8*)glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+-        if (data) memcpy(&Framebuffer[stride*0], data, 4*stride*192);
+-        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+-    }
+-
++    u64* src = (u64*)&CaptureBuffer[stride * line];
+     u64* ptr = (u64*)&Framebuffer[stride * line];
+     for (int i = 0; i < stride; i+=2)
+     {
+-        u64 rgb = *ptr & 0x00FCFCFC00FCFCFC;
+-        u64 a = *ptr & 0xF8000000F8000000;
++        u64 c = *src++;
++        u64 r = (c & 0x000000FC000000FC) << 16;
++        u64 g = c & 0x0000FC000000FC00;
++        u64 b = (c >> 16) & 0x000000FC000000FC;
++        u64 a = c & 0xF8000000F8000000;
+ 
+-        *ptr++ = (rgb >> 2) | (a >> 3);
++        *ptr++ = ((r | g | b) >> 2) | (a >> 3);
+     }
+ 
+     return &Framebuffer[stride * line];
+--- a/src/GPU3D_OpenGL.h	2026-11-29 05:34:42
++++ b/src/GPU3D_OpenGL.h	2026-11-29 05:34:55
+@@ -160,6 +160,7 @@
+     GLuint PixelbufferID {};
+ 
+     GLuint MainFramebuffer {}, DownscaleFramebuffer {};
++    u32 CaptureBuffer[256*192] {};
+     u32 Framebuffer[256*192] {};
+ };
+ }

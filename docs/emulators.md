@@ -78,10 +78,13 @@ with `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, which makes Mesa offer its Vulkan dr
 does on the same chip family. The settings DuoDeck writes for a first start follow ROCKNIX's: native resolution,
 SPIR-V shaders compiled in the background, the shader JIT off.
 
-melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screens with OpenGL. It asks for OpenGL
-3.2 and Panfrost offers 3.1, which has everything melonDS uses, so DuoDeck starts it with
-`MESA_GL_VERSION_OVERRIDE=3.2`. If melonDS cannot get its OpenGL context it switches itself to its CPU renderer and
-saves that in its settings; `duodeck-emulators reset-settings melonds` sets OpenGL again.
+melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screens with OpenGL. It asks for OpenGL 3.2
+and Panfrost offers 3.1, which has everything melonDS uses, so DuoDeck starts it with `MESA_GL_VERSION_OVERRIDE=3.2`.
+DuoDeck builds melonDS from its release source with a few patches (`packages/melonds`): texture memory goes to the GPU
+only when it changed, both screens go up in one upload, the 3D frame a game captures is read back in the GPU's own
+pixel order, and debug messages from the emulated console stay out of the log. Upstream melonDS switches itself to its
+CPU renderer for good when it cannot get an OpenGL context; DuoDeck's build shows an error and quits instead, and the
+first start after an update moves settings left on the CPU renderer back to OpenGL.
 
 The PlayStation runs in SwanStation, which draws on the GPU (OpenGL, twice the PlayStation's resolution), when a
 PlayStation BIOS is in `~/Emulation/bios` (for example `scph5501.bin`). Without one, and for CloneCD (`.ccd`) images,
@@ -125,16 +128,17 @@ duodeck-emulators use melonds builtin   # back to the build DuoDeck shipped
 duodeck-emulators config auto_update.melonds on
 ```
 
-- Releases come from the emulator's official GitHub releases (melonDS, PPSSPP, GBA DS). A release without a
+- Releases come from the emulator's official GitHub releases (PPSSPP, GBA DS). A release without a
   published sha256 is refused. GBA DS's own update check is off; DuoDeck installs its releases. RetroArch and its cores come with DuoDeck's system packages and update with DuoDeck.
-- Azahar and Dolphin have no Linux arm64 releases, so installing one of them builds it from the project's own
-  source on the device. Azahar uses the source archive attached to its GitHub release, checked against its
-  sha256 that GitHub publishes for it. Dolphin uses a release tag from its git repository; the clone must check
+- Azahar, melonDS and Dolphin are built from the project's own source on the device: Azahar and Dolphin have no
+  Linux arm64 releases, and DuoDeck's melonDS carries patches. A DuoDeck patch that a newer melonDS no longer
+  needs, or that no longer fits, is left out; the build's `build.json` lists which went in. Azahar uses the source archive attached to its GitHub release, checked against its
+  sha256 that GitHub publishes for it. melonDS and Dolphin use a release tag from their git repository; the clone must check
   out the commit pinned in DuoDeck's catalogue, or for a newer tag the commit GitHub reports for that tag.
 - The update timer never starts a source build. It reports the newer version, and the build starts when you
   install it.
 - A source build needs the compiler and build tools. They are not in the image. Install them once as root:
-  `duodeck-emulators build-tools azahar` (or `dolphin`).
+  `duodeck-emulators build-tools azahar` (or `melonds`, `dolphin`).
 - A source build runs at the lowest CPU and disk priority, one compile job at a time unless
   `duodeck-emulators config build_jobs N` says otherwise, and is the first process the kernel stops if memory
   runs out. If it is interrupted, running the same install again continues where it stopped. The build is

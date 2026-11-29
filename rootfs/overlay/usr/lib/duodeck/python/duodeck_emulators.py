@@ -779,6 +779,27 @@ def fetch_source(entry, work, progress, file=None):
     return src
 
 
+def apply_patches(src, folder, work, log):
+    """DuoDeck's patches for this emulator, in name order. A patch that does not apply to this release, because
+    upstream took it or the code moved, is left out; build.json lists both."""
+    if not folder or not os.path.isdir(folder):
+        return None
+    done = os.path.join(work, "patched.json")
+    result = read_json(done)
+    if result:
+        return result
+    result = {"applied": [], "skipped": []}
+    for name in sorted(n for n in os.listdir(folder) if n.endswith(".patch")):
+        cmd = ["patch", "-p1", "-N", "-s", "-d", src, "-i", os.path.join(folder, name)]
+        if subprocess.run(cmd + ["--dry-run"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            result["skipped"].append(name)
+            continue
+        run_logged(cmd, log)
+        result["applied"].append(name)
+    write_json(done, result)
+    return result
+
+
 def build_install(emu, entry, progress, file=None):
     """Builds a release from source on this device, tests it and makes it current. The work tree under
     build/ survives an interruption so the next run continues where this one stopped."""
@@ -799,6 +820,7 @@ def build_install(emu, entry, progress, file=None):
         log = os.path.join(work, "build.log")
         started = time.time()
         src = fetch_source(dict(entry, skip_submodules=spec.get("skip_submodules")), work, progress, file)
+        patches = apply_patches(src, spec.get("patches"), work, log)
         build = os.path.join(work, "build")
         env = clean_env({"LC_ALL": "C"})
         if not os.path.isfile(os.path.join(build, "build.ninja")):
@@ -822,7 +844,7 @@ def build_install(emu, entry, progress, file=None):
                     "source": entry["source"], "name": entry["name"], "sha256": entry.get("sha256"),
                     "commit": entry.get("commit"), "installed": time.time(), "url": entry.get("url"),
                     "smoke": smoke_out, "built_here": True, "build_seconds": round(time.time() - started),
-                    "size": tree_size(staging)}
+                    "size": tree_size(staging), "patches": patches}
             write_json(os.path.join(staging, "build.json"), info)
             remove_tree(target)
             os.rename(staging, target)
@@ -1222,6 +1244,48 @@ def seed(emu, reset=False):
     return done
 
 
+def toml_set(text, section, key, value):
+    """Sets key = value in [section] of a flat TOML file (one key per line), adding the key or the section if
+    missing. Every other line is kept as it is."""
+    lines = text.split("\n")
+    head = "[%s]" % section
+    start = next((i for i, l in enumerate(lines) if l.strip() == head), None)
+    if start is None:
+        while lines and lines[-1] == "":
+            lines.pop()
+        return "\n".join(lines + ["", head, "%s = %s" % (key, value), ""])
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+    for i in range(start + 1, end):
+        if re.match(r"\s*%s\s*=" % re.escape(key), lines[i]):
+            lines[i] = "%s = %s" % (key, value)
+            return "\n".join(lines)
+    lines.insert(start + 1, "%s = %s" % (key, value))
+    return "\n".join(lines)
+
+
+def migrate(emu):
+    """One-time changes to a user's existing settings that DuoDeck's own settings have moved past."""
+    if emu != "melonds":
+        return
+    # melonDS 1.1 switched itself to its CPU renderer for good when it could not get an OpenGL context, and
+    # DuoDeck's settings before the GPU renderer used it too. The user's other settings stay.
+    path = os.path.join(HOME, ".config/melonDS/melonDS.toml")
+    stamp = os.path.join(HOME, ".config/melonDS/.duodeck-gpu-renderer")
+    if os.path.exists(stamp) or not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    new = toml_set(toml_set(text, "3D", "Renderer", "1"), "Screen", "UseGL", "true")
+    if not re.search(r"^\[3D\.GL\]\s*$(?:\n(?!\[).*)*\n\s*ScaleFactor\s*=", new, re.M):
+        new = toml_set(new, "3D.GL", "ScaleFactor", "2")
+    if new != text:
+        shutil.copy2(path, path + ".bak")
+        with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(path + ".duodeck-tmp", path)
+    open(stamp, "w").close()
+
+
 def reset_settings(emu):
     emulator(emu)
     if running(emu):
@@ -1323,6 +1387,7 @@ def command(emu, game=None):
 
 def exec_emulator(emu, game=None):
     seed(emu)
+    migrate(emu)
     argv, env = command(emu, game)
     os.environ.pop("LD_PRELOAD", None)
     os.environ.pop("LD_LIBRARY_PATH", None)

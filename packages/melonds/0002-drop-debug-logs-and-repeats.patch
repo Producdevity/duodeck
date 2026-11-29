@@ -1,0 +1,32 @@
+diff --git a/src/frontend/qt_sdl/Platform.cpp b/src/frontend/qt_sdl/Platform.cpp
+index 6ad06e5..994a3e2 100644
+--- a/src/frontend/qt_sdl/Platform.cpp
++++ b/src/frontend/qt_sdl/Platform.cpp
+@@ -312,6 +312,27 @@ void Log(LogLevel level, const char* fmt, ...)
+     if (fmt == nullptr)
+         return;
+ 
++    // A crashed guest can hit the same unmapped-IO or bad-PC message millions of
++    // times per minute; the console output ends up in a log file on disk.
++    static const bool debugLog = getenv("MELONDS_DEBUG_LOG") != nullptr;
++    if (level == LogLevel::Debug && !debugLog)
++        return;
++
++    thread_local const char* lastFmt = nullptr;
++    thread_local u64 repeats = 0;
++    if (fmt == lastFmt)
++    {
++        if (++repeats > 20)
++            return;
++    }
++    else
++    {
++        if (repeats > 20)
++            printf("(last message repeated %llu more times)\n", (unsigned long long)(repeats - 20));
++        lastFmt = fmt;
++        repeats = 0;
++    }
++
+     va_list args;
+     va_start(args, fmt);
+     vprintf(fmt, args);

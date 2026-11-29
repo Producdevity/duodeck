@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests duodeck-emulators, duodeck-emu and duodeck-ports-sync in an Arch Linux ARM container on an arm64 host:
-# the image install of the pinned melonDS, installing, switching, rolling back and removing a downloaded build, and
+# the packaged emulators, installing, switching, rolling back and removing a downloaded build, and
 # Steam's files after a library sync from a fixture Steam account and generated game files. Needs network access
 # (GitHub). ART_OUT=DIR also keeps the generated artwork there.
 set -eu

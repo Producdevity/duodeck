@@ -1,0 +1,53 @@
+# melonDS (Nintendo DS) built from the project's release source, with DuoDeck's patches.
+pkgname=melonds
+pkgver=1.1
+pkgrel=1
+pkgdesc='Nintendo DS emulator (melonDS), built for DuoDeck'
+arch=(aarch64)
+url='https://melonds.kuribo64.net'
+license=(GPL-3.0-or-later)
+depends=(qt6-base qt6-multimedia qt6-svg sdl2-compat libarchive enet zstd faad2 libpcap wayland libglvnd hicolor-icon-theme)
+makedepends=(cmake ninja extra-cmake-modules)
+options=(!lto !debug)
+source=("melonDS-$pkgver.tar.gz::https://github.com/melonDS-emu/melonDS/archive/refs/tags/$pkgver.tar.gz"
+        0001-gl-upload-only-changed-texture-vram.patch
+        0002-drop-debug-logs-and-repeats.patch
+        0003-no-silent-software-renderer-fallback.patch
+        0004-gl-upload-both-screens-at-once.patch
+        0005-gl-start-3d-render-and-readback-right-away.patch
+        0006-gl-read-3d-capture-into-memory-as-rgba.patch)
+sha256sums=('61e339bcb18a68a17485973637d972ea628c5624d7e6b8adf6870f895d5e26fd'
+            'a6c004e5d12c5e02569b58cdc461c92269559e25cb7cc7f19e3e27cd7a28880e'
+            '1984e7488822f6a55881de3170fbeaf3b65c86699c46f863fb530ba3e3634771'
+            '8d134308f67009b84f8cedad3fb645257760b5efd1b372ca9af903b39c282f1a'
+            'ed9e034317da5623573b11b2b205ce210b78d2349ede6fd6ef68ab30187eca48'
+            '1f3b5a48cf04701e841bc4c7304fe5f2cfaea8aafe9415a809f6a706d25a80d6'
+            'a3863b05abdc7750b1f1ce03e04f2fce167bd2053e8c7c89d094e49f6a468f0c')
+
+prepare() {
+  cd melonDS-$pkgver
+  for p in "$srcdir"/*.patch; do
+    [ -e "$p" ] || continue
+    patch -Np1 -i "$p"
+  done
+  # profiling builds keep the symbols (melonDS links its release builds with -s)
+  [ -z "${DUODECK_SYMBOLS:-}" ] || sed -i 's/ -s")/")/' CMakeLists.txt
+}
+
+build() {
+  # The emulation thread is CPU-bound on the Cortex-A55: tune for it, without Arch's default bounds assertions,
+  # fortify, stack protector and frame pointers, which cost it frames
+  CFLAGS="-O2 -mcpu=cortex-a55 -pipe -fno-plt -fexceptions"
+  CXXFLAGS="$CFLAGS"
+  cmake -S melonDS-$pkgver -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DENABLE_GDBSTUB=OFF -DPORTABLE=OFF
+  # Docker on a laptop has about 8 GB; more parallel compilers run out of memory
+  cmake --build build -j 6
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  # duodeck-emulators applies them to a newer melonDS it builds on the device
+  install -Dm644 "$srcdir"/*.patch -t "$pkgdir/usr/share/duodeck/emulators/patches/melonds"
+}

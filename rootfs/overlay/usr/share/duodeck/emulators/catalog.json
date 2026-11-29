@@ -14,24 +14,45 @@
   "melonds": {
    "name": "melonDS",
    "tagline": "Nintendo DS",
-   "description": "Nintendo DS, top screen on the main display and the touch screen on the bottom one.",
-   "icon": "usr/share/icons/hicolor/256x256/apps/net.kuribo64.melonDS.png",
+   "description": "Nintendo DS, top screen on the main display and the touch screen on the bottom one. Built from melonDS's release source with DuoDeck's patches.",
+   "icon": "/usr/share/icons/hicolor/256x256/apps/net.kuribo64.melonDS.png",
    "color": "#7a1d2b",
-   "builtin": {"path": "/usr/lib/duodeck/emulators/melonds"},
-   "exe": "AppRun",
+   "builtin": {"package": "melonds", "exe": "/usr/bin/melonDS"},
+   "exe": "bin/melonDS",
    "process": ["melonDS"],
-   "smoke": {"libraries": ["usr/bin/melonDS", "usr/plugins/platforms/libqxcb.so"]},
+   "smoke": {"libraries": ["bin/melonDS"]},
+   "build": {
+    "packages": [
+     "qt6-base",
+     "qt6-multimedia",
+     "qt6-svg",
+     "sdl2-compat",
+     "libarchive",
+     "enet",
+     "zstd",
+     "faad2",
+     "libpcap",
+     "wayland",
+     "extra-cmake-modules",
+     "patch"
+    ],
+    "cmake": [
+     "-DENABLE_GDBSTUB=OFF",
+     "-DPORTABLE=OFF"
+    ],
+    "patches": "/usr/share/duodeck/emulators/patches/melonds",
+    "mem_per_job_mb": 900,
+    "disk_mb": 1024
+   },
    "sources": [
     {
-     "id": "melonds",
+     "id": "melonds-source",
      "name": "melonDS",
-     "type": "github",
+     "type": "git-tag",
      "repo": "melonDS-emu/melonDS",
-     "asset": "^melonDS-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-appimage-aarch64\\.zip$",
-     "format": "zip-appimage",
+     "tag": "^([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)$",
      "min": "1.1",
-     "sha256": {"1.1": "c537ae018d6dcedfe9da0317a1d5c0163e69201e23abfa163fa2a63e437ace09"},
-     "image": "1.1"
+     "commits": {"1.1": "b86390e4428bf38ce4c1ce0e9ca446d6d25955e8"}
     }
    ]
   },

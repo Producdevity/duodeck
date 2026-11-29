@@ -30,8 +30,9 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
 # performance overlay, Mesa with Panfrost's buffer fix and without software rasterisers (packages/mesa), Mesa without
 # LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom screen's trackpads
-# (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), and the
-# PlayStation and Sega libretro cores from upstream, which Arch Linux ARM ships years or months behind.
+# (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), melonDS (DS)
+# with DuoDeck's patches, and the PlayStation and Sega libretro cores from upstream, which Arch Linux ARM ships years
+# or months behind or not at all.
 # A repository update must not replace the patched gamescope or InputPlumber.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
@@ -54,8 +55,6 @@ COPY --from=tools /duodeck-screenshot /usr/local/bin/
 COPY --from=tools /duodeck-screenshot.debian.tsv /usr/share/duodeck/
 COPY --from=tools /duodeck-sdl-second-display.so /usr/lib/duodeck/
 COPY --from=tools /steam-devtools-pipe.so /usr/lib/duodeck/
-# melonDS has no Arch Linux ARM package: its official release, pinned with its sha256 in the emulator catalogue
-RUN duodeck-emulators install --system melonds image
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \

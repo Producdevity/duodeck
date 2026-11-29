@@ -52,14 +52,16 @@ def install_overlay():
         pwd.getpwnam("steam")
     except KeyError:
         subprocess.run(["useradd", "-m", "steam"], check=True)
-    # RetroArch as pacman would install it, without pulling its dependencies into the test image
-    db = "/var/lib/pacman/local/retroarch-1.22.2-1"
-    os.makedirs(db, exist_ok=True)
-    with open(db + "/desc", "w") as f:
-        f.write("%NAME%\nretroarch\n\n%VERSION%\n1.22.2-1\n\n")
-    with open("/usr/bin/retroarch", "w") as f:
-        f.write("#!/bin/sh\nexit 0\n")
-    os.chmod("/usr/bin/retroarch", 0o755)
+    # RetroArch, melonDS and PPSSPP as pacman would install them, without pulling their dependencies into the image
+    for name, version, exe in [("retroarch", "1.22.2-1", "/usr/bin/retroarch"), ("melonds", "1.1-1", "/usr/bin/melonDS"),
+                               ("ppsspp", "1.19.3-1", "/usr/bin/PPSSPPSDL")]:
+        db = "/var/lib/pacman/local/%s-%s" % (name, version)
+        os.makedirs(db, exist_ok=True)
+        with open(db + "/desc", "w") as f:
+            f.write("%%NAME%%\n%s\n\n%%VERSION%%\n%s\n\n" % (name, version))
+        with open(exe, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(exe, 0o755)
     os.makedirs("/usr/lib/libretro", exist_ok=True)
     open("/usr/lib/libretro/mgba_libretro.so", "w").close()
 
@@ -150,34 +152,31 @@ def steam_state():
 def main():
     install_overlay()
 
-    # image build: the pinned melonDS, unpacked, no user involved
-    sh("/usr/local/bin/duodeck-emulators", "install", "--system", "melonds", "image")
-    info = json.load(open("/usr/lib/duodeck/emulators/melonds/build.json"))
-    check(info["version"] == "1.1" and os.access("/usr/lib/duodeck/emulators/melonds/1.1/AppRun", os.X_OK),
-          "image install of melonDS 1.1 unpacked to /usr/lib/duodeck/emulators/melonds/1.1")
     # the user's view of the image builds
     ov = jcall("overview")
     by = {e["emulator"]: e for e in ov["emulators"]}
     check(by["melonds"]["current"] == "builtin" and by["melonds"]["builtin"]["upstream_version"] == "1.1",
-          "overview: melonDS uses the built-in 1.1")
-    check(by["retroarch"]["current"] == "builtin", "overview: RetroArch from its package")
-    check(by["ppsspp"]["current"] is None and by["azahar"]["current"] is None, "overview: PPSSPP and Azahar not installed")
-    check((by["melonds"].get("latest") or {}).get("version") == "1.1" and not by["melonds"]["latest"]["newer"],
-          "overview: newest melonDS release is 1.1 and is not newer than the built-in one")
+          "overview: melonDS uses its 1.1 package")
+    check(by["retroarch"]["current"] == "builtin" and by["ppsspp"]["current"] == "builtin",
+          "overview: RetroArch and PPSSPP from their packages")
+    check(by["azahar"]["current"] is None, "overview: Azahar not installed")
+    check((by["melonds"].get("latest") or {}).get("version") == "1.1" and not by["melonds"]["latest"]["newer"]
+          and by["melonds"]["builds_from_source"], "overview: newest melonDS release is 1.1, built from source, not newer")
 
     # a downloaded build, switching, rollback, removal
-    res = jcall("install", "melonds", "1.1")
-    check(res["current"] == "1.1" and res["previous"] == "builtin", "install melonds 1.1 into the store, builtin kept as rollback")
-    check(os.access(HOME + "/.local/share/duodeck/emulators/melonds/1.1/app/AppRun", os.X_OK), "store build unpacked")
-    check(pwd.getpwuid(os.stat(HOME + "/.local/share/duodeck/emulators/melonds/1.1").st_uid).pw_name == "steam",
-          "store files belong to steam")
-    res = jcall("rollback", "melonds")
-    check(res["current"] == "builtin" and res["previous"] == "1.1", "rollback returns to the built-in build")
-    rc, out = sh("/usr/local/bin/duodeck-emulators", "--json", "remove", "melonds", "builtin", user="steam", ok=(1,))
+    res = jcall("install", "ppsspp", "stable")
+    version = res["current"]
+    check(version not in (None, "builtin") and res["previous"] == "builtin",
+          "install PPSSPP into the store, builtin kept as rollback")
+    store = HOME + "/.local/share/duodeck/emulators/ppsspp/" + version
+    check(os.access(store + "/app/AppRun", os.X_OK), "store build unpacked")
+    check(pwd.getpwuid(os.stat(store).st_uid).pw_name == "steam", "store files belong to steam")
+    res = jcall("rollback", "ppsspp")
+    check(res["current"] == "builtin" and res["previous"] == version, "rollback returns to the built-in build")
+    rc, out = sh("/usr/local/bin/duodeck-emulators", "--json", "remove", "ppsspp", "builtin", user="steam", ok=(1,))
     check(json.loads(out)["error"]["code"] == "builtin", "the built-in build cannot be removed")
-    res = jcall("remove", "melonds", "1.1")
-    check(res["current"] == "builtin" and not os.path.exists(HOME + "/.local/share/duodeck/emulators/melonds/1.1"),
-          "remove the downloaded build")
+    res = jcall("remove", "ppsspp", version)
+    check(res["current"] == "builtin" and not os.path.exists(store), "remove the downloaded build")
     rc, out = sh("/usr/local/bin/duodeck-emulators", "--json", "install", "ppsspp", "9.9", user="steam", ok=(1,))
     check(json.loads(out)["error"]["code"] == "not_available", "unknown release is refused")
     res = jcall("config", "auto_update.melonds", "on")
@@ -199,16 +198,16 @@ def main():
     rc, out = sh("/usr/local/bin/duodeck-ports-sync", user="steam")
     print(out)
     shortcuts, collections = steam_state()
-    check({"melonDS", "RetroArch", "PortMaster", "Test Game", "Second", "Blind Jump"} <= set(shortcuts),
-          "shortcuts for emulators, PortMaster and games")
-    check("Hex" not in shortcuts and "Ocean Pop" not in shortcuts and "notes" not in shortcuts,
+    check({"melonDS", "RetroArch", "PPSSPP", "PortMaster", "Test Game", "Second", "Blind Jump", "Ocean Pop"}
+          <= set(shortcuts), "shortcuts for emulators, PortMaster and games")
+    check("Hex" not in shortcuts and "notes" not in shortcuts,
           "no shortcuts for games whose emulator is missing or for other files")
     check(shortcuts["Test Game"]["exe"] == "/usr/local/bin/duodeck-emu" and
           shortcuts["Test Game"]["args"] == 'play "%s/nds/Test Game (Europe).nds"' % ROMS, "game shortcut runs duodeck-emu play")
     check(shortcuts["melonDS"]["args"] == "open melonds", "emulator shortcut runs duodeck-emu open")
-    check(sorted(collections) == sorted(["Emulators", "Game Boy Advance", "Nintendo DS", "PortMaster"]),
-          "collections: Emulators, one per system with games, PortMaster")
-    check(len(collections["Nintendo DS"]) == 2 and len(collections["Emulators"]) == 2, "collection members")
+    check(sorted(collections) == sorted(["Emulators", "Game Boy Advance", "Nintendo DS", "PlayStation Portable",
+                                         "PortMaster"]), "collections: Emulators, one per system with games, PortMaster")
+    check(len(collections["Nintendo DS"]) == 2 and len(collections["Emulators"]) == 3, "collection members")
     sh("/usr/local/bin/duodeck-ports-sync", "--art", user="steam")
     grid = CFG + "/grid"
     for name in ("melonDS", "Test Game", "Blind Jump"):
@@ -218,7 +217,6 @@ def main():
     rc, _ = sh("/usr/local/bin/duodeck-ports-sync", "--check", user="steam", ok=(0, 1))
     check(rc == 0, "a second sync has nothing to do")
 
-    # install PPSSPP's state by hand: a game appears once its emulator is there
     os.remove(ROMS + "/nds/Second.nds")
     rc, _ = sh("/usr/local/bin/duodeck-ports-sync", "--check", user="steam", ok=(0, 1))
     check(rc == 1, "a removed game is noticed")
@@ -228,7 +226,7 @@ def main():
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/gba/Blind Jump.gba", user="steam")
     check("-L /usr/lib/libretro/mgba_libretro.so" in out and "--fullscreen" in out, "GBA plays in RetroArch with mGBA")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/nds/Test Game (Europe).nds", user="steam")
-    check("/usr/lib/duodeck/emulators/melonds/1.1/AppRun" in out and " -f " in out, "DS game plays in melonDS")
+    check("/usr/bin/melonDS -f " in out, "DS game plays in melonDS")
 
     if os.path.isdir("/art"):
         for name, s in shortcuts.items():
