@@ -61,6 +61,8 @@ written a minute after boot, shows why.
 - `rootfs/`: the Arch Linux ARM userspace and the files added to it.
 - `fex-rootfs/`: the x86 userspace that Steam's FEX tool runs x86 games in, made from pinned Arch Linux packages.
 - `packages/`: packages DuoDeck builds itself.
+- `components/`: builds of the FEX and Mesa parts a game can use instead of the stock ones;
+  [Components](docs/components.md) explains picking Direct3D layers, FEX, Mesa and Proton per game.
 
 ## Credits
 
