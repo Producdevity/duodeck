@@ -596,7 +596,7 @@ docker run --rm --platform linux/arm64 --memory 2g -e ESTIMATE="$estimate" -e PI
       libc6-dev $(dpkg-query -W -f "\${Package}\n" "libgcc-*-dev") linux-libc-dev >/out/versions.tsv
   fi
   read -r _ _ src ver </out/versions.tsv
-  apt-cache showsrc "$src" | grep -qx "Version: $ver" ||
+  apt-cache showsrc "$src" | grep -x "Version: $ver" >/dev/null ||
     { echo "Debian no longer has $src $ver; build the image again so it links the current one" >&2; exit 1; }
   if [ "$ESTIMATE" = 1 ]; then
     apt-get source -qq --print-uris "$src=$ver" >/out/uris
