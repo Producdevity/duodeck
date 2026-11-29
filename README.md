@@ -31,7 +31,10 @@ describe those parts.
 
 ## Install
 
-No image is published yet. The first alpha release comes with an install guide.
+[Installing DuoDeck](docs/install.md) explains how to write the image to a microSD card and set up Wi-Fi and Steam on
+the handheld. No image is published yet: the first one comes on the
+[releases page](https://github.com/Producdevity/duodeck/releases) once a freshly written card has passed that guide
+from start to finish.
 
 ## Build
 

@@ -7,6 +7,11 @@ set -a
 set +a
 root=$HOME/.local/share/Steam
 log=$HOME/steam-run.log
+# First start: the setup screen gets the handheld online and installs Steam. Without LÖVE, or if it fails, the same
+# happens without a screen once there is a network (wifi.txt or Ethernet).
+if [ ! -x "$root/steamrtarm64/steam" ] && [ -x /usr/bin/love ]; then
+  (unset LD_LIBRARY_PATH LD_PRELOAD; SDL_VIDEODRIVER=x11 exec /usr/bin/love /usr/share/duodeck/setup) >>"$log" 2>&1
+fi
 if [ ! -x "$root/steamrtarm64/steam" ]; then
   until curl -fsI --max-time 10 https://client-update.steamstatic.com/ -o /dev/null || [ $? = 22 ]; do sleep 5; done
   /usr/local/bin/duodeck-steam-install >>"$log" 2>&1 || exit 1

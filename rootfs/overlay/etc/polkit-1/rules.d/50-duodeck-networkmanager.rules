@@ -1,0 +1,5 @@
+// Steam's Settings > Internet connects to networks through NetworkManager as the steam user, as on SteamOS.
+polkit.addRule(function(action, subject) {
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") == 0 && subject.user == "steam" && subject.local && subject.active)
+    return polkit.Result.YES;
+});

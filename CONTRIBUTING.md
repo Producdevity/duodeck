@@ -25,6 +25,9 @@ request and ask; that is a good way to start.
 - Build the image with `tools/build-image.sh` and boot it on the device, or say what you couldn't
   test.
 - `tools/test-emulators.sh` checks the emulator and Steam library tools in a container.
+- `lua tools/test-setup.lua` checks the first-start setup screen's parsers without LÖVE.
+
+[Making a release](docs/release.md) lists the steps and checks for a release image.
 
 ## Game data
 
