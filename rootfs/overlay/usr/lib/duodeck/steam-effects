@@ -5,8 +5,9 @@ session.conf).
 
 steam-shims/taskset starts this next to steamwebhelper, which gets --remote-debugging-pipe with fd 3 on <fifo-dir>/in
 and fd 4 on <fifo-dir>/out. This writes DevTools commands to in and reads replies from out, then removes the
-directory. No port is opened. Each Steam UI window (page targets on about:blank, never web pages) gets a style
-element built from the window's own stylesheets and rebuilt when Steam adds styles. <options> is a comma list:
+directory. No port is opened; root reaches the same pipe through a Unix socket (Relay below). Each Steam UI window
+(page targets on about:blank, never web pages) gets a style element built from the window's own stylesheets and
+rebuilt when Steam adds styles. <options> is a comma list:
   anim      decorative animations that run 10 s or longer stop (the home screen's slow hero zoom, the focus pulse);
             Steam otherwise draws 20 frames per s for about 50 s after every move on the home screen
   backdrop  background blurs (backdrop-filter) go; the panel behind gets a more opaque background instead
@@ -15,8 +16,12 @@ element built from the window's own stylesheets and rebuilt when Steam adds styl
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import json
 import os
+import queue
 import shutil
+import socket
+import struct
 import sys
+import threading
 
 PAGE_JS = r"""
 (() => {
@@ -102,14 +107,24 @@ class Pipe:
         shutil.rmtree(fifo, ignore_errors=True)
         self.buf = b""
         self.next = 0
+        self.lock = threading.Lock()
+
+    def new_id(self):
+        with self.lock:
+            self.next += 1
+            return self.next
+
+    def write(self, msg):
+        data = json.dumps(msg).encode() + b"\0"
+        with self.lock:
+            self.out.write(data)
 
     def send(self, method, session=None, **params):
-        self.next += 1
-        msg = {"id": self.next, "method": method, "params": params}
+        msg = {"id": self.new_id(), "method": method, "params": params}
         if session:
             msg["sessionId"] = session
-        self.out.write(json.dumps(msg).encode() + b"\0")
-        return self.next
+        self.write(msg)
+        return msg["id"]
 
     def messages(self):
         while True:
@@ -125,7 +140,196 @@ class Pipe:
                 pass
 
 
-def run(pipe, js):
+class Client:
+    """One connection to the relay socket. Replies and events are queued and written by a thread of their own, so a
+    client that stops reading never holds up the pipe; one that falls 4096 messages behind is dropped."""
+
+    def __init__(self, relay, conn):
+        self.relay, self.conn = relay, conn
+        self.queue = queue.Queue(maxsize=4096)
+        self.sessions = set()
+        self.discover = False
+        self.closed = False
+        threading.Thread(target=self.reader, daemon=True).start()
+        threading.Thread(target=self.writer, daemon=True).start()
+
+    def put(self, msg):
+        try:
+            self.queue.put_nowait(json.dumps(msg).encode() + b"\0")
+        except queue.Full:
+            self.close()
+
+    def writer(self):
+        while True:
+            data = self.queue.get()
+            if data is None:
+                return
+            try:
+                self.conn.sendall(data)
+            except OSError:
+                self.close()
+                return
+
+    def reader(self):
+        buf = b""
+        try:
+            while not self.closed:
+                data = self.conn.recv(1 << 16)
+                if not data:
+                    break
+                buf += data
+                while b"\0" in buf:
+                    raw, buf = buf.split(b"\0", 1)
+                    try:
+                        msg = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict) and isinstance(msg.get("method"), str):
+                        self.relay.forward(self, msg)
+        except OSError:
+            pass
+        self.close()
+
+    def close(self):
+        with self.relay.lock:
+            if self.closed:
+                return
+            self.closed = True
+            self.relay.clients.discard(self)
+            sessions = list(self.sessions)
+            for sid in sessions:
+                self.relay.owners.pop(sid, None)
+        for sid in sessions:
+            self.relay.pipe.send("Target.detachFromTarget", sessionId=sid)
+        try:
+            self.conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.conn.close()
+        try:
+            self.queue.put_nowait(None)
+        except queue.Full:
+            pass
+
+
+class Relay:
+    """Root's DevTools access to the browser while this program holds the pipe: a Unix socket at
+    $XDG_RUNTIME_DIR/steam-devtools.sock that takes connections from uid 0 only, so games and ports, which run as the
+    same user as Steam, cannot use it. Messages are DevTools JSON, each followed by a NUL byte, as on the pipe.
+    Targets are reached through Target.attachToTarget (always flattened) and the sessionId it returns."""
+
+    def __init__(self, pipe, path):
+        self.pipe, self.path = pipe, path
+        self.lock = threading.Lock()
+        self.clients = set()
+        self.routes = {}  # pipe id -> (client, client's id, method, params)
+        self.owners = {}  # sessionId -> client
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        tmp = "%s.%d" % (path, os.getpid())
+        old = os.umask(0o077)
+        try:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+            self.sock.bind(tmp)
+        finally:
+            os.umask(old)
+        os.rename(tmp, path)
+        self.ino = os.stat(path).st_ino
+        self.sock.listen(8)
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            try:
+                uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED,
+                                                          struct.calcsize("3i")))[1]
+            except OSError:
+                uid = -1
+            if uid != 0:
+                conn.close()
+                continue
+            client = Client(self, conn)
+            with self.lock:
+                self.clients.add(client)
+
+    def forward(self, client, msg):
+        method, params = msg["method"], msg.get("params") or {}
+        if method == "Target.setDiscoverTargets":
+            # the browser's setting is shared with this program, which needs it on
+            client.discover = bool(params.get("discover"))
+            client.put({"id": msg.get("id"), "result": {}})
+            return
+        if method == "Target.attachToTarget":
+            params = dict(params, flatten=True)
+        sid = msg.get("sessionId")
+        if sid and self.owners.get(sid) is not client:
+            client.put({"id": msg.get("id"), "error": {"code": -32001, "message": "Session with given id not found."}})
+            return
+        out = {"id": self.pipe.new_id(), "method": method, "params": params}
+        if sid:
+            out["sessionId"] = sid
+        with self.lock:
+            if client.closed:
+                return
+            self.routes[out["id"]] = (client, msg.get("id"), method, params)
+        self.pipe.write(out)
+
+    def route(self, msg):
+        """Passes a browser message to the client it belongs to. False when it is this program's own."""
+        mid = msg.get("id")
+        if mid is not None:
+            with self.lock:
+                entry = self.routes.pop(mid, None)
+                if not entry:
+                    return False
+                client, cid, method, params = entry
+                if method == "Target.attachToTarget":
+                    sid = (msg.get("result") or {}).get("sessionId")
+                    if sid and not client.closed:
+                        self.owners[sid] = client
+                        client.sessions.add(sid)
+                elif method == "Target.detachFromTarget":
+                    self.owners.pop(params.get("sessionId"), None)
+                    client.sessions.discard(params.get("sessionId"))
+            client.put(dict(msg, id=cid))
+            return True
+        sid = msg.get("sessionId")
+        if sid:
+            with self.lock:
+                client = self.owners.get(sid)
+            if client:
+                client.put(msg)
+                return True
+            return False
+        if msg.get("method") == "Target.detachedFromTarget":
+            gone = (msg.get("params") or {}).get("sessionId")
+            with self.lock:
+                client = self.owners.pop(gone, None)
+                if client:
+                    client.sessions.discard(gone)
+            if client:
+                client.put(msg)
+        elif str(msg.get("method", "")).startswith("Target."):
+            with self.lock:
+                clients = [c for c in self.clients if c.discover]
+            for c in clients:
+                c.put(msg)
+        return False
+
+    def close(self):
+        self.sock.close()
+        try:
+            if os.stat(self.path).st_ino == self.ino:
+                os.unlink(self.path)
+        except OSError:
+            pass
+
+
+def handler(pipe, js):
     attaching = {}  # request id -> target id
     attached = set()
     pipe.send("Target.setDiscoverTargets", discover=True)
@@ -136,7 +340,7 @@ def run(pipe, js):
             attached.add(tid)
             attaching[pipe.send("Target.attachToTarget", targetId=tid, flatten=True)] = tid
 
-    for m in pipe.messages():
+    def handle(m):
         method = m.get("method")
         if method in ("Target.targetCreated", "Target.targetInfoChanged"):
             consider(m["params"]["targetInfo"])
@@ -147,10 +351,12 @@ def run(pipe, js):
             session = (m.get("result") or {}).get("sessionId")
             if not session:
                 attached.discard(tid)
-                continue
+                return
             # documents this window loads later (Steam UI reloads), then the current one
             pipe.send("Page.addScriptToEvaluateOnNewDocument", session, source=js)
             pipe.send("Runtime.evaluate", session, expression=js)
+
+    return handle
 
 
 def main():
@@ -158,8 +364,17 @@ def main():
         sys.exit("usage: steam-effects <options> <fifo-dir>")
     opts = {k: True for k in sys.argv[1].split(",") if k}
     pipe = Pipe(sys.argv[2])
+    relay = None
     try:
-        run(pipe, PAGE_JS.replace("__OPTS__", json.dumps(opts)))
+        relay = Relay(pipe, os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "steam-devtools.sock"))
+    except OSError as e:
+        print(f"steam-effects: no relay socket: {e!r}", file=sys.stderr)
+    try:
+        handle = handler(pipe, PAGE_JS.replace("__OPTS__", json.dumps(opts)))
+        for m in pipe.messages():
+            if relay and relay.route(m):
+                continue
+            handle(m)
     except Exception as e:  # pylint: disable=broad-except
         print(f"steam-effects: {e!r}", file=sys.stderr)
         try:
@@ -167,6 +382,8 @@ def main():
                 pass
         except OSError:
             pass
+    if relay:
+        relay.close()
 
 
 if __name__ == "__main__":

@@ -265,6 +265,13 @@ element built from the window's own stylesheets, so it follows Steam's renamed c
 The style is rebuilt when Steam adds stylesheets. `steam-effects` keeps reading the pipe until the browser exits, so
 the browser never blocks on it.
 
+`steam-effects` also relays the pipe for root, so tools on the device need no DevTools port: a Unix socket at
+`$XDG_RUNTIME_DIR/steam-devtools.sock` takes connections from uid 0 only and refuses every other user, `steam` (games
+and ports) included. Each message is DevTools JSON followed by a NUL byte, as on the pipe. A client reaches a window
+with `Target.attachToTarget` (always flattened) and its `sessionId`; replies and events go only to the client that
+asked, and its sessions are detached when it disconnects. `Target.setDiscoverTargets` from a client only chooses
+whether it gets `Target` events, as the browser's setting is shared with `steam-effects`.
+
 `STEAM_UI_LIGHT_EFFECTS=0` in `/etc/duodeck/session.conf` turns it off; restart `steam-session.service`.
 
 ### Results
