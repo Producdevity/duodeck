@@ -1,12 +1,13 @@
 # Mesa's OpenGL for Panfrost without LLVM, installed beside the system Mesa in /usr/lib/duodeck/mesa-nollvm for
 # PortMaster ports. PortMaster's Mono exports the LLVM it was built with, and the system Mesa's libLLVM binds to those
 # copies and crashes. Same version and source as Arch Linux ARM's mesa, plus a fix for a crash with ASTC textures that
-# ask for automatic mipmaps (The Swapper's ASTC texture cache).
+# ask for automatic mipmaps (The Swapper's ASTC texture cache). No software rasteriser: a port that cannot use
+# Panfrost fails at start instead of drawing on the CPU.
 # Panfrost's internal shaders are OpenCL C compiled at build time, which needs LLVM: the first build makes only those
 # compilers (mesa_clc, vtn_bindgen2, panfrost_compile) with LLVM, the second uses them and links no LLVM.
 pkgname=duodeck-mesa-nollvm
 pkgver=26.3.1
-pkgrel=2
+pkgrel=3
 pkgdesc='Mesa OpenGL/EGL/GBM for Panfrost built without LLVM, for PortMaster ports'
 arch=(aarch64)
 url='https://www.mesa3d.org/'
@@ -42,7 +43,7 @@ build() {
   PATH="$srcdir/tools:$PATH" meson setup "mesa-$pkgver" build --prefix="$_prefix" --libdir=lib --sysconfdir=/etc \
     --buildtype=plain --wrap-mode=nodownload -D b_ndebug=true -D b_pie=true \
     -D llvm=disabled -D mesa-clc=system -D precomp-compiler=system \
-    -D gallium-drivers=panfrost,softpipe -D vulkan-drivers= -D vulkan-layers= \
+    -D gallium-drivers=panfrost -D vulkan-drivers= -D vulkan-layers= \
     -D platforms=x11,wayland -D glx=dri -D egl=enabled -D gbm=enabled -D glvnd=enabled \
     -D gallium-va=disabled -D video-codecs= -D gallium-rusticl=false -D teflon=false \
     -D valgrind=disabled -D libunwind=disabled -D lmsensors=disabled -D android-libbacktrace=disabled \
