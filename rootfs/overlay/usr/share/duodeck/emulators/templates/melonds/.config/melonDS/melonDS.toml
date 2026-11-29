@@ -2,13 +2,18 @@
 [JIT]
 Enable = true
 
+# 3D on the GPU (OpenGL) at twice the DS resolution, drawn to the screens with OpenGL
 [3D]
-Renderer = 0
+Renderer = 1
+
+[3D.GL]
+ScaleFactor = 2
 
 [3D.Soft]
 Threaded = true
 
 [Screen]
+UseGL = true
 VSync = false
 
 # homebrew gets a virtual SD card with the game on it, which homebrew that loads its files from the game

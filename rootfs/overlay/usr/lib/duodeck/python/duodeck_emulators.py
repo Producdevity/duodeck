@@ -1257,6 +1257,9 @@ def command(emu, game=None):
             if os.path.isfile(slot2):
                 argv.append(slot2)
         env["QT_QPA_PLATFORM"] = "xcb"
+        # melonDS asks for an OpenGL 3.2 core context and otherwise falls back to its CPU renderer. Panfrost
+        # reports 3.1 here (no geometry shaders); melonDS's shaders are GLSL 1.40 and need no geometry shaders.
+        env["MESA_GL_VERSION_OVERRIDE"] = "3.2"
     elif emu == "ppsspp":
         argv = [exe, "--fullscreen"]
         if game:

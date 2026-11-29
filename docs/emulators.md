@@ -78,6 +78,14 @@ with `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, which makes Mesa offer its Vulkan dr
 does on the same chip family. The settings DuoDeck writes for a first start follow ROCKNIX's: native resolution,
 SPIR-V shaders compiled in the background, the shader JIT off.
 
+melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screens with OpenGL. It asks for OpenGL
+3.2 and Panfrost offers 3.1, which has everything melonDS uses, so DuoDeck starts it with
+`MESA_GL_VERSION_OVERRIDE=3.2`. If melonDS cannot get its OpenGL context it switches itself to its CPU renderer and
+saves that in its settings; `duodeck-emulators reset-settings melonds` sets OpenGL again.
+
+The PlayStation runs in PCSX ReARMed, which draws the PlayStation's graphics on the CPU (with NEON) and needs no BIOS
+file. SwanStation, which draws them on the GPU, needs a PlayStation BIOS and is not included.
+
 ## Controls
 
 Steam's default gamepad layout. Quit a game from the Steam menu (Exit game), or with the emulator's keys:
