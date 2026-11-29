@@ -96,7 +96,7 @@ and `duodeck-steam` puts one there according to `STARTUP_MOVIE` in `/etc/duodeck
 
 | Value | Movie |
 | --- | --- |
-| `duodeck` (default) | DuoDeck's own, 4 s, 640x480 VP8 at 30 fps (`/usr/share/duodeck/steam-startup-duodeck.webm`) |
+| `duodeck` (default) | DuoDeck's own, 4.4 s, 640x480 VP8 at 30 fps (`/usr/share/duodeck/steam-startup-duodeck.webm`) |
 | `black` | half a second of black |
 | `steam` | Steam's own |
 
