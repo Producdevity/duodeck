@@ -130,6 +130,8 @@ webhelper_stop() {
 verify=()
 while :; do
   rm -f "$restart"
+  # Games write their output here too, a few GB from a chatty emulator; one older log is kept
+  [ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -gt $((64 << 20)) ] && mv -f "$log" "$log.old"
   webhelper_stop
   shm_clean
   # Steam's shortcuts and collections are only edited while it is not running
