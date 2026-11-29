@@ -1,8 +1,9 @@
 # InputPlumber with trackpads from a touchscreen
 
-Arch's InputPlumber 0.85.0 with five patches. The first two let the bottom screen's Trackpads page
+Arch's InputPlumber 0.85.0 with six patches. The first two let the bottom screen's Trackpads page
 ([docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads)) drive the two trackpads of the Steam Deck controller that
-InputPlumber presents to Steam, without a second controller. The other three cut its idle cost.
+InputPlumber presents to Steam, without a second controller. The next three cut its idle cost, and the last lets SDL
+programs use the controller.
 
 | Patch | Why |
 | --- | --- |
@@ -11,6 +12,7 @@ InputPlumber presents to Steam, without a second controller. The other three cut
 | `0003` waits on idle evdev devices | Each source reads its device every 2.5 ms, input or not. After 1 s without input, a gamepad, keyboard or touchscreen source now waits in `poll()` on the device for up to 16 ms instead of sleeping, so it wakes at once on input and still handles commands such as force feedback within 16 ms. Sources with scheduled events, and other source types, keep the fixed interval. |
 | `0004` leaves idle IN transfers unanswered | The Deck target took one USB transfer per 4 ms poll and answered the mouse and keyboard endpoints with empty data, which the host resubmits at once. It now takes all queued transfers each poll, leaves mouse and keyboard IN transfers unanswered (a real device NAKs them), and holds the controller transfer until its state changes or 16 ms pass. |
 | `0005` (virtual-usb-rs, pinned commit) reports unlinked transfers | A held transfer can be cancelled by the host, for example when Steam closes the device. vhci-hcd detaches the device if it gets a reply to a cancelled transfer, so `take_unlinked()` tells the target which held transfers to drop. The build points Cargo at the patched copy. |
+| `0006` (virtual-usb-rs) acknowledges OUT transfers with their length | Every OUT transfer, a feature report among them, was acknowledged as 0 bytes sent, so `HIDIOCSFEATURE` returned 0. SDL's Steam Deck driver needs the full 65 bytes when it turns the controller's mouse emulation off, and otherwise leaves the controller unopened. LÖVE programs such as the first-start setup screen then saw no controller. |
 
 Why not the alternatives in stock 0.85.0:
 
@@ -65,6 +67,10 @@ alternating builds:
 All presses arrived. After a Steam restart, which closes and reopens the controller, the device stayed attached
 (three hidraw nodes) and InputPlumber logged no errors; the kernel logged `urb->status -104` for the cancelled
 transfers and no disconnect.
+
+`0006`, 2026-11-29: a 65-byte feature report written to the controller's hidraw node returned 65 (0 before), five
+tries out of five. The first-start setup screen listed one controller, `Steam Deck` (none before), and the D-pad, A, B,
+X, Y and Start drove its pages. Steam, restarted, moved its focus on a D-pad press.
 
 ## Restarting InputPlumber
 

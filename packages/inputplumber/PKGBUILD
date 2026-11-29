@@ -5,7 +5,7 @@
 
 pkgname=inputplumber
 pkgver=0.85.0
-pkgrel=1.3
+pkgrel=1.4
 pkgdesc="Open source input router and remapper daemon for Linux"
 arch=(aarch64)
 options=(!lto !debug)
@@ -34,6 +34,7 @@ source=(
   0004-target-steam_deck-leave-idle-IN-transfers-unanswered.patch
   "git+https://github.com/ShadowBlip/virtual-usb-rs.git#commit=5c4c551a23b56f627a36d6775a5876c174be9eb3"
   0005-virtual-usb-report-unlinked-transfers.patch
+  0006-virtual-usb-acknowledge-out-transfer-length.patch
 )
 sha256sums=('1be93922f3b493889e2c3ba718c6855233e63239c2a0e3d5fd0bdc56dc8bdcc0'
             'd3484d6b622a36167bebfa50f190778393aebfd61f87bec3d6d638aeb84ecc3c'
@@ -41,7 +42,8 @@ sha256sums=('1be93922f3b493889e2c3ba718c6855233e63239c2a0e3d5fd0bdc56dc8bdcc0'
             'dc84ece4cbbc7a8163b94b5c56dd3a64c290309bc8a7079b19e1de6b4f57467e'
             'a015db8adec737cbe5f34c813ad1be8ca12fc2835055e7ed149fdf300134f8a3'
             'SKIP'
-            '7f4d6096af3a69392af7ca9dc0263bd30c2c1064944ee47397d3cc07444843b7')
+            '7f4d6096af3a69392af7ca9dc0263bd30c2c1064944ee47397d3cc07444843b7'
+            '648a618eec10b6782e72e6c37736df7ee4941205463ac02d1b78ef311d8c1ba5')
 
 prepare() {
   cd "$srcdir/InputPlumber"
@@ -50,6 +52,7 @@ prepare() {
   patch -Np1 -i ../0003-source-wait-on-idle-evdev-devices-instead-of-polling.patch
   patch -Np1 -i ../0004-target-steam_deck-leave-idle-IN-transfers-unanswered.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0005-virtual-usb-report-unlinked-transfers.patch
+  patch -d ../virtual-usb-rs -Np1 -i ../0006-virtual-usb-acknowledge-out-transfer-length.patch
   printf '\n[patch."https://github.com/ShadowBlip/virtual-usb-rs.git"]\nvirtual-usb = { path = "../virtual-usb-rs" }\n' >>Cargo.toml
 }
 

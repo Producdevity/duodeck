@@ -1,0 +1,45 @@
+Subject: [PATCH] Acknowledge OUT transfers with the length the device took
+
+An OUT transfer was answered with actual_length 0, so a HID SetReport on the
+control endpoint returned 0 bytes to the host. SDL's Steam Deck driver checks
+that its feature reports were sent in full and drops the controller otherwise.
+The reply now carries the transfer's own length, as the comment on reply()
+already describes.
+---
+ src/virtual_usb.rs | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/src/virtual_usb.rs b/src/virtual_usb.rs
+index a6c8cb1..1e35fc3 100644
+--- a/src/virtual_usb.rs
++++ b/src/virtual_usb.rs
+@@ -382,7 +382,7 @@ impl VirtualUSBDevice {
+         }
+ 
+         // Let host know that we received the data
+-        self.reply(cmd, &[], cmd.payload.len() as i32)?;
++        self.reply(cmd, &[], 0)?;
+         let xfer = Xfer {
+             // TODO: Double check this
+             ep: ep_idx as u8,
+@@ -750,6 +750,11 @@ impl VirtualUSBDevice {
+                 if header.direction == UsbIpDirection::In {
+                     payload = data.to_vec();
+                 }
++                // An OUT transfer is acknowledged with the length the device took: all of it.
++                let actual_length = match header.direction {
++                    UsbIpDirection::In => data.len(),
++                    UsbIpDirection::Out => cmd.payload.len(),
++                };
+ 
+                 // Build a reply
+                 Reply {
+@@ -762,7 +767,7 @@ impl VirtualUSBDevice {
+                             ep: header.ep,
+                         },
+                         status: Integer::from_primitive(0),
+-                        actual_length: Integer::from_primitive(data.len() as i32),
++                        actual_length: Integer::from_primitive(actual_length as i32),
+                         start_frame: Integer::from_primitive(0),
+                         number_of_packets: Integer::from_primitive(0),
+                         error_count: Integer::from_primitive(0),
