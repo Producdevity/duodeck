@@ -172,6 +172,13 @@ remote_size() { # url: Content-Length of the final response, or nothing
     awk '/^HTTP\// { l = "" } tolower($1) == "content-length:" { l = $2 } END { print l }'
 }
 
+# Upstream files a PKGBUILD names that are no longer served as they were: source package, file, kind, where.
+# url: the same file at a fixed address; makepkg still checks it against the PKGBUILD's checksum.
+# tree: the host no longer serves that archive at all; git archive of the tag it was made from, which the checksum
+# cannot confirm.
+SUBSTITUTES='unzip-6.0-23|unzip-zipbomb-switch.patch|url|https://src.fedoraproject.org/rpms/unzip/raw/a6d716afe05ebb723d223e397945aaa437f045bc/f/unzip-zipbomb-switch.patch
+libnewt-0.52.25-2|newt-r0-52-25.tar.gz|tree|https://pagure.io/newt.git#tag=r0-52-25'
+
 cargo_vendor() { # destdir: runs prepare(), whose cargo fetch settles each Cargo.lock, then vendors every one; uses job's locals
   local dst=$1 sd=/cache/cargo-src/$part/$key lock d f n
   : >"$work/.cargo"
@@ -383,9 +390,25 @@ job() { # part pkgbase version binary-packages
     rm -rf "${dl:?}/${vnames[i]}"
     if [ "${protos[i]}" = git ]; then ln -sfn "${repos[i]}" "$dl/${vnames[i]}"; else ln -sfn "${hgrepos[i]}" "$dl/${vnames[i]}"; fi
   done
+  local -a skipsums=()
+  local sk sf skind swhere
+  while IFS='|' read -r sk sf skind swhere; do
+    [ "$sk" = "$key" ] || continue
+    case $skind in
+      url)
+        curl -fsSL --retry 3 -o "$dl/$sf" "$swhere" || { fail "cannot fetch $swhere"; return; }
+        note+="${note:+; }$sf from $swhere, the commit whose file matches the PKGBUILD's checksum" ;;
+      tree)
+        r=$(repo_for "${swhere%%#*}")
+        git_pin "$r" "${swhere%%#*}" "${swhere#*#}" || { fail "cannot fetch $swhere"; return; }
+        git_archive "$r" "$commit" "${sf%.tar.gz}" | gzip -n >"$dl/$sf"
+        skipsums=(--skipchecksums)
+        note+="${note:+; }$sf: its host no longer serves it; git archive of tag ${swhere##*=} (commit $commit) from ${swhere%%#*}, which the PKGBUILD's checksum cannot confirm" ;;
+    esac
+  done <<<"$SUBSTITUTES"
   chown -R builder "$dl"
   if ! (cd "$work" && runuser -u builder -- env SRCDEST="$dl" SRCPKGDEST="$work/.out" \
-      makepkg --source -f --holdver --ignorearch --skippgpcheck --nodeps --noconfirm --nocolor) >>"$log" 2>&1; then
+      makepkg --source -f --holdver --ignorearch --skippgpcheck "${skipsums[@]}" --nodeps --noconfirm --nocolor) >>"$log" 2>&1; then
     fail "makepkg: $(grep -E 'ERROR|FAILED|error:' "$log" | tail -n 2 | tr '\n\t|' '   ')"
     return
   fi
@@ -419,7 +442,7 @@ container_main() {
   local f n v b ver pk
   declare -A own=() dbver=() dbbase=() dbpackager=() group=()
   pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinuxarm >/dev/null 2>&1
-  pacman -Sy --noconfirm --needed --disable-sandbox git fakeroot mercurial openssl openssl-3 rust >/dev/null
+  pacman -Sy --noconfirm --needed --disable-sandbox git fakeroot mercurial openssl openssl-3 rust debugedit >/dev/null
   useradd -m builder
   git config --system safe.directory '*'
   [ -d "$ALARM" ] || git clone -q --bare "$ALARM_GIT" "$ALARM"
