@@ -80,9 +80,12 @@ release on first start. DuoDeck's `mod_DuoDeck.txt` and `libgl_DuoDeck.txt` foll
 files (`docs/portmaster.md`).
 The low-battery power-off and the journal and core-dump limits are adapted from
 [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later).
+[GBA DS](https://github.com/kyannon/gba-ds) (GPL-3.0) is not shipped:
+`duodeck-emulators install gbads stable` downloads its release from GitHub (`docs/emulators.md`).
 `packages/` also holds patched builds of [gamescope](https://github.com/ValveSoftware/gamescope) and
 [InputPlumber](https://github.com/ShadowBlip/InputPlumber), and builds of Mesa, GTK 2 and Azahar, each under its own
-licence (see its `PKGBUILD`).
+licence (see its `PKGBUILD`). [Licences and sources](docs/licenses.md) lists every component in the image and where
+its source code is.
 
 ## Contributing
 
