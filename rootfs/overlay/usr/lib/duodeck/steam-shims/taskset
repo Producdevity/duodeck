@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Valve's steamwebhelper.sh runs `taskset 0x7c`, the Steam Deck's cores 2-6, which is only 2 of this CPU's 4.
 # Editing that file makes Steam's checksum pass reinstall the whole client, so duodeck-steam puts this first on
@@ -7,6 +7,18 @@
 if [ "$1" = 0x7c ]; then
   shift
   # WEBHELPER_EXTRA_ARGS is a list of words
+  if [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") &&
+    mkfifo "$fifo/in" "$fifo/out"; then
+    # steam-effects talks to the browser over its DevTools pipe, fd 3 in and fd 4 out. A coproc does not work:
+    # bash keeps its fds out of programs it runs. Opened read-write, the FIFOs never block, even if steam-effects
+    # does not start; steam-effects removes them once open. steamwebhelper closes inherited fds when it starts;
+    # steam-devtools-pipe.so keeps 3 and 4 open.
+    exec 3<>"$fifo/in" 4<>"$fifo/out"
+    /usr/lib/duodeck/steam-effects anim,backdrop "$fifo" 3>&- 4>&- &
+    # shellcheck disable=SC2086
+    LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so${LD_PRELOAD:+:$LD_PRELOAD} \
+      exec "$@" --disable-hang-monitor $WEBHELPER_EXTRA_ARGS --remote-debugging-pipe
+  fi
   # shellcheck disable=SC2086
   exec "$@" --disable-hang-monitor $WEBHELPER_EXTRA_ARGS
 fi

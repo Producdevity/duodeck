@@ -13,6 +13,11 @@ draws through OpenGL ES instead of desktop OpenGL. The home screen gains about 8
 Access on the home screen about 6 %. Over a game the change stays inside the spread. No other switch tested beat
 the spread on more than one screen. See [Web helper flags](#web-helper-flags).
 
+**Decision: lighter effects in Steam's own windows (`STEAM_UI_LIGHT_EFFECTS=1`, the default).** Long decorative
+animations stop, and background blurs become more opaque panels. Moving through the home screen draws 24-26 frames
+per s instead of 14-16, the library 30-32 instead of 9-10. After a move on the home screen, Steam no longer draws
+about 20 frames per s for the next 50 s. See [Light effects](#light-effects).
+
 ## Measured
 
 RG DS, Mesa 26.3.1, gamescope 3.17.0, Steam client beta of 2026-11-27, signed in. Four full rounds (GPU off, on, off,
@@ -194,3 +199,107 @@ Quick Access on the home screen straight after start-up (no library page behind 
 - With `CEF_GPU=0` the flag makes the GPU process crash twice at start; Chromium then uses SwiftShader as before
   (home screen 5.6 frames per s with the samplers). `duodeck-steam` therefore leaves out `--use-angle=*` when
   `CEF_GPU` is not 1.
+
+## Light effects
+
+### Why the idle home screen draws 20 frames per s
+
+Two CSS animations in Steam's home screen, not any process, keep the UI drawing:
+
+- The hero art behind the selected game zooms slowly: 25 s, played forward and back, so 50 s per move.
+- The focus outline pulses: 1.2 s, 20 times.
+
+Each D-pad move starts both again. Idle on the home screen after one press: 21-22.6 frames per s and 61 % CPU of all
+four cores, for about 50 s. With the animations stopped: 27 frames in 30 s and 9 % CPU.
+
+### What else was tried
+
+Each lever was measured in the same Steam session, alternating with stock, two or three rounds (UI scale 0.685,
+Steam's styles changed at run time over DevTools). Frames on screen per s.
+
+| Change | Home, D-pad | Library | Quick Access on home |
+| --- | --- | --- | --- |
+| Stock | 11.4-12.0 | 10.1-10.3 | 19.7-21.3 |
+| Long animations stopped | 12.0 | 7.1-9.8 | 32.2-32.5 |
+| Long animations stopped, blurs replaced by panels (shipped) | 22.8-23.3 | 29.4-32.2 | 31.6-34.8 |
+| Same, plus `blur()` removed from filters | 22.0-23.8 | 32.8-36.7 | 31.4-33.7 |
+| Same, plus blend modes set to normal | 23.6-24.3 | 32.7-33.7 | 30.9-33.6 |
+| GPU clock fixed at 800 MHz | 10.8-12.2 | 9.1-9.4 | 20.3-21.6 |
+
+- Background blurs (`backdrop-filter`) are the large cost while moving: each one is an extra render pass over the
+  area behind it. The animations are the idle cost, and behind Quick Access.
+- Taking `blur()` out of filters and blend modes adds nothing beyond the spread, and changes more of the look. They are
+  not shipped.
+- The GPU clock is not the limit: fixed at its maximum it gives the same frames. With the shipped effects, Quick
+  Access on the home screen runs the GPU at about 370 MHz instead of about 570.
+- The UI already renders at the panel's 640x480. Panfrost's buffer object shrinker runs rarely. The 6-7 ms the
+  GPU process waits on X for vsync parameters per frame has no switch in this Chromium.
+- Steam's own Reduce Motion setting (or its low-performance mode) sets Steam's `LowPerfMode` class. In Steam's CSS
+  that stops the hero zoom and turns off only 2 of the 12 background blurs. Setting it in `localconfig.vdf` while
+  Steam was stopped did not take effect; Steam kept its own value.
+
+### How it works
+
+Steam's files cannot be edited: its checksum pass reinstalls the client. `steam-shims/taskset` is already first on
+`PATH` for the web helper start. With `STEAM_UI_LIGHT_EFFECTS=1` it:
+
+1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so
+   opening them never blocks;
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop <dir>`, which opens the FIFOs and removes the directory;
+3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
+   `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
+
+steamwebhelper closes every inherited fd above 2 when it starts. The preload library
+(`rootfs/src/steam-devtools-pipe.c`) keeps 3 and 4 open in the browser process only, when its command line has
+`--remote-debugging-pipe` and both fds are pipes. It removes itself from `LD_PRELOAD`, so Chromium's child processes
+and games do not load it. A bash coproc
+cannot carry the pipe: bash marks its fds close-on-exec, and copies keep that flag.
+
+`steam-effects` attaches to each Steam UI window (`about:blank` page targets, never web pages) and adds one style
+element built from the window's own stylesheets, so it follows Steam's renamed classes:
+
+- `anim`: animations that run 10 s or longer in total get `animation: none` (or are paused in a list of animations).
+- `backdrop`: `backdrop-filter: none`. A translucent background colour behind it becomes more opaque
+  (alpha a becomes 1 - (1 - a) x 0.4, at most 0.95); a panel with only a darkening blur gets a dark background.
+
+The style is rebuilt when Steam adds stylesheets. `steam-effects` keeps reading the pipe until the browser exits, so
+the browser never blocks on it.
+
+`STEAM_UI_LIGHT_EFFECTS=0` in `/etc/duodeck/session.conf` turns it off; restart `steam-session.service`.
+
+### Results
+
+The shipped files against `STEAM_UI_LIGHT_EFFECTS=0`, three rounds of alternating fresh Steam sessions (2026-11-29,
+`CEF_GPU=1`, `--use-angle=gles`). Each window is 15-30 s; one number per round.
+
+| | `STEAM_UI_LIGHT_EFFECTS=0` | `1` (shipped) |
+| --- | --- | --- |
+| Home, D-pad left and right: frames on screen per s | 15.5, 14.4, 15.5 | 23.9, 24.3, 25.7 |
+| Library, scrolling down and up: frames on screen per s | 9.7, 9.3, 9.9 | 31.8, 29.9, 31.1 |
+| Quick Access on home, D-pad up and down: frames per s | 20.1, 20.4, 20.2 | 27.2, 27.3, 28.8 |
+| Home, 30 s after one D-pad press: frames drawn | 837, 858, 854 | 34, 30, 27 |
+| Same: CPU, all 4 cores | 72 %, 72 %, 72 % | 16 %, 16 %, 21 % |
+| Same: GPU clock, mean | 497-528 MHz | 208-228 MHz |
+| Same: GPU temperature | 58.9-60.0 °C | 48.9-50.6 °C |
+
+On the home screen and in the library CPU use is 83-86 % of all cores in both, so the same CPU time gives more
+frames. Quick Access takes less with the shipped files: 69-71 % against 79-80 %.
+
+### Robustness
+
+One session with the shipped files, UI scale 0.8:
+
+- The style is in all four Steam windows (Big Picture, Quick Access, main menu, notifications) after start-up, after
+  Quick Access and the main menu open, over Balatro and back home.
+- The preload is mapped only by the web helper's browser process (checked in `/proc/*/maps`), also with Balatro
+  running. No FIFO directory is left behind.
+- Balatro starts (44 s to its process), Quick Access opens over it, and it closes back to the home screen.
+- Reloading Steam's UI: the new windows get the style. Killing the GPU process: the style stays and the UI draws.
+- Killing `steam-effects`: the browser keeps running and the windows keep their style; windows opened later stay
+  stock until the next web helper start. Killing the browser: Steam starts a new web helper, which gets a new pipe
+  and `steam-effects`.
+- DevTools port off (`CDP_PORT=` empty): no port listens, and the home screen draws 28 frames in 30 s after a press.
+- `CEF_GPU=0`: works the same.
+- Steam start, sign-in, the home screen, library, Quick Access and the main menu render correctly; screenshots show
+  blurred panels as darker solid panels.
+
