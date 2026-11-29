@@ -37,6 +37,9 @@ if [ "$STEAMOS" = 1 ]; then
 fi
 cef=(-cef-disable-gpu -cef-disable-gpu-compositing)
 [ "$CEF_GPU" = 1 ] && cef=()
+# After a few GPU process crashes Chromium would switch to SwiftShader and software compositing for the rest of the
+# session; restart the GPU process instead.
+[ "$CEF_GPU" = 1 ] && WEBHELPER_EXTRA_ARGS="$WEBHELPER_EXTRA_ARGS --disable-software-rasterizer --disable-gpu-process-crash-limit"
 # With the GPU off, an ANGLE backend makes the web helper's GPU process crash twice before it falls back to software.
 if [ "$CEF_GPU" != 1 ]; then
   read -ra words <<<"$WEBHELPER_EXTRA_ARGS"
