@@ -91,6 +91,12 @@ Checked on 2026-11-27 with PortMaster 2026.11.17-0700, each started from its Ste
 | The Swapper | Its first-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes; see below. |
 | DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied. |
 
+Checked again on 2026-11-29 with the same PortMaster, through its own screens: Ready to Run Ports > 2048 > Install
+reported success; quitting PortMaster restarted Steam, which came back with a **2048** shortcut in the **PortMaster**
+collection (its artwork job took 1.4 s). From that shortcut 2048 (a libretro core that the port runs with the system
+RetroArch) drew its title screen and took Start and the D-pad. OpenBlok, started from its shortcut, drew its main
+menu. Stopping each from Steam left no port process behind.
+
 Stopping GreenOvercast and The Swapper from Steam ended them, and Steam showed them as no longer running, with no
 `squashfuse` mount left. GreenOvercast was checked again with the Mesa without LLVM, started directly instead of from
 Steam: it draws its service menu.
@@ -121,6 +127,10 @@ audible was not checked by ear.
   cannot make ASTC mipmaps, so these textures stay incomplete. Its font and detail textures, which the port already
   leaves uncompressed under gl4es, show it: with those left uncompressed the menu text draws correctly. The fix
   belongs in the port; with the port's ASTC hook off, the whole menu draws correctly.
+- **A port's own `libsteam_api.so` is not checked.** Ports run as `steam` inside the Steam session, where
+  `~/.steam/sdkarm64/steamclient.so` and the running client are reachable, so Valve's real library in a port could
+  talk to Steam as the signed-in account. The only one among the ports checked, The Swapper's, is a 10 KB stub: its
+  functions return without loading anything, and it uses no network or files beyond `fopen`.
 - Only aarch64 ports. 32-bit (armhf) ports need a 32-bit userland, which DuoDeck does not have.
 - Ports that bring their own SDL built for KMSDRM only, or that draw with gl4es on GBM regardless of `libgl_*.txt`,
   cannot draw inside gamescope.
