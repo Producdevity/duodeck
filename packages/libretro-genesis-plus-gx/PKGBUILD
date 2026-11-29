@@ -1,0 +1,25 @@
+# Genesis Plus GX for RetroArch, from upstream's master branch. Arch Linux ARM's build is from June 2026, 85 commits
+# behind, before the Mega-CD CPU synchronisation fixes.
+pkgname=libretro-genesis-plus-gx
+_commit=51348f65738b0c75f4b8b4488fbc67645e3769af
+pkgver=20261125.104905.g51348f65738b
+pkgrel=1
+pkgdesc='Sega Master System, Game Gear, Mega Drive and Mega-CD core'
+arch=(aarch64)
+url='https://github.com/libretro/Genesis-Plus-GX'
+# non-commercial redistribution licence; the bundled libchdr, zstd and LZMA are BSD-3-Clause and public domain
+license=(LicenseRef-Genesis-Plus-GX BSD-3-Clause)
+depends=(glibc libvorbis libretro-core-info)
+source=("$pkgname-$_commit.tar.gz::https://github.com/libretro/Genesis-Plus-GX/archive/$_commit.tar.gz")
+sha256sums=('b7714f7956e36403f4c064af7c78b903c975e6fb5f2e373c14389b92c2f49848')
+
+build() {
+  cd "Genesis-Plus-GX-$_commit"
+  make -f Makefile.libretro platform=unix SHARED_LIBVORBIS=1
+}
+
+package() {
+  cd "Genesis-Plus-GX-$_commit"
+  install -Dm644 genesis_plus_gx_libretro.so -t "$pkgdir/usr/lib/libretro"
+  install -Dm644 LICENSE.txt -t "$pkgdir/usr/share/licenses/$pkgname"
+}

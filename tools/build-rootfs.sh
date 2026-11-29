@@ -8,8 +8,10 @@ tarball=cache/alarm.tar.gz
 base=duodeck-alarm:$(shasum -a 256 "$tarball" | cut -c1-12)
 docker image inspect "$base" >/dev/null 2>&1 || docker import --platform linux/arm64 "$tarball" "$base"
 packages=$(mktemp -d)
-for name in gamescope gtk2 mangohud duodeck-mesa-nollvm inputplumber duodeck-java-natives; do
-  version=$(sed -n 's/^pkgver=//p' "packages/$name/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "packages/$name/PKGBUILD")
+for name in gamescope gtk2 mangohud mesa duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar \
+    libretro-pcsx-rearmed libretro-genesis-plus-gx; do
+  epoch=$(sed -n 's/^epoch=//p' "packages/$name/PKGBUILD")
+  version=${epoch:+$epoch:}$(sed -n 's/^pkgver=//p' "packages/$name/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "packages/$name/PKGBUILD")
   file=out/packages/$name-$version-aarch64.pkg.tar.xz
   [ -f "$file" ] || { echo "run packages/$name/build.sh first ($file is missing)"; exit 1; }
   cp "$file" "$packages/"

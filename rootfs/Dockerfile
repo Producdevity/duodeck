@@ -7,6 +7,7 @@ RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck
  && dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
       libc6-dev $(dpkg-query -W -f '${Package}\n' 'libgcc-*-dev') linux-libc-dev >/duodeck-screenshot.debian.tsv
 RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /duodeck-sdl-second-display.so /src/duodeck-sdl-second-display.c
+RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /steam-devtools-pipe.so /src/steam-devtools-pipe.c
 
 FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -24,10 +25,13 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       libsecret gdk-pixbuf2 pango cairo libpng libjpeg-turbo libvdpau libsm libice unzip zstd bubblewrap \
       xorg-xwayland xorg-xprop lsof which love \
       sdl2_ttf sdl2_image sdl2_mixer squashfuse python-pillow jre25-openjdk-headless glew \
+      retroarch libretro-core-info libretro-nestopia libretro-snes9x libretro-gambatte libretro-mgba ppsspp librsvg \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
-# performance overlay, Mesa without LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom
-# screen's trackpads (packages/inputplumber) and arm64 libraries for Java games run by duodeck-java (Mindustry).
+# performance overlay, Mesa with Panfrost's buffer fix and without software rasterisers (packages/mesa), Mesa without
+# LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom screen's trackpads
+# (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), and the
+# PlayStation and Sega libretro cores from upstream, which Arch Linux ARM ships years or months behind.
 # A repository update must not replace the patched gamescope or InputPlumber.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
@@ -49,11 +53,14 @@ COPY --from=tools /duodeck-screenshot /usr/local/bin/
 # The Debian packages duodeck-screenshot is statically linked from, for the release's source archive
 COPY --from=tools /duodeck-screenshot.debian.tsv /usr/share/duodeck/
 COPY --from=tools /duodeck-sdl-second-display.so /usr/lib/duodeck/
+COPY --from=tools /steam-devtools-pipe.so /usr/lib/duodeck/
+# melonDS has no Arch Linux ARM package: its official release, pinned with its sha256 in the emulator catalogue
+RUN duodeck-emulators install --system melonds image
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
-      duodeck-components-tools.service duodeck-components-update.timer \
+      duodeck-components-tools.service duodeck-components-update.timer duodeck-emulators-update.timer \
       duodeck-ssh-keys.service duodeck-pacman-init.service \
  && systemctl disable systemd-networkd-wait-online.service NetworkManager-wait-online.service \
  && systemctl mask systemd-firstboot.service hibernate.target hybrid-sleep.target suspend-then-hibernate.target \
