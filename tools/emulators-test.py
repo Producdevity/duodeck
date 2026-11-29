@@ -209,6 +209,7 @@ def main():
     check(sorted(collections) == sorted(["Emulators", "Game Boy Advance", "Nintendo DS", "PortMaster"]),
           "collections: Emulators, one per system with games, PortMaster")
     check(len(collections["Nintendo DS"]) == 2 and len(collections["Emulators"]) == 2, "collection members")
+    sh("/usr/local/bin/duodeck-ports-sync", "--art", user="steam")
     grid = CFG + "/grid"
     for name in ("melonDS", "Test Game", "Blind Jump"):
         a = shortcuts[name]["appid"]
