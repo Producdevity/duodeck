@@ -105,6 +105,16 @@ programs above. Launchers that need xalia, Direct3D 10 and Sarek's missing featu
 has been run with it. Before it becomes a default, more Direct3D 11 games and a launcher need testing, and Direct3D 9
 should probably stay on WineD3D.
 
+Under Valve's Proton, WineD3D tells games the GPU is an "NVIDIA GeForce 6800" (vendor 0x10de, driver `nvd3dum.dll`);
+GE-Proton reports "Mali-G52 r1 MC1 (Panfrost)" (vendor 0x13b5). Mesa's driver reports ARM's vendor ID with no
+device ID, which is not in Wine's GPU list. Valve's WineD3D then guesses from the `Mesa` vendor string, finds no match,
+and falls back to the NVIDIA card for the feature level (9_3). GE-Proton keeps the driver's own name. Only the name
+and IDs differ. Both builds report the same 1489 MB of video memory, shader model 3.0, the same driver workarounds and
+the same rendered frame. Tested on 2026-11-29 with the d3d9test program, 4 alternating 15 s runs per build: 64-bit,
+46.7-46.9 fps steady with Valve's Proton against 46.5-46.8 with GE-Proton. 32-bit, 18.5-18.7 ms median frame time
+for both. Direct3D 10 and 11 fail at `CreateVertexShader` with either name. A game that picks settings or code paths
+from the vendor ID will see an old NVIDIA card under Valve's Proton.
+
 ## Linux games (x86)
 
 Steam runs them under its FEX tool. The tool needs an x86 system, which DuoDeck builds from Arch Linux packages
