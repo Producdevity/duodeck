@@ -29,6 +29,9 @@ rebuilt when Steam adds styles. <options> is a comma list:
   navpin    in SharedJSContext, Steam's focus mode stays on the controller after mouse, touch or trackpad input
   heroshade the home screen's hero art keeps its look with a 50 % black layer over it instead of a brightness(50%)
             filter, which costs a render pass on every frame that redraws it
+  shinefx   the shine sweep over a focused home capsule keeps Steam's timing and positions, but moves a wider copy
+            of its gradient with a transform (compositor) instead of animating background-position, which restyles
+            and repaints the capsule on every frame of the 1 s sweep
   focusfx   a home capsule that gains or loses focus changes look without effects that repaint it on every frame:
             no shine sweep, the 2 px ring is there at once, brightness and shadow switch at once (the .3 s lift
             stays), and a capsule label that hides skips its .5 s fade, which is invisible (visibility goes first);
@@ -145,6 +148,16 @@ PAGE_JS = r"""
       '._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{content:"";position:absolute;inset:0;' +
         'background:rgba(0,0,0,.5);pointer-events:none}',
       '.BigArtMode ._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{display:none}'],
+    // Steam's tile is 300 % of the capsule and moves by background-position 0 to -180 %, a 3.6x shift. Here the
+    // tile is the same size (60 % of a 500 % box) and the box moves by 72 % of its width, the same 3.6x, with
+    // Steam's duration and easing.
+    shinefx: [
+      '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC{overflow-x:clip!important}',
+      '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC::after{left:-400%!important;right:auto!important;width:500%!important;' +
+        'background-size:60% 100%!important;background-position:50% 0%!important}',
+      '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.gpfocus::after{animation-name:__ddShine!important;' +
+        'background-position:50% 0%!important;transform:translateX(72%)}',
+      '@keyframes __ddShine{0%{transform:translateX(0);opacity:1}100%{transform:translateX(72%);opacity:.8}}'],
     focusquiet: [
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC,.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus' +
         '{transition:transform .3s cubic-bezier(0.16, 0.86, 0.43, 0.99)!important}',

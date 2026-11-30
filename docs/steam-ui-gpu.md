@@ -502,6 +502,25 @@ repeat. Steam's held-direction repeat is a timer in the page, so one more repeat
 every hold moved one card too far. Rarer: in 2 of about 40 traces the browser's IO thread was off CPU for 1.3-3.3 s
 (wall time far above thread time), which delays the release by that much.
 
+### `shinefx` (opt-in, not on by default)
+
+Same look (edge AA differs by ≤11 on 1-2 px columns, within stock-vs-stock edge noise). The shine sweep over a focused
+home capsule moves a wider copy of its gradient with a transform instead of animating `background-position`; Steam's
+duration, easing, opacity and sweep positions are kept (the tile moves 3.6 capsule widths in both). Frozen at seven
+times of the sweep, the capsule art differs from stock by at most 2 of 255.
+
+It is off because every single press gets slower while only a held D-pad gets faster. Two pairs, fresh sessions:
+
+| | Home held: frames per s (p95 ms) | Home presses: frames per s | Library held: frames per s | Press to present (ms) | Commit to present (ms) |
+| --- | --- | --- | --- | --- | --- |
+| Pair 1, stock | 24.1 (133) | 31.6 | 13.2 | 411 | 85 |
+| Pair 1, `shinefx` | 29.9 (83) | 26.4 | 26.9 | 447 | 100 |
+| Pair 2, stock | 30.2 (83) | 32.7 | 26.2 | 422 | 94 |
+| Pair 2, `shinefx` | 37.8 (50) | 32.1 | 30.1 | 451 | 101 |
+
+Likely cause of the slower press, not proven: the sweep's `::after` becomes its own compositor layer, five capsule
+widths wide, which is rasterised on the first frame of every focus change.
+
 ### Tried and not kept (round 4)
 
 | Option | Result |
@@ -510,5 +529,12 @@ every hold moved one card too far. Rarer: in 2 of about 40 traces the browser's 
 | `glowbake` (focus glow filtered once on a canvas) | Changes the look: the glow is darker, max 20 of 255 |
 | Mesa 26.3.1 (separate build) | Inside the spread: home held 27.0 against 22.7 frames per s, presses 24.6 against 25.0, library 17.7 against 19.5 |
 | Mesa main (27.0-devel) | Slower: home held 18.4 against 26.1 frames per s, presses 12.3 against 27.6 |
+| `--js-flags=--no-lazy-feedback-allocation` | Slower: script after a press 460 ms against 344, press to present 466 ms against 411 |
+| Page thread alone on CPU 3, the rest of Steam on CPUs 0-2 | Slower: home held 19.1 against 30.4 frames per s, press to present 533 ms against 499; the page thread still waited 27 % of its run time |
+| The same for the Steam client and web helper only (gamescope, Xwayland and games on all cores) | Slower: home held 23.4 against 30.8 frames per s, press to present 434 ms against 409 |
+
+Steam's page thread waits on the run queue for about a fifth of its run time (21 % over 46 s of presses and holds),
+but the page task after a press is not what waits: its wall time is within 10-17 ms of its thread time with or without
+a core to itself. The cost is the task's own work.
 
 The GPU process main thread has no hot spot: ANGLE and Chromium 49 %, Mesa 28 %, kernel 20 %.
