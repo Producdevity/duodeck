@@ -248,10 +248,14 @@ Steam's files cannot be edited: its checksum pass reinstalls the client. `steam-
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so
    opening them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade <dir>`
-   (options under Navigation speed below), which opens the FIFOs and removes the directory;
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade <dir>`
+   (options under Navigation speed and Frame rate and the press path below), which opens the FIFOs and removes the
+   directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
+
+With or without light effects, the web helper gets Steam's own `--enable-features` list with
+`AllowUndamagedNonrootRenderPassToSkip` appended (Chromium keeps only the last `--enable-features`).
 
 steamwebhelper closes every inherited fd above 2 when it starts. The preload library
 (`rootfs/src/steam-devtools-pipe.c`) keeps 3 and 4 open in the browser process only, when its command line has
@@ -439,3 +443,72 @@ Same method, against the shipped options with `focusfirst,focusecho` in the same
 | `--disable-gpu-vsync` | 219, 228 | Inside the spread |
 | `--gpu-rasterization-msaa-sample-count=0` | 235, 236 | Inside the spread |
 | `mqfreeze` (Quick Access media queries fixed at the shown size) | Quick Access open 990-1128 against 982-1046 | No gain: the window keeps its shown size after the first open |
+
+## Frame rate and the press path (round 4)
+
+**Decision: `AllowUndamagedNonrootRenderPassToSkip` and `heroshade` are on.** Both draw the same pixels with less
+GPU work. Press latency did not move: it is set by work on Steam's page thread, measured hop by hop below.
+
+| Option | Look | What |
+| --- | --- | --- |
+| `AllowUndamagedNonrootRenderPassToSkip` (web helper feature) | Same look, less work | The compositor reuses filter, mask and blend passes whose content did not change |
+| `heroshade` | Same look, less work | The hero art's `brightness(50%)` filter becomes a 50 % black layer; pixel check max difference 2 of 255, mean 0.06 |
+
+Fresh sessions, one round each (2026-11-30, `CEF_GPU=1`, `--use-angle=gles`). Frame rate from gamescope; CPU ms per
+frame from Chrome traces of the same windows (all web helper threads).
+
+| | Before | Feature only | Feature, `heroshade` and ANGLE sync features |
+| --- | --- | --- | --- |
+| Home, held D-pad: frames per s | 21.5; 18.3 | 28.6 | 28.2 |
+| Home, presses 3 per s: frames per s | 24.9; 23.0 | 27.7 | 29.0 |
+| Library, held D-pad: frames per s | 22.2; 19.7 | 26.2 | 21.3 |
+| Home, held: CPU ms per frame | 27.4 | | 18.0 |
+| Home, presses: CPU ms per frame | 23.2 | | 16.8 |
+| Non-root render passes per frame | 5.6 | | 4.4 |
+| Press to new focus presented (ms) | 436; 406 | 431 | 414 |
+
+- Two rounds of "Before", one per pair. The ANGLE features (`disableSyncControlSupport,disableTimestampQueries`) gave
+  no gain in round 3 and are not shipped.
+- `heroshade`'s own frame-rate gain is not separable from the feature's at this noise level; it removes the hero
+  art's render pass.
+
+### The press path
+
+One single press, from the key edge to the frame on screen. Key edges are written into `gpio-keys-control`, ahead of
+InputPlumber; a reader on Steam's virtual controller (hidraw) times InputPlumber's report; a Chrome trace times the
+page side on the same clock. Median of 6 presses on the home screen, shipped options.
+
+| Hop | At (ms) | Step (ms) | What |
+| --- | --- | --- | --- |
+| InputPlumber's controller report | 0.6 | 0.6 | |
+| Steam client, web helper, page (`HandleControllerInputMessages`) | 3.3 | 2.7 | |
+| Steam's direction event | 5.1 | 1.8 | |
+| Focus moves (`focusin`) | 166 | 161 | Steam's carousel scroll animation runs first; focus moves when it ends |
+| Commit of the frame with the new focus | 325 | 159 | One page task: React render 100-130 ms, style 32-49 ms, paint 13-17 ms |
+| Presented | 428 | 103 | Raster, GPU draw, swap |
+
+- Input, InputPlumber and the IPC to the page take about 5 ms together.
+- The scroll animation before focus is Steam's design (`snapscroll` cut it and was removed as a motion change).
+- The page task is CPU-bound: thread time is 85-95 % of its wall time, with the CPU at 1.99 GHz (performance
+  governor).
+- For 1.2 s after a press the page's main thread is 80 % busy: script 340-390 ms, style 156-164 ms, paint and
+  layerize 230-260 ms. Layerize alone is 6-12 ms in most frames.
+
+### Late release on a held D-pad
+
+Releasing a held D-pad reaches the controller report in 0.8 ms but the page 149-628 ms later (median 242, 6 holds).
+In each case the page's main thread was 95-100 % busy in that window with 180-300 ms frames, the re-render of each
+repeat. Steam's held-direction repeat is a timer in the page, so one more repeat fires before the release is read:
+every hold moved one card too far. Rarer: in 2 of about 40 traces the browser's IO thread was off CPU for 1.3-3.3 s
+(wall time far above thread time), which delays the release by that much.
+
+### Tried and not kept (round 4)
+
+| Option | Result |
+| --- | --- |
+| `capnofilter` (focused capsule without `filter: brightness(1)`) | Changes the look: the capsule art is about 11 % softer (edge energy 22.5 against 25.4) |
+| `glowbake` (focus glow filtered once on a canvas) | Changes the look: the glow is darker, max 20 of 255 |
+| Mesa 26.3.1 (separate build) | Inside the spread: home held 27.0 against 22.7 frames per s, presses 24.6 against 25.0, library 17.7 against 19.5 |
+| Mesa main (27.0-devel) | Slower: home held 18.4 against 26.1 frames per s, presses 12.3 against 27.6 |
+
+The GPU process main thread has no hot spot: ANGLE and Chromium 49 %, Mesa 28 %, kernel 20 %.

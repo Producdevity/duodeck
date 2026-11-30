@@ -6,6 +6,10 @@
 # patch-webhelper.py by xXJSONDeruloXx). Steam would otherwise kill slow renderers as unresponsive.
 if [ "$1" = 0x7c ]; then
   shift
+  # Chromium keeps only the last --enable-features, so Steam's own list is extended rather than replaced.
+  # AllowUndamagedNonrootRenderPassToSkip lets the compositor reuse render passes that did not change.
+  feat=AllowUndamagedNonrootRenderPassToSkip
+  for a; do case $a in --enable-features=*) feat=${a#--enable-features=},$feat ;; esac; done
   # WEBHELPER_EXTRA_ARGS is a list of words
   if [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") &&
     mkfifo "$fifo/in" "$fifo/out"; then
@@ -14,12 +18,12 @@ if [ "$1" = 0x7c ]; then
     # does not start; steam-effects removes them once open. steamwebhelper closes inherited fds when it starts;
     # steam-devtools-pipe.so keeps 3 and 4 open.
     exec 3<>"$fifo/in" 4<>"$fifo/out"
-    /usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade "$fifo" 3>&- 4>&- &
+    /usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade "$fifo" 3>&- 4>&- &
     # shellcheck disable=SC2086
     LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so${LD_PRELOAD:+:$LD_PRELOAD} \
-      exec "$@" --disable-hang-monitor $WEBHELPER_EXTRA_ARGS --remote-debugging-pipe
+      exec "$@" --disable-hang-monitor --enable-features="$feat" $WEBHELPER_EXTRA_ARGS --remote-debugging-pipe
   fi
   # shellcheck disable=SC2086
-  exec "$@" --disable-hang-monitor $WEBHELPER_EXTRA_ARGS
+  exec "$@" --disable-hang-monitor --enable-features="$feat" $WEBHELPER_EXTRA_ARGS
 fi
 exec /usr/bin/taskset "$@"

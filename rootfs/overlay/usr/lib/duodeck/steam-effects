@@ -27,6 +27,8 @@ rebuilt when Steam adds styles. <options> is a comma list:
             .gpfocuswithin while such a selector exists (about 900 elements, 150-300 ms, each time Quick Access opens
             or closes); Steam's controller focus moves DOM focus too, so :focus-within matches the same fields
   navpin    in SharedJSContext, Steam's focus mode stays on the controller after mouse, touch or trackpad input
+  heroshade the home screen's hero art keeps its look with a 50 % black layer over it instead of a brightness(50%)
+            filter, which costs a render pass on every frame that redraws it
   focusfx   a home capsule that gains or loses focus changes look without effects that repaint it on every frame:
             no shine sweep, the 2 px ring is there at once, brightness and shadow switch at once (the .3 s lift
             stays), and a capsule label that hides skips its .5 s fade, which is invisible (visibility goes first);
@@ -138,6 +140,11 @@ PAGE_JS = r"""
   // Class names are from Steam CLSTAMP 11201321: LibraryItemBox WYgDg9NyCcMIVuMyZ_NBC, CarouselGameLabelWrapper
   // ZkD6We6MqGbOsa9K3yiY3 (shown state _3tdVJpA0NVV1y7pIQ87DkB).
   const CSS = {
+    heroshade: [
+      '._3Mp8R2wnoCl6ko0HAX8IHE{filter:none!important}',
+      '._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{content:"";position:absolute;inset:0;' +
+        'background:rgba(0,0,0,.5);pointer-events:none}',
+      '.BigArtMode ._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{display:none}'],
     focusquiet: [
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC,.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus' +
         '{transition:transform .3s cubic-bezier(0.16, 0.86, 0.43, 0.99)!important}',
