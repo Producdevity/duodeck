@@ -52,7 +52,11 @@ reuse() {
 reuse "$DEVICE_NAME/kernel" "tools/build-kernel.sh $DEVICE_NAME" tools/build-kernel.sh kernel "devices/$DEVICE_NAME"
 reuse fex-rootfs tools/build-fex-rootfs.sh tools/build-fex-rootfs.sh fex-rootfs packages/fex-mesa packages/mesa
 reuse d3dtest/sarek tools/build-d3dtests.sh tools/build-d3dtests.sh tools/d3dtest
-for name in $(sed -n 's/^for name in \(.*\); do$/\1/p' "$wt/tools/build-rootfs.sh"); do
+# the package loop in build-rootfs.sh may span several lines
+names=$(awk '/^for name in/ {f = 1} f {s = s " " $0} f && /; do$/ {exit}
+  END {gsub(/\\/, "", s); sub(/^ *for name in /, "", s); sub(/; do$/, "", s); gsub(/ +/, " ", s); print s}' "$wt/tools/build-rootfs.sh")
+[ -n "$names" ] || { echo "no package list in tools/build-rootfs.sh"; exit 1; }
+for name in $names; do
   recipe=$wt/packages/$name/PKGBUILD
   epoch=$(sed -n 's/^epoch=//p' "$recipe")
   file=$name-${epoch:+$epoch:}$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")-aarch64.pkg.tar.xz
