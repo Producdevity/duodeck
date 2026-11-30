@@ -1,0 +1,27 @@
+#!/bin/sh
+# systemd-sleep hook: duodeck pre|post suspend
+#  - The SDIO Wi-Fi chip is unbound before the sleep and bound again after it (duodeck-sleep-wifi), instead of relying on
+#    the driver's own suspend and resume. NetworkManager reconnects when wlan0 returns.
+#  - A sleep that Steam starts (Power > Sleep, idle sleep) leaves its UI on the "going to sleep" video and the running
+#    game frozen until the UI is told the system resumed (steam-ui-resume).
+# InputPlumber's own inputplumber-suspend.service unplugs the virtual pad, which vhci_hcd needs before it suspends.
+STATE=/run/duodeck-sleep-sdio
+case "$1" in
+  pre)
+    logger -t duodeck-sleep "going to sleep ($2)"
+    rm -f /run/duodeck-sleep-woke "$STATE"
+    for dev in /sys/bus/sdio/devices/*; do
+      [ -e "$dev/driver" ] || continue
+      echo "$(basename "$dev") $(basename "$(readlink "$dev/driver")")" >>"$STATE"
+      echo "$(basename "$dev")" >"$dev/driver/unbind"
+    done
+    sync
+    ;;
+  post)
+    logger -t duodeck-sleep "woke up ($2)"
+    [ -f "$STATE" ] && systemd-run --no-block --quiet --collect --unit=duodeck-sleep-wifi /usr/lib/duodeck/duodeck-sleep-wifi
+    systemd-run --no-block --quiet --collect --unit=duodeck-steam-ui-resume /usr/lib/duodeck/steam-ui-resume
+    touch /run/duodeck-sleep-woke
+    ;;
+esac
+exit 0

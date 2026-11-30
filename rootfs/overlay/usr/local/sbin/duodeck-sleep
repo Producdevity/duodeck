@@ -1,0 +1,44 @@
+#!/bin/sh
+# duodeck-sleep status        mem_sleep mode, the RTC that can wake the device, wake sources and how often each woke it
+# duodeck-sleep test [secs]   sleeps through the real path (logind, systemd-sleep, the hooks) with an RTC alarm [60 s] as
+#                             the fallback; close and open the lid or press the power key within that time. Prints what
+#                             woke the device: lid, power-key or rtc. Needs someone at the device: if it does not wake,
+#                             only holding the power key turns it off.
+rtc() {  # the RK817 PMIC's RTC: its alarm reaches the wake path through the PMIC interrupt
+  for r in /sys/class/rtc/rtc*; do
+    case "$(basename "$(readlink -f "$r/device")")" in rk808-rtc*) echo "$r"; return ;; esac
+  done
+}
+count() {  # active_count of the wakeup source whose name starts with $1
+  for w in /sys/class/wakeup/wakeup*; do
+    case "$(cat "$w/name" 2>/dev/null)" in "$1"*) cat "$w/active_count"; return ;; esac
+  done
+  echo 0
+}
+case "${1:-status}" in
+  status)
+    echo "mem_sleep: $(cat /sys/power/mem_sleep)"
+    echo "wake RTC: $(rtc)"
+    for w in /sys/class/wakeup/wakeup*; do echo "wake source $(cat "$w/name"): woke $(cat "$w/active_count") times"; done
+    ;;
+  test)
+    secs=${2:-60}
+    r=$(rtc); [ -n "$r" ] || { echo "no RK817 RTC found"; exit 1; }
+    lid0=$(count gpio-keys-hall) key0=$(count rk805-pwrkey) rtc0=$(count rk808-rtc)
+    echo 0 >"$r/wakealarm"; echo "+$secs" >"$r/wakealarm"
+    rm -f /run/duodeck-sleep-woke
+    echo "sleeping now; close and open the lid or press the power key within $secs s (the RTC alarm is the fallback)"
+    systemctl suspend
+    i=0; while [ ! -f /run/duodeck-sleep-woke ] && [ "$i" -lt $((secs + 90)) ]; do sleep 1; i=$((i + 1)); done
+    echo 0 >"$r/wakealarm"
+    lid1=$(count gpio-keys-hall) key1=$(count rk805-pwrkey) rtc1=$(count rk808-rtc)
+    if [ "$key1" -gt "$key0" ]; then src=power-key
+    elif [ "$lid1" -gt "$lid0" ]; then src=lid
+    elif [ "$rtc1" -gt "$rtc0" ]; then src=rtc
+    else src=unknown; fi
+    echo "woke up; source: $src (lid $lid0->$lid1, power key $key0->$key1, rtc $rtc0->$rtc1)"
+    journalctl -b -k -o cat -g "PM: suspend (entry|exit)" | tail -2
+    echo "suspend_stats: success $(cat /sys/power/suspend_stats/success) fail $(cat /sys/power/suspend_stats/fail)"
+    ;;
+  *) echo "usage: duodeck-sleep status|test [secs]"; exit 2 ;;
+esac

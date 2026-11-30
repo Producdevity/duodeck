@@ -1,0 +1,77 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""steam-ui-resume [timeout-s]: after a wake, tells Steam's UI that the system resumed (run as root by the sleep hook).
+
+A sleep that Steam starts (Power > Sleep, its idle timer) shows a full-screen "going to sleep" video, freezes the
+running game and waits for the client to report the resume; on SteamOS that report comes from a system service that
+DuoDeck does not have. SuspendResumeStore.InitiateResume() in SharedJSContext is what the report calls. Nothing is
+done when Steam did not start the sleep. DevTools is reached through steam-effects' relay socket (uid 0 only), never a
+TCP port. Prints resumed, idle, no store, or nothing after the timeout (exit 1)."""
+import glob, json, socket, sys, time
+
+JS = """(function(){
+  if (typeof SuspendResumeStore === "undefined") return "no store";
+  if (!SuspendResumeStore.m_bSuspending) return "idle";
+  SuspendResumeStore.InitiateResume();
+  return "resumed";
+})()"""
+
+
+class Conn:
+    def __init__(self, path, timeout=10):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.settimeout(timeout)
+        self.s.connect(path)
+        self.buf, self.next = b"", 0
+
+    def call(self, method, session=None, **params):
+        self.next += 1
+        msg = {"id": self.next, "method": method, "params": params}
+        if session:
+            msg["sessionId"] = session
+        self.s.sendall(json.dumps(msg).encode() + b"\0")
+        while True:
+            while b"\0" not in self.buf:
+                chunk = self.s.recv(1 << 16)
+                if not chunk:
+                    raise OSError("relay closed the connection")
+                self.buf += chunk
+            raw, self.buf = self.buf.split(b"\0", 1)
+            m = json.loads(raw)
+            if m.get("id") == self.next:
+                if "error" in m:
+                    raise OSError(str(m["error"]))
+                return m.get("result", {})
+
+
+def evaluate():
+    for path in sorted(glob.glob("/run/user/*/steam-devtools.sock")):
+        c = Conn(path)
+        try:
+            for t in c.call("Target.getTargets")["targetInfos"]:
+                if t.get("type") == "page" and "SharedJSContext" in t.get("title", ""):
+                    sid = c.call("Target.attachToTarget", targetId=t["targetId"], flatten=True)["sessionId"]
+                    r = c.call("Runtime.evaluate", sid, expression=JS, returnByValue=True)
+                    c.call("Target.detachFromTarget", sessionId=sid)
+                    return r.get("result", {}).get("value")
+        finally:
+            c.s.close()
+    return None
+
+
+def main():
+    end = time.monotonic() + (float(sys.argv[1]) if len(sys.argv) > 1 else 45)
+    while time.monotonic() < end:
+        try:
+            r = evaluate()
+        except (OSError, ValueError, KeyError):
+            r = None
+        if r in ("resumed", "idle", "no store"):
+            print("steam-ui-resume: %s" % r)
+            return 0
+        time.sleep(2)  # Steam's UI can take a few seconds to answer after the thaw
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

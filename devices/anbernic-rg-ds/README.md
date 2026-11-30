@@ -53,6 +53,15 @@ Deck's trackpads. The capability map `duodeck_touchpads.yaml` turns its `BTN_0` 
   come back: on 2026-11-30 a `deep` suspend with a 20 s RTC alarm stayed asleep through the alarm and a power key
   press, and the device had to be powered off by holding the power key. The kernel has no RAM console (pstore without
   `PSTORE_RAM`), so the hang point is not known. `s2idle` on the device itself is not verified yet.
+  The sleep hook (`/usr/lib/systemd/system-sleep/duodeck`) unbinds the SDIO Wi-Fi chip before the sleep and binds it
+  again after (`duodeck-sleep-wifi`, retried), and after a sleep that Steam started tells Steam's UI that the system
+  resumed (`steam-ui-resume`, `SuspendResumeStore.InitiateResume()` over steam-effects' DevTools relay); without that
+  Steam stays on its "going to sleep" video with the game frozen. The 3 min `WatchdogSec` of systemd's own services is
+  off (`10-duodeck-no-watchdog.conf`): the monotonic clock runs through an s2idle sleep, so a longer sleep would get
+  them killed on the wake. The SoC watchdog (`RuntimeWatchdogSec=40s`, `dw_wdt`) does not fire during a sleep: its
+  suspend callback gates `tclk_wdt_ns` and `pclk_wdt_ns`, which have no other user, and the 50 min `deep` hang above
+  did not reset the device. `duodeck-sleep status` lists the wake sources; `duodeck-sleep test [secs]` sleeps with an
+  RTC alarm as the fallback and prints what woke the device (needs someone at the device).
 
 ## GPU drivers
 
