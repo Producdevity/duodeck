@@ -216,7 +216,8 @@ class Relay:
     """Root's DevTools access to the browser while this program holds the pipe: a Unix socket at
     $XDG_RUNTIME_DIR/steam-devtools.sock that takes connections from uid 0 only, so games and ports, which run as the
     same user as Steam, cannot use it. Messages are DevTools JSON, each followed by a NUL byte, as on the pipe.
-    Targets are reached through Target.attachToTarget (always flattened) and the sessionId it returns."""
+    Targets are reached through Target.attachToTarget (always flattened) and the sessionId it returns; browser-wide
+    domains with events of their own (Tracing) through Target.attachToBrowserTarget."""
 
     def __init__(self, pipe, path):
         self.pipe, self.path = pipe, path
@@ -287,7 +288,7 @@ class Relay:
                 if not entry:
                     return False
                 client, cid, method, params = entry
-                if method == "Target.attachToTarget":
+                if method in ("Target.attachToTarget", "Target.attachToBrowserTarget"):
                     sid = (msg.get("result") or {}).get("sessionId")
                     if sid and not client.closed:
                         self.owners[sid] = client
