@@ -27,6 +27,16 @@ rebuilt when Steam adds styles. <options> is a comma list:
             .gpfocuswithin while such a selector exists (about 900 elements, 150-300 ms, each time Quick Access opens
             or closes); Steam's controller focus moves DOM focus too, so :focus-within matches the same fields
   navpin    in SharedJSContext, Steam's focus mode stays on the controller after mouse, touch or trackpad input
+  focusfx   a home capsule that gains or loses focus changes look without effects that repaint it on every frame:
+            no shine sweep, the 2 px ring is there at once, brightness and shadow switch at once (the .3 s lift
+            stays), and a capsule label that hides skips its .5 s fade, which is invisible (visibility goes first);
+            the same as focusquiet and focusstill together
+  focusquiet  the focusfx transitions part: brightness and shadow switch at once and hidden labels skip their fade
+  focusstill  the focusfx animations part: no shine sweep and no ring settle
+  focusfirst  in SharedJSContext, the first D-pad press of a move runs as a React transition, so the frame that shows
+            the new focus does not wait for the hero art and game details to re-render
+  focusecho  in SharedJSContext, the new focus gets its classes at once and the store notifications of the move wait
+            for the next frame; with focusfirst, about 60 ms off the first frame after a press
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import json
 import os
@@ -125,6 +135,17 @@ PAGE_JS = r"""
     has.observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
                                                      attributeOldValue: true, attributeFilter: filter });
   };
+  // Class names are from Steam CLSTAMP 11201321: LibraryItemBox WYgDg9NyCcMIVuMyZ_NBC, CarouselGameLabelWrapper
+  // ZkD6We6MqGbOsa9K3yiY3 (shown state _3tdVJpA0NVV1y7pIQ87DkB).
+  const CSS = {
+    focusquiet: [
+      '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC,.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus' +
+        '{transition:transform .3s cubic-bezier(0.16, 0.86, 0.43, 0.99)!important}',
+      ':not(.gpfocuswithin)>.ZkD6We6MqGbOsa9K3yiY3:not(._3tdVJpA0NVV1y7pIQ87DkB){transition:none!important}'],
+    focusstill: [
+      '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.gpfocus::after{animation:none!important}',
+      '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus{animation:none!important}'],
+  };
   const build = () => {
     const out = [], seen = new Set(), found = [], ph = [];
     const walk = (rules, cond) => {
@@ -199,6 +220,7 @@ PAGE_JS = r"""
     if (opts.rvscroll)
       out.push('.ReactVirtualized__Grid__innerScrollContainer,.ReactVirtualized__Collection__innerScrollContainer,' +
                '.ReactVirtualized__Masonry__innerScrollContainer{pointer-events:inherit!important}');
+    for (const k of Object.keys(CSS)) if (opts[k] || (opts.focusfx && (k === 'focusquiet' || k === 'focusstill'))) out.push(...CSS[k]);
     const text = out.join('\n');
     if (el.textContent !== text) el.textContent = text;
     if (document.head && document.head.lastElementChild !== el) document.head.appendChild(el);
@@ -284,6 +306,156 @@ NAVPIN_JS = r"""
     return true;
   };
   const loop = () => { if (!pin() && ++tries < 600) setTimeout(loop, 200); };
+  loop();
+  return 'installed';
+})()
+"""
+
+
+# The first D-pad press of a move (not its repeats) is dispatched inside React's startTransition. The focus classes
+# come from useSyncExternalStore, which React always renders synchronously; every other state update the move triggers
+# (hero art, game details) becomes a time-sliced transition, so the frame with the new focus no longer waits for them.
+# Repeats stay synchronous: as transitions, a held D-pad moved half as many cards.
+FOCUSFIRST_JS = r"""
+(() => {
+  if (window.__duodeckFocusFirst) return 'again';
+  window.__duodeckFocusFirst = 'waiting';
+  let tries = 0;
+  const patch = () => {
+    const c = self.webpackChunksteamui;
+    if (!c || c.push === Array.prototype.push) return false;
+    let req;
+    c.push([[Symbol('duodeck')], {}, (r) => { req = r; }]);
+    if (!req || !req.m) return false;
+    const get = (id) => req.c ? req.c[id] && req.c[id].exports : req(id);
+    let react = null, base = null;
+    for (const id of Object.keys(req.m)) {
+      const src = String(req.m[id] || '');
+      if (!react && src.includes('startTransition') && src.includes('__CLIENT_INTERNALS_DO_NOT_USE')) {
+        const x = get(id);
+        if (x && typeof x.startTransition === 'function' && typeof x.createElement === 'function') react = x;
+      }
+      if (!base && src.includes('m_ButtonRepeatHandler') && src.includes('DispatchButtonDown')) {
+        for (const v of Object.values(get(id) || {}))
+          if (typeof v === 'function' && v.prototype && typeof v.prototype.DispatchButtonDown === 'function') base = v;
+      }
+    }
+    if (!react || !base) return false;
+    const p = base.prototype;
+    if (Object.prototype.hasOwnProperty.call(p, '__duodeckDispatch')) return true;
+    const orig = p.__duodeckDispatch = p.DispatchButtonDown;
+    p.DispatchButtonDown = function (button, ...rest) {
+      if (button < 9 || button > 12 || rest[0]) return orig.call(this, button, ...rest);
+      let r;
+      react.startTransition(() => { r = orig.call(this, button, ...rest); });
+      return r;
+    };
+    window.__duodeckFocusFirst = 'patched ' + react.version;
+    return true;
+  };
+  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  loop();
+  return 'installed';
+})()
+"""
+
+# During a D-pad move the newly focused element gets Steam's gpfocus class straight away (and the old one loses it),
+# and the useSyncExternalStore notifications the move fires (focus state, MobX observers, queries) are held until
+# the window has drawn its next frame. React then renders the move as before and sets the same classes. Without this
+# the frame with the new focus waits for that whole synchronous re-render (about 125 ms on the home screen).
+FOCUSECHO_JS = r"""
+(() => {
+  if (window.__duodeckFocusEcho) return 'again';
+  window.__duodeckFocusEcho = 'waiting';
+  let tries = 0, moving = false, pending = new Set(), scheduled = false, win = null;
+  const wrapped = new WeakMap();
+  const flush = () => {
+    scheduled = false;
+    const p = pending;
+    pending = new Set();
+    for (const cb of p) try { cb(); } catch (e) {}
+  };
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    const w = win || window;
+    let done = false;
+    const go = () => { if (!done) { done = true; flush(); } };
+    const t = setTimeout(go, 100);
+    w.requestAnimationFrame(() => w.setTimeout(() => { clearTimeout(t); go(); }, 0));
+  };
+  const uses = (orig) => function (subscribe, ...rest) {
+    let w = typeof subscribe === 'function' && wrapped.get(subscribe);
+    if (typeof subscribe === 'function' && !w) {
+      w = (cb) => subscribe(function () {
+        if (moving) { pending.add(cb); window.__duodeckEchoHeld = (window.__duodeckEchoHeld || 0) + 1; }
+        else return cb.apply(this, arguments);
+      });
+      wrapped.set(subscribe, w);
+    }
+    return orig.call(this, w || subscribe, ...rest);
+  };
+  const patch = () => {
+    const c = self.webpackChunksteamui;
+    if (!c || c.push === Array.prototype.push) return false;
+    let req;
+    c.push([[Symbol('duodeck')], {}, (r) => { req = r; }]);
+    if (!req || !req.m) return false;
+    const get = (id) => req.c ? req.c[id] && req.c[id].exports : req(id);
+    const stores = [];
+    let base = null, node = null;
+    for (const id of Object.keys(req.m)) {
+      const src = String(req.m[id] || '');
+      if (src.includes('useSyncExternalStore')) {
+        const x = get(id);
+        if (x && typeof x.useSyncExternalStore === 'function' && !stores.includes(x)) stores.push(x);
+      }
+      if (!base && src.includes('m_ButtonRepeatHandler') && src.includes('DispatchButtonDown')) {
+        for (const v of Object.values(get(id) || {}))
+          if (typeof v === 'function' && v.prototype && typeof v.prototype.DispatchButtonDown === 'function') base = v;
+      }
+      if (!node && src.includes('SetDOMFocusAndScroll(')) {
+        for (const v of Object.values(get(id) || {}))
+          if (typeof v === 'function' && v.prototype && typeof v.prototype.SetDOMFocusAndScroll === 'function') node = v;
+      }
+    }
+    if (!stores.length || !base || !node) return false;
+    for (const x of stores) {
+      if (x.useSyncExternalStore.__duodeck) continue;
+      const f = uses(x.useSyncExternalStore);
+      f.__duodeck = true;
+      try { x.useSyncExternalStore = f; } catch (e) {}
+    }
+    const n = node.prototype, b = base.prototype;
+    if (!Object.prototype.hasOwnProperty.call(n, '__duodeckFocus')) {
+      const focus = n.__duodeckFocus = n.SetDOMFocusAndScroll;
+      n.SetDOMFocusAndScroll = function (...a) {
+        const r = focus.apply(this, a);
+        const el = this.m_element;
+        if (moving && el && el.isConnected && this.m_Tree && this.m_Tree.BIsActiveFocus()) {
+          const old = [...el.ownerDocument.querySelectorAll('.gpfocus')].filter(x => x !== el);
+          if (old.length) {
+            for (const x of old) x.classList.remove('gpfocus');
+            el.classList.add('gpfocus');
+            win = el.ownerDocument.defaultView;
+          }
+        }
+        return r;
+      };
+    }
+    if (!Object.prototype.hasOwnProperty.call(b, '__duodeckEcho')) {
+      const dispatch = b.__duodeckEcho = b.DispatchButtonDown;
+      b.DispatchButtonDown = function (button, ...rest) {
+        if (button < 9 || button > 12 || moving) return dispatch.call(this, button, ...rest);
+        moving = true;
+        try { return dispatch.call(this, button, ...rest); }
+        finally { moving = false; if (pending.size) schedule(); }
+      };
+    }
+    window.__duodeckFocusEcho = 'patched ' + stores.filter(x => x.useSyncExternalStore.__duodeck).length + (req.c ? ' c' : ' noc');
+    return true;
+  };
+  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
   loop();
   return 'installed';
 })()
@@ -568,7 +740,8 @@ def main():
     except OSError as e:
         print(f"steam-effects: no relay socket: {e!r}", file=sys.stderr)
     try:
-        shared = ";\n".join(js for k, js in (("snapscroll", SNAPSCROLL_JS), ("navpin", NAVPIN_JS)) if opts.get(k))
+        shared = ";\n".join(js for k, js in (("snapscroll", SNAPSCROLL_JS), ("navpin", NAVPIN_JS),
+                                            ("focusfirst", FOCUSFIRST_JS), ("focusecho", FOCUSECHO_JS)) if opts.get(k))
         handle = handler(pipe, PAGE_JS.replace("__OPTS__", json.dumps(opts)), shared or None)
         for m in pipe.messages():
             if relay and relay.route(m):

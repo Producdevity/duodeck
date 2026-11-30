@@ -246,7 +246,7 @@ Steam's files cannot be edited: its checksum pass reinstalls the client. `steam-
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so
    opening them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,snapscroll,navpin,phfocus,blurfade <dir>`
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,snapscroll,navpin,phfocus,blurfade,focusfirst,focusecho <dir>`
    (options under Navigation speed below), which opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
@@ -315,7 +315,7 @@ One session with the shipped files, UI scale 0.8:
 ## Navigation speed
 
 Moving between game cards on the home screen took about 0.6 s from press to the new focus on screen, and a held D-pad
-moved 2 cards per s. Six more `steam-effects` options fix the causes; all are on by default.
+moved 2 cards per s. Eight more `steam-effects` options fix the causes; all are on by default.
 
 ### Causes
 
@@ -371,3 +371,64 @@ Tried and not shipped (same method):
 - Polling the Quick Access key every 16 ms instead of 60 (ADC key, `60-duodeck-stick-poll.rules`) is shipped: it
   takes 30 ms off that key on average and 44 at worst.
 
+
+### First frame after a press
+
+**Decision: `focusfirst` and `focusecho` are on by default.** The frame that shows the new focus comes 50-60 ms
+sooner on the home screen and about 40 ms sooner in the library. A held D-pad moves as many cards as before.
+
+Without them, Steam handles a D-pad press in one synchronous React render: the focus classes, the hero art, the game
+details and every store that watches focus. The frame with the new focus waits for all of it.
+
+- `focusfirst` runs the first press of a move inside React's `startTransition`. The focus classes come from
+  `useSyncExternalStore`, which React always renders at once; the hero art and game details become a transition that
+  React renders after the frame. Repeats of a held press stay synchronous: as transitions, a held D-pad moved 4-5
+  cards in 3 s instead of 8-12.
+- `focusecho` gives the new element Steam's `gpfocus` class at once and holds the store notifications of the move
+  until the window has drawn its next frame. React then renders as before and sets the same classes.
+- Alone, `focusecho` changes nothing (279-307 ms against 281-301): React renders the held updates in the same task.
+
+Median press to new focus presented over 6 single presses, one number per fresh session (2026-11-30, the shipped
+options before against the shipped options with these two):
+
+| | Before | `focusfirst,focusecho` |
+| --- | --- | --- |
+| Home, press to new focus presented (ms) | 281, 282, 291, 292, 298, 301 | 201, 219, 220, 229, 229, 236, 239, 244 |
+| Library (All Games), same (ms) | 159, 178 | 123, 129 |
+| Home, cards moved in 3 s of held D-pad right | 8-12 | 8-11 |
+
+### Where the rest goes
+
+Chrome traces of the home screen with both options, median of the frame that shows the new focus (about 230 ms):
+
+| Step | ms | What |
+| --- | --- | --- |
+| Input task | about 60 | `focus()` restyles 8 elements (7.5 ms); Steam's focus tree reads the new element's rect at once (`getBoundingClientRect`, 18 ms of style and 2 ms of layout); React renders the focus classes (12-15 ms) |
+| Main frame | about 40 | the carousel's scroll event forces another style pass inside react-virtualized (10 ms); paint, layerize and commit 15 ms |
+| GPU process draw | 50-75 | raster of 17-19 tiles 25-55 ms, of which the carousel's own layer 8-29 ms; filter, mask and blend passes 14-20 ms |
+| Swap to on screen | 10-20 | the next vsync |
+
+- Style costs about 0.5 ms per element on this CPU. Moving the rect read into the next frame (`lazyrect`, tested,
+  not kept) moves the same style work there: 222-234 ms against 219-244.
+- The carousel's own layer (`ReactVirtualized__Grid`, 640x220) is repainted whole on every move; the trace does not
+  say why. The focused capsule's shine and ring animations repaint its layer every frame for about 1 s after a move.
+
+### Tried and not kept (round 3)
+
+Same method, against the shipped options with `focusfirst,focusecho` in the same job:
+
+| Option | Press to present (ms) | Result |
+| --- | --- | --- |
+| `focusfx` (no shine sweep, instant ring, brightness and shadow) | 198, 207, 208, 209 against 229-239; library 120, 120 against 123, 129 | Faster on the home screen; changes the look, so off by default until that is decided |
+| `focusquiet` (the transitions part of `focusfx`) | 212, 227 | Inside the spread alone |
+| `focusstill` (the animations part of `focusfx`) | 215, 228 | Inside the spread alone |
+| `focusfirst` on every press, repeats included | 222, 225 | Held D-pad moved 4-5 cards in 3 s instead of 8-12 |
+| `lazyrect` (focus rect read in the next frame) | 234, 222 | Inside the spread |
+| `focushold` (transitions wait 120 ms) | 218, 234 | Inside the spread |
+| `heroflat` (no brightness filter on the hero art, a diagnostic) | 213, 213 against 201, 220 | Inside the spread: the hero art's filter pass is not what costs |
+| `herodim` (the hero art's brightness filter on its masked container, same look) | 220, 222 against 201, 220 | Inside the spread |
+| `cardlayer` (every home capsule its own layer) | 313, 316 against 261, 288 | Slower |
+| `glowlite` (glow without blur) with `cardlayer` | 317, 357 | Slower |
+| `--disable-gpu-vsync` | 219, 228 | Inside the spread |
+| `--gpu-rasterization-msaa-sample-count=0` | 235, 236 | Inside the spread |
+| `mqfreeze` (Quick Access media queries fixed at the shown size) | Quick Access open 990-1128 against 982-1046 | No gain: the window keeps its shown size after the first open |
