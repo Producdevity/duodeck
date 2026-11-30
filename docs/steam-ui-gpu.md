@@ -248,7 +248,7 @@ Steam's files cannot be edited: its checksum pass reinstalls the client. `steam-
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so
    opening them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,snapscroll,navpin,phfocus,blurfade,focusfirst,focusecho <dir>`
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade <dir>`
    (options under Navigation speed below), which opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
@@ -317,7 +317,10 @@ One session with the shipped files, UI scale 0.8:
 ## Navigation speed
 
 Moving between game cards on the home screen took about 0.6 s from press to the new focus on screen, and a held D-pad
-moved 2 cards per s. Eight more `steam-effects` options fix the causes; all are on by default.
+moved 2 cards per s. More `steam-effects` options address the causes. Only options that cut work are on by default.
+`snapscroll`, `focusfirst` and `focusecho` were removed from the default on 2026-11-30. They made a press look answered
+sooner by skipping the scroll animation or reordering the render, without drawing frames any faster. The results
+below were measured with them on.
 
 ### Causes
 
@@ -325,7 +328,7 @@ Found with Chrome traces of single D-pad presses and of Quick Access opening (st
 
 | Cause | Cost | Option |
 | --- | --- | --- |
-| The home carousel moves focus only when its 120 ms scroll animation ends; slow frames stretch it to 170-280 ms | press to focus event 170-250 ms | `snapscroll` |
+| The home carousel moves focus only when its 120 ms scroll animation ends; slow frames stretch it to 170-280 ms | press to focus event 170-250 ms | `snapscroll` (off: skips the scroll animation) |
 | react-virtualized sets `pointer-events: none` on the list while it scrolls and back 150 ms later; each change restyles every card | about 250 elements, twice per move | `rvscroll` |
 | The focus glow behind capsules is a blurred layer scaled about 20 times; its .4 s fade redraws it every frame | 60-70 ms GPU per focus frame | `blurfade` |
 | Steam starts in mouse mode; the first D-pad press (and any press after touch or mouse input) adds `Focusable` to about 180 panels | about 960 elements, close to 1 s | `navpin` |
@@ -337,7 +340,7 @@ Found with Chrome traces of single D-pad presses and of Quick Access opening (st
   completion, as when the animation runs out. `navpin` keeps the focus mode on the controller and sets it at start.
 - `phfocus` drops the `.gpfocuswithin` entry only when the same rule also has the `:focus-within` entry. Steam's
   controller focus moves DOM focus too, so the placeholder looks the same.
-- `blurfade`: the glow appears and goes without the .4 s fade; its look is unchanged.
+- `blurfade`: the glow appears and goes without the .4 s fade.
 
 ### Results
 
@@ -358,9 +361,10 @@ the press to the web helper presenting the frame.
 | Library, scrolling: frames per s | 36.3, 36.8, 38.7 | 36.3, 34.6, 36.2 |
 
 - The largest style recalculation on Quick Access open and close drops from 933 and 937 elements to 211.
-- Frames per s stay the same: with `snapscroll` a move draws fewer, larger steps, so frame rate is not the measure.
-- Trade-off: stock Steam shows the first frame of its scroll slide 90-160 ms after a press, before focus moves. With
-  `snapscroll` the first change is the new focus itself, at about 280 ms.
+- Frames per s stay the same. Most of the press-time gain came from `snapscroll`, which draws fewer, larger steps
+  instead of faster frames.
+- Stock Steam shows the first frame of its scroll slide 90-160 ms after a press, before focus moves. With
+  `snapscroll` the first change came at about 280 ms.
 
 Tried and not shipped (same method):
 
@@ -376,8 +380,9 @@ Tried and not shipped (same method):
 
 ### First frame after a press
 
-**Decision: `focusfirst` and `focusecho` are on by default.** The frame that shows the new focus comes 50-60 ms
-sooner on the home screen and about 40 ms sooner in the library. A held D-pad moves as many cards as before.
+**Decision: `focusfirst` and `focusecho` are off.** With them, the frame that shows the new focus comes 50-60 ms
+sooner on the home screen and about 40 ms sooner in the library. The hero art and game details then follow a frame
+or more later. The total work and the frame rate are unchanged.
 
 Without them, Steam handles a D-pad press in one synchronous React render: the focus classes, the hero art, the game
 details and every store that watches focus. The frame with the new focus waits for all of it.
