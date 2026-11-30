@@ -83,7 +83,7 @@ release=$(cat $r/etc/duodeck-release 2>/dev/null || true)
 for u in sshd.service iwd.service NetworkManager.service systemd-resolved.service systemd-timesyncd.service \
          bluetooth.service steam-session.service duodeck-wifi.service duodeck-ssh-keys.service \
          duodeck-pacman-init.service inputplumber.service inputplumber-suspend.service duodeck-components-tools.service \
-         duodeck-zram-recompress.service duodeck-gpu-clock.path duodeck-bootlog.timer \
+         duodeck-zram-recompress.service duodeck-gpu-clock.path duodeck-power.service duodeck-power.path duodeck-bootlog.timer \
          duodeck-components-update.timer duodeck-emulators-update.timer; do
   compgen -G "$r/etc/systemd/system/*.wants/$u" >/dev/null && ok "enabled: $u" || fail "not enabled: $u"
 done

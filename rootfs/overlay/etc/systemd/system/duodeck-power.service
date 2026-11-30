@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply the power profile (CPU and GPU clock caps)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duodeck-power apply
+
+[Install]
+WantedBy=multi-user.target

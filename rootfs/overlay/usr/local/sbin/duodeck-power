@@ -1,0 +1,64 @@
+#!/bin/sh
+# Power profiles. The RK3568 has no power limit to set, so a profile caps the highest clock of the CPU cores and of the
+# GPU (/usr/share/duodeck/power-profiles lists them). The cap is the only thing changed; governors stay as they are.
+#   duodeck-power apply    take a request left in /run/duodeck-power/request (by duodeck-power.path), then apply the saved profile
+#   duodeck-power set ID   save and apply a profile
+#   duodeck-power status   the saved profile and the clocks it set
+profiles=/usr/share/duodeck/power-profiles
+state=/var/lib/duodeck/power-profile
+run=/run/duodeck-power
+default=performance
+
+row() { awk -F'|' -v id="$1" '!/^#/ && $1 == id { print; exit }' "$profiles"; }
+saved() { id=$(cat "$state" 2>/dev/null); [ -n "$id" ] && [ -n "$(row "$id")" ] && echo "$id" || echo "$default"; }
+
+apply() {
+  line=$(row "$1")
+  [ -n "$line" ] || { echo "duodeck-power: no profile $1" >&2; return 1; }
+  cpu=$(echo "$line" | cut -d'|' -f3)
+  gpu=$(echo "$line" | cut -d'|' -f4)
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -w "$p/scaling_max_freq" ] && echo "$cpu" >"$p/scaling_max_freq"
+  done
+  for d in /sys/class/devfreq/*.gpu; do
+    [ -w "$d/max_freq" ] || continue
+    # The minimum must not stay above the new maximum: devfreq would then run at the minimum.
+    [ "$(cat "$d/min_freq")" -gt "$gpu" ] && echo "$gpu" >"$d/min_freq"
+    echo "$gpu" >"$d/max_freq"
+    # duodeck-gpu-clock holds the minimum at the maximum while an emulator that asked for it runs; keep that true.
+    systemctl is-active --quiet duodeck-gpu-clock.service && echo "$gpu" >"$d/min_freq"
+  done
+  mkdir -p "$run"
+  echo "$1" >"$run/active.new" && chmod 644 "$run/active.new" && mv -f "$run/active.new" "$run/active"
+}
+
+save() {
+  mkdir -p "${state%/*}"
+  echo "$1" >"$state.new" && mv -f "$state.new" "$state"
+}
+
+case $1 in
+apply)
+  if [ -e "$run/request" ] || [ -L "$run/request" ]; then
+    # The steam user writes this file; only a profile name from the list is taken from it.
+    req=$(head -c 64 "$run/request" 2>/dev/null | head -n 1)
+    rm -f "$run/request"
+    [ -n "$req" ] && [ -n "$(row "$req")" ] && save "$req"
+  fi
+  apply "$(saved)"
+  ;;
+set)
+  [ -n "$(row "$2")" ] || { echo "duodeck-power: no profile ${2:-}" >&2; exit 1; }
+  save "$2"
+  apply "$2"
+  ;;
+status)
+  echo "profile $(saved)"
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do echo "cpu max $(cat "$p/scaling_max_freq") kHz"; done
+  for d in /sys/class/devfreq/*.gpu; do echo "gpu min $(cat "$d/min_freq") max $(cat "$d/max_freq") Hz"; done
+  ;;
+*)
+  echo "usage: duodeck-power apply | set ID | status" >&2
+  exit 2
+  ;;
+esac

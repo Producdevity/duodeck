@@ -1,0 +1,8 @@
+[Unit]
+Description=Power profile requests from the bottom screen
+
+[Path]
+PathExists=/run/duodeck-power/request
+
+[Install]
+WantedBy=multi-user.target

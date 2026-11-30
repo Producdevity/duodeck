@@ -1,0 +1,5 @@
+# id|name|highest CPU clock (kHz)|highest GPU clock (Hz)|summary|frame rate in the reference scene (Balatro's main menu)
+# The CPU has 8 steps from 408 to 1992 MHz, the GPU 6 from 200 to 800 MHz. Performance is the SoC's full range.
+saver|Battery saver|1104000|400000000|CPU up to 1104 MHz, GPU up to 400 MHz|
+balanced|Balanced|1608000|600000000|CPU up to 1608 MHz, GPU up to 600 MHz|
+performance|Performance|1992000|800000000|CPU up to 1992 MHz, GPU up to 800 MHz|
