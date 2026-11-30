@@ -69,6 +69,14 @@ Sarek logs a "Degraded features" list at start. From its README, the expected ef
   meshes in some games);
 - no geometry shaders: anything a game draws through them is wrong or missing.
 
+Sarek's own copy, blit and resolve passes also used a geometry shader, to write every layer of a layered image in
+one draw, whenever the device lacks `VK_EXT_shader_viewport_index_layer`. PanVK on this GPU has neither. Its
+compiler stopped at the shader (`Unhandled intrinsic load_per_vertex_input`) and `vkCreateGraphicsPipelines`
+crashed. DREDGE hit this on its first pass after about four minutes of loading and exited with a black screen.
+`tools/d3dtest/sarek-patches/0001` builds those passes without the geometry shader when the device has none: a
+single-layer pass is unchanged, a layered one writes only its first layer. With it DREDGE reached its first screen
+and ran for 10 minutes. A geometry shader in a game itself still reaches the same compiler failure.
+
 ## Geometry shaders in upstream Mesa
 
 Checked on 2026-11-26 against Mesa main (27.0.0-devel) and its merge requests.

@@ -1,0 +1,53 @@
+Subject: [PATCH] dxvk: no geometry shader in copy, blit and resolve passes the device cannot run
+
+Without VK_EXT_shader_viewport_index_layer the meta passes add a geometry shader to
+pick the target layer, also when the device has no geometryShader feature. PanVK on
+Mali-G52 has neither, and its compiler crashed in vkCreateGraphicsPipelines on that
+shader (DREDGE, at its first mipmap generation or image copy). Such a device now gets
+the vertex shader alone: single-layer passes work, layered ones write the first layer.
+---
+diff --git a/src/dxvk/dxvk_meta_blit.cpp b/src/dxvk/dxvk_meta_blit.cpp
+index 7956b2e..66d3a7c 100644
+--- a/src/dxvk/dxvk_meta_blit.cpp
++++ b/src/dxvk/dxvk_meta_blit.cpp
+@@ -218,7 +218,9 @@ namespace dxvk {
+       m_shaderVert = createShaderModule(dxvk_fullscreen_layer_vert);
+     } else {
+       m_shaderVert = createShaderModule(dxvk_fullscreen_vert);
+-      m_shaderGeom = createShaderModule(dxvk_fullscreen_geom);
++      // Without either, a pass only writes its first layer
++      if (device->features().core.features.geometryShader)
++        m_shaderGeom = createShaderModule(dxvk_fullscreen_geom);
+     }
+   }
+ 
+diff --git a/src/dxvk/dxvk_meta_copy.cpp b/src/dxvk/dxvk_meta_copy.cpp
+index ed79bb4..11f7a28 100644
+--- a/src/dxvk/dxvk_meta_copy.cpp
++++ b/src/dxvk/dxvk_meta_copy.cpp
+@@ -167,7 +167,9 @@ namespace dxvk {
+       m_shaderVert = createShaderModule(dxvk_fullscreen_layer_vert);
+     } else {
+       m_shaderVert = createShaderModule(dxvk_fullscreen_vert);
+-      m_shaderGeom = createShaderModule(dxvk_fullscreen_geom);
++      // Without either, a pass only writes its first layer
++      if (device->features().core.features.geometryShader)
++        m_shaderGeom = createShaderModule(dxvk_fullscreen_geom);
+     }
+     
+     if (device->extensions().extShaderStencilExport) {
+diff --git a/src/dxvk/dxvk_meta_resolve.cpp b/src/dxvk/dxvk_meta_resolve.cpp
+index 55dde83..2f43131 100644
+--- a/src/dxvk/dxvk_meta_resolve.cpp
++++ b/src/dxvk/dxvk_meta_resolve.cpp
+@@ -300,7 +300,9 @@ namespace dxvk {
+       m_shaderVert = createShaderModule(dxvk_fullscreen_layer_vert);
+     } else {
+       m_shaderVert = createShaderModule(dxvk_fullscreen_vert);
+-      m_shaderGeom = createShaderModule(dxvk_fullscreen_geom);
++      // Without either, a pass only writes its first layer
++      if (device->features().core.features.geometryShader)
++        m_shaderGeom = createShaderModule(dxvk_fullscreen_geom);
+     }
+   }
+ 
