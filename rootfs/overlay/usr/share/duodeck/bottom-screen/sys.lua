@@ -172,7 +172,7 @@ end
 -- The start of each account's localconfig.vdf, where the settings read here are.
 local config_paths
 local function config_heads(root)
-  if not config_paths then
+  if not config_paths or #config_paths == 0 then
     config_paths = {}
     for _, id in ipairs(list(root .. "/userdata")) do
       config_paths[#config_paths + 1] = root .. "/userdata/" .. id .. "/config/localconfig.vdf"
