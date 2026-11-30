@@ -1,4 +1,4 @@
-// Shared by d3d9test.cpp and d3d11test.cpp: window, scene data, timing, readback output.
+// Shared by d3d9test.cpp, d3d10test.cpp and d3d11test.cpp: window, scene data, timing, readback output.
 #include <windows.h>
 #include <math.h>
 #include <stdarg.h>

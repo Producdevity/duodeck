@@ -1,0 +1,19 @@
+Subject: [PATCH] util: use the cdecl calling convention for __wine_dbg_output
+
+Backport of DXVK 9077e52 (Billy Laws). Wine defines __wine_dbg_output as cdecl; called as
+stdcall, the 32-bit build loses 4 bytes of stack at every log line. DuoDeck's llvm-mingw
+i686 build crashed at its first log line under FEX.
+---
+diff --git a/src/util/log/log.h b/src/util/log/log.h
+index 6d7604d..e5ae7cc 100644
+--- a/src/util/log/log.h
++++ b/src/util/log/log.h
+@@ -18,7 +18,7 @@ namespace dxvk {
+     None  = 5,
+   };
+ 
+-  using PFN_wineLogOutput = int (STDMETHODCALLTYPE *)(const char *);
++  using PFN_wineLogOutput = int (__cdecl *)(const char *);
+ 
+   /**
+    * \brief Logger

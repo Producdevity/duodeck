@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds DXVK-Sarek (from source) and the d3d9test/d3d11test programs with llvm-mingw, for x86_64, i686 and ARM64EC.
+# Builds DXVK-Sarek (from source; mingw-w64 gcc for x86_64 and i686, llvm-mingw for ARM64EC) and the d3d9test, d3d10test and
+# d3d11test programs (llvm-mingw), for x86_64, i686 and ARM64EC.
 # Needs Docker. Results: out/d3dtest/{sarek,bin}/<x64|x32|arm64ec>/ and out/d3dtest/d3dtest.tar.gz.
 # Results: docs/panvk-dxvk.md, "Measured on the RG DS".
 set -euo pipefail
