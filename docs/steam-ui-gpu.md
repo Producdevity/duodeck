@@ -55,6 +55,8 @@ on) and four Quick Access rounds in the same order, each starting from a fresh S
 - With a game in front, Steam's UI does no GPU work in either mode, and its page still runs at 60 frames per s.
 - Text, library art, the on-screen keyboard, What's New thumbnails and video render correctly in both modes.
 - Night mode turns on and off from Quick Access in both modes, and the colour management switch follows it.
+  Since gamescope 1.11 colour management stays off and Night mode uses the display's gamma table; Quick Access
+  over Balatro with Night mode on then runs at 33.4 fps instead of 20.1 (packages/gamescope/README.md).
 - With the GPU off, Quick Access over a game leaves the screen left of the menu black (mean grey 2.8 of 255). With the
   GPU on the game shows there (mean grey 84).
 

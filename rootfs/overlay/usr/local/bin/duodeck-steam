@@ -93,14 +93,9 @@ proton_settings() {
       done
     done
 }
-# On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps. Night mode is drawn by that
-# pass, so the pass is off only while Night mode is.
-xprop -root -spy GAMESCOPE_COLOR_NIGHT_MODE | while read -r line; do
-  case $line in
-    *' = '[1-9]*) xprop -root -remove GAMESCOPE_COLOR_MANAGEMENT_DISABLE ;;
-    *) xprop -root -f GAMESCOPE_COLOR_MANAGEMENT_DISABLE 32c -set GAMESCOPE_COLOR_MANAGEMENT_DISABLE 1 ;;
-  esac
-done >/dev/null 2>&1 &
+# On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps, so it stays off. gamescope then
+# draws Night mode with the display's gamma table (packages/gamescope 0013).
+xprop -root -f GAMESCOPE_COLOR_MANAGEMENT_DISABLE 32c -set GAMESCOPE_COLOR_MANAGEMENT_DISABLE 1
 # The companion app on the second screen (see BOTTOM_SCREEN in session.conf); its launcher restarts it if it dies
 if [ "$BOTTOM_SCREEN" = 1 ] && [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -x /usr/bin/love ]; then
   /usr/local/bin/duodeck-bottom-screen >>"$log" 2>&1 &
