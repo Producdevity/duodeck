@@ -14,7 +14,7 @@ if [ "$1" = 0x7c ]; then
     # does not start; steam-effects removes them once open. steamwebhelper closes inherited fds when it starts;
     # steam-devtools-pipe.so keeps 3 and 4 open.
     exec 3<>"$fifo/in" 4<>"$fifo/out"
-    /usr/lib/duodeck/steam-effects anim,backdrop "$fifo" 3>&- 4>&- &
+    /usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,snapscroll,navpin,phfocus,blurfade "$fifo" 3>&- 4>&- &
     # shellcheck disable=SC2086
     LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so${LD_PRELOAD:+:$LD_PRELOAD} \
       exec "$@" --disable-hang-monitor $WEBHELPER_EXTRA_ARGS --remote-debugging-pipe

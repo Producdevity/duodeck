@@ -13,6 +13,20 @@ rebuilt when Steam adds styles. <options> is a comma list:
   backdrop  background blurs (backdrop-filter) go; the panel behind gets a more opaque background instead
   filter    blur() is taken out of filter chains
   blend     mix-blend-mode becomes normal
+  blurfade  a blurred element (filter with blur()) whose opacity has a transition appears and goes without the fade:
+            the focus glow behind home-screen capsules is a blurred layer scaled up about 20 times, and its .4 s fade
+            on two capsules per move costs the GPU 30-60 ms of each focus frame
+  roothas   :root:has() and html:has() rules are rewritten to match an attribute on the root element, which a
+            MutationObserver keeps up to date; Chromium otherwise re-checks them on the root for every DOM change
+  rvscroll  react-virtualized lists keep pointer-events while they scroll. They toggle it (an inherited property) on
+            the inner container at scroll start and 150 ms after, and each toggle restyles every card in the list
+  snapscroll  in SharedJSContext, scroll animations of react-virtualized lists end at once. The home carousels move
+            focus only when their 100-120 ms scroll animation ends, which slow frames stretch to 170-280 ms
+  phfocus   a selector list that styles ::placeholder under both .gpfocuswithin and :focus-within loses the
+            .gpfocuswithin entry. Chromium restyles the whole subtree of every element that gains or loses
+            .gpfocuswithin while such a selector exists (about 900 elements, 150-300 ms, each time Quick Access opens
+            or closes); Steam's controller focus moves DOM focus too, so :focus-within matches the same fields
+  navpin    in SharedJSContext, Steam's focus mode stays on the controller after mouse, touch or trackpad input
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import json
 import os
@@ -36,11 +50,89 @@ PAGE_JS = r"""
     if (!m || +m[4] >= 0.95) return null;
     return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Math.min(0.95, 1 - (1 - m[4]) * 0.4).toFixed(2)})`;
   };
+  // roothas: a rule on :root:has(X) is rewritten to :root[data-duodeck-has~=key] with the same specificity, and the
+  // attribute is kept in step with document.querySelector(':root X') from a MutationObserver.
+  const has = { keys: new Map(), list: [], attrs: new Set(), classes: new Set(), ids: new Set(), siblings: false,
+                compounds: new Set(), observer: null };
+  const split = (sel) => {
+    const out = []; let depth = 0, q = null, esc = false, cur = '';
+    for (const ch of sel) {
+      cur += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (q) { if (ch === q) q = null; }
+      else if (ch === '"' || ch === "'") q = ch;
+      else if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') depth--;
+      else if (ch === ',' && !depth) { out.push(cur.slice(0, -1).trim()); cur = ''; }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const mask = (s) => s.replace(/\[[^\]]*\]/g, m => '[' + 'x'.repeat(m.length - 2) + ']');
+  const hasArg = (c) => {
+    const m = /^(:root|html):has\((.*)\)$/.exec(c);
+    if (!m || !/^[\w\s.#\-\[\]="'>+~*]+$/.test(m[2]) || /^[\s>+~]/.test(m[2]) || /[()]/.test(m[2])) return null;
+    return { base: m[1], arg: m[2].trim() };
+  };
+  const hasKey = (arg) => {
+    if (has.keys.has(arg)) return has.keys.get(arg);
+    const key = 'h' + has.keys.size, a = mask(arg);
+    has.keys.set(arg, key);
+    has.list.push({ arg, key });
+    for (const x of arg.matchAll(/\[\s*([\w-]+)/g)) has.attrs.add(x[1]);
+    for (const x of a.matchAll(/\.([\w-]+)/g)) has.classes.add(x[1]);
+    for (const x of a.matchAll(/#([\w-]+)/g)) has.ids.add(x[1]);
+    if (/[+~]/.test(a)) has.siblings = true;
+    for (const x of a.matchAll(/[^\s>+~]+/g)) has.compounds.add(arg.substr(x.index, x[0].length));
+    return key;
+  };
+  const rewrite = (c) => {
+    const h = hasArg(c);
+    if (!h) return c;
+    const a = mask(h.arg);
+    const ids = (a.match(/#/g) || []).length;
+    const cls = (a.match(/\./g) || []).length + (a.match(/\[/g) || []).length + (h.base === ':root' ? 1 : 0);
+    const types = (a.match(/(^|[\s>+~])[a-zA-Z][\w-]*/g) || []).length + (h.base === 'html' ? 1 : 0);
+    return ':where(:root[data-duodeck-has~="' + hasKey(h.arg) + '"])' + ':is(:root, #duodeck-has)'.repeat(ids) +
+      ':root'.repeat(cls) + ':is(html)'.repeat(types);
+  };
+  const hasUpdate = () => {
+    const root = document.documentElement;
+    if (!root) return;
+    const hits = has.list.length && document.querySelector(':root ' + has.list.map(x => x.arg).join(', :root '))
+      ? has.list.filter(x => document.querySelector(':root ' + x.arg)).map(x => x.key).join(' ') : '';
+    if (root.getAttribute('data-duodeck-has') !== hits) root.setAttribute('data-duodeck-has', hits);
+  };
+  const relevant = (m) => {
+    if (m.type === 'childList') {
+      if (has.siblings) return true;
+      const sel = [...has.compounds].join(', ');
+      return [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && (n.matches(sel) || n.querySelector(sel)));
+    }
+    if (m.attributeName !== 'class' && m.attributeName !== 'id') return true;
+    const was = new Set((m.oldValue || '').split(/\s+/)), now = m.attributeName === 'id' ? new Set([m.target.id]) :
+      new Set(m.target.classList), names = m.attributeName === 'id' ? has.ids : has.classes;
+    for (const x of names) if (was.has(x) !== now.has(x)) return true;
+    return false;
+  };
+  const hasWatch = () => {
+    if (has.observer) has.observer.disconnect();
+    const filter = [...has.attrs];
+    if (has.classes.size) filter.push('class');
+    if (has.ids.size) filter.push('id');
+    has.observer = new MutationObserver(ms => { if (ms.some(relevant)) hasUpdate(); });
+    has.observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
+                                                     attributeOldValue: true, attributeFilter: filter });
+  };
   const build = () => {
-    const out = [], seen = new Set();
+    const out = [], seen = new Set(), found = [], ph = [];
     const walk = (rules, cond) => {
       for (const r of rules) {
         if (r instanceof CSSStyleRule) {
+          if (opts.roothas && r.selectorText.includes(':has(')) found.push([r.parentRule || r.parentStyleSheet, r]);
+          else if (opts.phfocus && r.selectorText.includes('gpfocuswithin') && r.selectorText.includes('placeholder'))
+            ph.push([r.parentRule || r.parentStyleSheet, r]);
           const s = r.style, decl = [];
           if (opts.anim && s.animationName && s.animationName !== 'none') {
             // in a list of animations only the long ones stop, before their first frame
@@ -60,6 +152,9 @@ PAGE_JS = r"""
           }
           if (opts.filter && /blur\(/.test(s.filter))
             decl.push('filter:' + (s.filter.replace(/blur\([^)]*\)/g, '').trim() || 'none') + '!important');
+          if (opts.blurfade && /blur\(/.test(s.filter) && /opacity|all/.test(s.transitionProperty) &&
+              s.transitionDuration.split(',').some(x => parseFloat(x) > 0))
+            decl.push('transition:none!important');
           if (opts.blend && s.mixBlendMode && s.mixBlendMode !== 'normal') decl.push('mix-blend-mode:normal!important');
           if (decl.length) {
             const rule = r.selectorText + '{' + decl.join(';') + '}', full = cond ? cond + '{' + rule + '}' : rule;
@@ -76,8 +171,34 @@ PAGE_JS = r"""
       if (sheet.ownerNode && sheet.ownerNode.id === 'duodeck-steam-effects') continue;
       try { walk(sheet.cssRules, null); } catch (e) {}
     }
+    for (const [parent, r] of ph) {
+      const list = split(r.selectorText);
+      const keep = list.filter(x => !(/\.gpfocuswithin(?![\w-])[^\s>+~]*[\s>+~].*placeholder$/.test(x) &&
+                                     list.includes(x.replace(/\.gpfocuswithin(?![\w-])/, ':focus-within'))));
+      if (!keep.length || keep.length === list.length) continue;
+      const i = [...parent.cssRules].indexOf(r);
+      try {
+        parent.insertRule(keep.join(', ') + r.cssText.slice(r.selectorText.length), i);
+        parent.deleteRule(i + 1);
+      } catch (e) {}
+    }
+    const before = has.keys.size;
+    for (const [parent, r] of found) {
+      const sel = split(r.selectorText).map(rewrite).join(', ');
+      if (sel === r.selectorText) continue;
+      const i = [...parent.cssRules].indexOf(r);
+      try {
+        parent.insertRule(sel + r.cssText.slice(r.selectorText.length), i);
+        parent.deleteRule(i + 1);
+      } catch (e) {}
+    }
+    if (has.keys.size !== before) hasWatch();
+    if (found.length) hasUpdate();
     let el = document.getElementById('duodeck-steam-effects');
     if (!el) { el = document.createElement('style'); el.id = 'duodeck-steam-effects'; }
+    if (opts.rvscroll)
+      out.push('.ReactVirtualized__Grid__innerScrollContainer,.ReactVirtualized__Collection__innerScrollContainer,' +
+               '.ReactVirtualized__Masonry__innerScrollContainer{pointer-events:inherit!important}');
     const text = out.join('\n');
     if (el.textContent !== text) el.textContent = text;
     if (document.head && document.head.lastElementChild !== el) document.head.appendChild(el);
@@ -95,6 +216,75 @@ PAGE_JS = r"""
     build();
   };
   watch();
+  return 'installed';
+})()
+"""
+
+# Steam's property animation class (the webpack module holding m_fnBoundAnimationFunc) gets a Start() that ends a
+# scroll animation of a react-virtualized list in the same call; End() sets the final value and fires onComplete, as
+# when the animation runs out. Other animations are left alone: one caller sets state after Start().
+SNAPSCROLL_JS = r"""
+(() => {
+  if (window.__duodeckSnapScroll) return 'again';
+  window.__duodeckSnapScroll = 'waiting';
+  let tries = 0;
+  const patch = () => {
+    const c = self.webpackChunksteamui;
+    if (!c || c.push === Array.prototype.push) return false;
+    let req;
+    c.push([[Symbol('duodeck')], {}, (r) => { req = r; }]);
+    if (!req || !req.m) return false;
+    let n = 0;
+    for (const id of Object.keys(req.m)) {
+      const src = String(req.m[id]);
+      if (!src.includes('m_fnBoundAnimationFunc') || !src.includes('m_propTargets')) continue;
+      for (const v of Object.values(req(id))) {
+        const p = typeof v === 'function' && v.prototype;
+        if (!p || typeof p.Start !== 'function' || typeof p.End !== 'function' ||
+            !String(p.Start).includes('m_propTargets')) continue;
+        n++;
+        if (Object.prototype.hasOwnProperty.call(p, '__duodeckStart')) continue;
+        const start = p.__duodeckStart = p.Start;
+        p.Start = function () {
+          start.call(this);
+          const t = this.m_propTargets, o = this.m_object;
+          if (t && ('scrollLeft' in t || 'scrollTop' in t) && o && o.classList &&
+              o.classList.contains('ReactVirtualized__Grid')) this.End();
+        };
+      }
+    }
+    if (n) window.__duodeckSnapScroll = 'patched ' + n;
+    return n > 0;
+  };
+  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  loop();
+  return 'installed';
+})()
+"""
+
+# Steam's focus navigation source stays on the controller: mouse, touch and trackpad input no longer switch it, and it
+# is set to the controller at start (Steam starts on mouse). Each switch adds or removes "Focusable" on every Panel,
+# which restyles the whole window (about 960 elements, close to 1 s) on the next D-pad press.
+NAVPIN_JS = r"""
+(() => {
+  if (window.__duodeckNavPin) return 'again';
+  let tries = 0;
+  const pin = () => {
+    const f = window.FocusNavController;
+    if (!f || typeof f.ChangeNavigationSource !== 'function' || !f.NavigationSource) return false;
+    const orig = window.__duodeckNavPin = f.ChangeNavigationSource;
+    f.ChangeNavigationSource = function (type, ...rest) {
+      const cur = this.m_navigationSource && this.m_navigationSource.Value &&
+                  this.m_navigationSource.Value.eActivationSourceType;
+      if (type >= 3 && type <= 6 && (cur === 1 || cur === 2)) return false;
+      return orig.call(this, type, ...rest);
+    };
+    const t = f.NavigationSource.Value.eActivationSourceType;
+    if (t !== 1 && t !== 2 && typeof f.UpdateSourceToGamepad === 'function') f.UpdateSourceToGamepad(true);
+    return true;
+  };
+  const loop = () => { if (!pin() && ++tries < 600) setTimeout(loop, 200); };
+  loop();
   return 'installed';
 })()
 """
@@ -330,16 +520,23 @@ class Relay:
             pass
 
 
-def handler(pipe, js):
-    attaching = {}  # request id -> target id
+def handler(pipe, js, shared_js=None):
+    attaching = {}  # request id -> (target id, script)
     attached = set()
     pipe.send("Target.setDiscoverTargets", discover=True)
 
     def consider(info):
-        tid = info.get("targetId")
-        if info.get("type") == "page" and info.get("url", "").startswith("about:blank") and tid not in attached:
-            attached.add(tid)
-            attaching[pipe.send("Target.attachToTarget", targetId=tid, flatten=True)] = tid
+        tid, url = info.get("targetId"), info.get("url", "")
+        if info.get("type") != "page" or tid in attached:
+            return
+        if url.startswith("about:blank"):
+            src = js
+        elif shared_js and url.startswith("https://steamloopback.host/index.html"):  # SharedJSContext
+            src = shared_js
+        else:
+            return
+        attached.add(tid)
+        attaching[pipe.send("Target.attachToTarget", targetId=tid, flatten=True)] = (tid, src)
 
     def handle(m):
         method = m.get("method")
@@ -348,14 +545,14 @@ def handler(pipe, js):
         elif method == "Target.targetDestroyed":
             attached.discard(m["params"]["targetId"])
         elif m.get("id") in attaching:
-            tid = attaching.pop(m["id"])
+            tid, src = attaching.pop(m["id"])
             session = (m.get("result") or {}).get("sessionId")
             if not session:
                 attached.discard(tid)
                 return
             # documents this window loads later (Steam UI reloads), then the current one
-            pipe.send("Page.addScriptToEvaluateOnNewDocument", session, source=js)
-            pipe.send("Runtime.evaluate", session, expression=js)
+            pipe.send("Page.addScriptToEvaluateOnNewDocument", session, source=src)
+            pipe.send("Runtime.evaluate", session, expression=src)
 
     return handle
 
@@ -371,7 +568,8 @@ def main():
     except OSError as e:
         print(f"steam-effects: no relay socket: {e!r}", file=sys.stderr)
     try:
-        handle = handler(pipe, PAGE_JS.replace("__OPTS__", json.dumps(opts)))
+        shared = ";\n".join(js for k, js in (("snapscroll", SNAPSCROLL_JS), ("navpin", NAVPIN_JS)) if opts.get(k))
+        handle = handler(pipe, PAGE_JS.replace("__OPTS__", json.dumps(opts)), shared or None)
         for m in pipe.messages():
             if relay and relay.route(m):
                 continue
