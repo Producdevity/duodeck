@@ -162,7 +162,7 @@ frame. A hover first, then a tap, worked. `0014` holds the press for `touch_clic
 
 | `touch_click_frames`, longest wait | Tap |
 | --- | --- |
-| 0 (stock behaviour) | ignored: Credits, 3 of 3 |
+| 0 (stock behaviour) | ignored: Credits, 2 of 2 (0.08 s and 0.5 s presses) |
 | 2, 700 ms | ignored: Credits |
 | 4, 700 ms | Back in Settings opened the menu; Credits got the hover but not the click |
 | 6, 700 ms | opened Settings |
