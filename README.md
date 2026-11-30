@@ -21,8 +21,7 @@ On a development RG DS:
   option. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
 - x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
 - PortMaster ports and emulators show up in the Steam library.
-- Steam's performance overlay and brightness slider work. Sleep turns both screens off and pauses Steam and the
-  game; it is not a kernel suspend yet.
+- Steam's performance overlay and brightness slider work. Sleep and closing the lid suspend the device (`s2idle`).
 
 Steam itself is not in the image: the device downloads Valve's arm64 client on first start.
 [Running games](docs/games.md) lists what was tried and how it ran, and [the device notes](devices/anbernic-rg-ds/README.md#duodeck-image)

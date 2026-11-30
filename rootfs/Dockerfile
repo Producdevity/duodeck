@@ -58,7 +58,7 @@ COPY --from=tools /steam-devtools-pipe.so /usr/lib/duodeck/
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
-      duodeck-wifi.service duodeck-bootlog.timer inputplumber.service 'usr-share-guestos-fex\x2dmesa.mount' \
+      duodeck-wifi.service duodeck-bootlog.timer inputplumber.service inputplumber-suspend.service 'usr-share-guestos-fex\x2dmesa.mount' \
       duodeck-components-tools.service duodeck-components-update.timer duodeck-emulators-update.timer \
       duodeck-ssh-keys.service duodeck-pacman-init.service duodeck-gpu-clock.path duodeck-zram-recompress.service \
  && systemctl disable systemd-networkd-wait-online.service NetworkManager-wait-online.service \

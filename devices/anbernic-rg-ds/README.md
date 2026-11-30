@@ -46,9 +46,13 @@ Deck's trackpads. The capability map `duodeck_touchpads.yaml` turns its `BTN_0` 
 
 - Audio: RK817 codec (ALSA card `rk817_ext`).
 - Wi-Fi: Realtek RTL8821CS on SDIO (`rtw88_8821cs`).
-- Sleep: the kernel offers `s2idle` and `deep`; DuoDeck uses neither yet. Steam's Sleep, idle sleep and closing the
-  lid turn both backlights off and freeze the screen's login session (gamescope, Steam and the game). The power
-  button or opening the lid wakes it. With Balatro running, the CPUs went from 54 % to 3 % busy.
+- Sleep: the kernel offers `s2idle` and `deep`. Steam's Sleep, idle sleep and closing the lid suspend with `s2idle`
+  (`/etc/systemd/sleep.conf.d/50-duodeck.conf`); opening the lid or the power key wakes it (both are wakeup sources).
+  Before sleeping, InputPlumber unplugs its virtual Steam Deck pad (`inputplumber-suspend.service`): the USB/IP host
+  `vhci_hcd` refuses to suspend while a device is attached (`-EBUSY`, "We have 1 active connection"). `deep` does not
+  come back: on 2026-11-30 a `deep` suspend with a 20 s RTC alarm stayed asleep through the alarm and a power key
+  press, and the device had to be powered off by holding the power key. The kernel has no RAM console (pstore without
+  `PSTORE_RAM`), so the hang point is not known. `s2idle` on the device itself is not verified yet.
 
 ## GPU drivers
 

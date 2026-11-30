@@ -82,11 +82,13 @@ release=$(cat $r/etc/duodeck-release 2>/dev/null || true)
 [ "$release" = "$version" ] && ok "/etc/duodeck-release is $version" || fail "/etc/duodeck-release is '$release', expected $version"
 for u in sshd.service iwd.service NetworkManager.service systemd-resolved.service systemd-timesyncd.service \
          bluetooth.service steam-session.service duodeck-wifi.service duodeck-ssh-keys.service \
-         duodeck-pacman-init.service inputplumber.service duodeck-components-tools.service \
+         duodeck-pacman-init.service inputplumber.service inputplumber-suspend.service duodeck-components-tools.service \
          duodeck-zram-recompress.service duodeck-gpu-clock.path duodeck-bootlog.timer \
          duodeck-components-update.timer duodeck-emulators-update.timer; do
   compgen -G "$r/etc/systemd/system/*.wants/$u" >/dev/null && ok "enabled: $u" || fail "not enabled: $u"
 done
+check "suspend uses s2idle" grep -qx 'MemorySleepMode=s2idle' $r/etc/systemd/sleep.conf.d/50-duodeck.conf
+check "systemd's own suspend unit" test ! -e $r/etc/systemd/system/systemd-suspend.service
 check "fstab: /home does not stop the boot" grep -Eq '^PARTLABEL=duodeck-home /home ext4 [^ ]*nofail' $r/etc/fstab
 check "repart: root" grep -q 'Type=root-arm64' $r/etc/repart.d/50-root.conf
 check "repart: home" grep -q 'Label=duodeck-home' $r/etc/repart.d/60-home.conf
