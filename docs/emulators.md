@@ -173,6 +173,33 @@ sha256, the format a DuoDeck release asset would use. DuoDeck does not publish s
 
 `duodeck-emulators cancel <job>` stops an install started with `--background`.
 
+## Performance notes
+
+Measured on the device with the same game and scene for each pair of builds, runs alternated, three 20 s windows
+per run. A change is kept only if it beats the run-to-run spread. None of these beat it, so the builds and the
+launch layer are unchanged.
+
+| Change | Without | With | Spread | Kept |
+|---|---|---|---|---|
+| Dolphin built for the Cortex-A55 (`-march=armv8.2-a+fp16+rcpc+dotprod -mtune=cortex-a55`) | 20.33 fps (2 runs) | 20.39 fps (3 runs) | 20.20-20.47 | no |
+| Azahar built with `-mcpu=cortex-a55`, without frame pointers and libstdc++ assertions, with LTO | 49.7 fps (3 runs) | 50.0 fps (3 runs) | 43-55, the scene moves | no |
+| Holding `/dev/cpu_dma_latency` at 0 while melonDS runs | 60.47 fps (2 runs) | 60.10 fps (2 runs) | 60.07-60.70, capped at 60 | no |
+| Holding `/dev/cpu_dma_latency` at 0 while Dolphin runs | 20.44 fps (3 runs) | 20.54 fps (3 runs) | 20.40-20.67 | no |
+
+- Dolphin's CMake appends `-march=armv8-a+crc` after the flags it is given, so `-mcpu=cortex-a55` alone only
+  changes instruction scheduling. The ISA needs `-DFLAG_C_HAVE_ARCH_ARMV8=OFF -DFLAG_CXX_HAVE_ARCH_ARMV8=OFF`
+  and the `-march` flag in `CMAKE_C_FLAGS_RELEASE` and `CMAKE_CXX_FLAGS_RELEASE`. Dolphin's CPU thread stays at
+  84 % either way, so the compiler is not the limit.
+- The CPU governor is already `performance` at the top clock on all cores, so a per-system CPU floor changes
+  nothing.
+- PCSX ReARMed already renders on its own thread (`gpu_thread_rendering` is `auto`), and PS1 holds 60 fps with
+  the main thread at about 21 %.
+- RetroArch 1.22.2 bundles rcheevos 12.1.0; the fix for long achievement-condition chains is in 12.2.0. The
+  Arch package is the newest release, so this waits for upstream.
+- Mupen64Plus-Next built for OpenGL ES 3 with the aarch64 dynarec starts on Mali-G52 under RetroArch's `gl`
+  driver, but the dynarec stopped ("branch at end of block with no delay slot") on the only N64 test ROMs
+  available, homebrew ones, so there is no N64 system yet. Arch Linux ARM's package does not open a window.
+
 ## Credits
 
 - [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later): the Azahar controller shortcuts, melonDS's
