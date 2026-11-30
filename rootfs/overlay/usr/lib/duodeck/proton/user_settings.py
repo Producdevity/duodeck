@@ -1,13 +1,26 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # duodeck-proton-user-settings
-# duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports at start-up.
-# Before every launch of a Windows game that has install scripts (for example the Visual C++ redistributable),
+# duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports at start-up,
+# before it sets up the game's prefix. It does two things.
+#
+# 1. Direct3D 10 and 11 through DXVK-Sarek, with DUODECK_D3D11=sarek (default wined3d; docs/games.md). WineD3D runs
+# Direct3D 9 on this GPU but offers Direct3D 11 only at feature level 9_3, which games reject; Sarek runs 11 but its
+# Direct3D 9 is slower than WineD3D's. Proton picks one layer for the whole prefix, so this starts Proton again from a
+# copy of its folder made of symlinks whose DXVK folder holds Sarek's d3d11 and dxgi: Proton then sets the prefix up
+# for DXVK as usual, d3d9 is switched back to Wine's own, and a game gets Sarek or WineD3D by the Direct3D version it
+# loads. Only when PROTON_USE_WINED3D=1 (the session's default) is set: duodeck-sarek and DuoDeck tools that pick a
+# layer win. The session sets PROTON_USE_WINED3D=1 for every game, so the same value as a launch option changes
+# nothing; DUODECK_D3D11 picks the layer.
+#
+# 2. Before every launch of a Windows game that has install scripts (for example the Visual C++ redistributable),
 # Steam runs `proton run iscriptevaluator.exe legacycompat\evaluatorscript_<appid>.vdf`. The evaluator boots Wine,
 # finds each step's "has run" registry value already set and exits; on the RG DS that took 15-30 s of each launch.
 # This skips that run when every step is a "run process" step whose value is already set in the prefix's
 # system.reg. Anything else (a first launch, a new or changed step, another kind of step, a parse error) runs the
 # evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off.
 import os
+import shutil
+import struct
 import sys
 
 user_settings = {}
@@ -142,3 +155,158 @@ if os.environ.get("PROTON_SKIP_DONE_INSTALLSCRIPTS", "1") != "0":
     if skip:
         sys.stderr.write("duodeck: every install script step has run in this prefix, skipping the evaluator\n")
         sys.exit(0)
+
+
+_SAREK = ("/usr/share/duodeck/dxvk-sarek", "/run/host/usr/share/duodeck/dxvk-sarek")
+# Sarek's folder -> Proton's DXVK folder of the same architecture
+_ARCHES = {"arm64ec": "aarch64-windows", "x32": "i386-windows", "x64": "x86_64-windows"}
+_MARK = ".duodeck-d3d11"
+
+
+def _pe_machine(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+            if head[:2] != b"MZ":
+                return None
+            f.seek(struct.unpack_from("<I", head, 0x3c)[0])
+            pe = f.read(6)
+        return struct.unpack_from("<H", pe, 4)[0] if pe[:4] == b"PE\0\0" else None
+    except (OSError, struct.error):
+        return None
+
+
+def _populate(real, farm, tree):
+    os.mkdir(farm)
+    for name in sorted(set(os.listdir(real)) | set(tree)):
+        node = tree.get(name)
+        if node is None:
+            os.symlink(os.path.join(real, name), os.path.join(farm, name))
+        elif isinstance(node, dict):
+            _populate(os.path.join(real, name), os.path.join(farm, name), node)
+        else:
+            # a real file: the host's /usr is not where Proton runs
+            shutil.copyfile(node, os.path.join(farm, name))
+
+
+def _remove_stale(root, keep):
+    # copies whose Proton folder is gone, such as those of earlier duodeck-components tool folders
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if not name.endswith(".d3d11") or path == keep:
+            continue
+        try:
+            with open(os.path.join(path, _MARK)) as f:
+                src = f.readline().strip()
+        except OSError:
+            continue
+        if not os.path.isdir(src):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _split_farm(real):
+    sarek = next((d for d in _SAREK if os.path.isfile(os.path.join(d, "arm64ec", "dxgi.dll"))), None)
+    if not sarek:
+        return None
+    wine = os.path.join(real, "files", "lib", "wine")
+    files = {}
+    for src, arch in _ARCHES.items():
+        if not os.path.isdir(os.path.join(wine, "dxvk", arch)):
+            continue
+        for name in ("d3d11", "dxgi"):
+            files[arch + "/" + name + ".dll"] = os.path.join(sarek, src, name + ".dll")
+    if "aarch64-windows/dxgi.dll" not in files:
+        return None
+    parts = [real]
+    for path in [os.path.join(real, "version"), os.path.join(real, "proton")] + [files[k] for k in sorted(files)]:
+        st = os.stat(path)
+        parts.append("%s %d %d" % (path, st.st_mtime, st.st_size))
+    stamp = "\n".join(parts) + "\n"
+    root = os.path.join(os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "duodeck-sarek")
+    farm = os.path.join(root, os.path.basename(real) + ".d3d11")
+    try:
+        with open(os.path.join(farm, _MARK)) as f:
+            if f.read() == stamp:
+                return farm
+    except OSError:
+        pass
+    tree = {}
+    for rel, src in files.items():
+        tree.setdefault(os.path.dirname(rel), {})[os.path.basename(rel)] = src
+    tmp = "%s.build.%d" % (farm, os.getpid())
+    os.makedirs(root, exist_ok=True)
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        _populate(real, tmp, {"files": {"lib": {"wine": {"dxvk": tree}}}})
+        with open(os.path.join(tmp, _MARK), "w") as f:
+            f.write(stamp)
+        if os.path.isdir(farm):
+            old = "%s.old.%d" % (farm, os.getpid())
+            os.rename(farm, old)
+            shutil.rmtree(old, ignore_errors=True)
+        os.rename(tmp, farm)
+        _remove_stale(root, farm)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        # another start built it at the same time
+        if not os.path.isfile(os.path.join(farm, _MARK)):
+            raise
+    return farm
+
+
+def _d3d9_builtin():
+    # Proton gives every DLL it copies from its DXVK folder a native-only override, and Wine refuses its own d3d9
+    # under that, so d3d9 is switched to Wine's after Proton has set the prefix up.
+    main = sys.modules["__main__"]
+    compat, session = main.g_compatdata, main.g_session
+    setup = compat.setup_prefix
+
+    def setup_prefix(*args, **kwargs):
+        result = setup(*args, **kwargs)
+        session.dlloverrides["d3d9"] = "b"
+        return result
+
+    compat.setup_prefix = setup_prefix
+
+
+def _proton_fits(real):
+    # the names _d3d9_builtin relies on
+    with open(os.path.join(real, "proton")) as f:
+        text = f.read()
+    return all(k in text for k in ("g_compatdata = ", "g_session = ", "def setup_prefix(", "dlloverrides[f] = \"n\""))
+
+
+def _d3d11_split():
+    argv = sys.argv
+    real = os.path.dirname(os.path.abspath(argv[0]))
+    if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun"):
+        return
+    if os.path.exists(os.path.join(real, _MARK)):
+        _d3d9_builtin()
+        return
+    if not _proton_fits(real):
+        return
+    if os.environ.get("DUODECK_D3D11", "wined3d") != "sarek" or os.environ.get("PROTON_USE_WINED3D") != "1":
+        return
+    farm = _split_farm(real)
+    if not farm:
+        return
+    os.environ["PROTON_USE_WINED3D"] = "0"
+    exe = next((a for a in argv[2:] if a.lower().endswith(".exe") and os.path.isfile(a)), None)
+    if exe and _pe_machine(exe) == 0x14c:
+        # Sarek's 32-bit build crashes at its first log message
+        os.environ["DXVK_LOG_LEVEL"] = "none"
+    else:
+        # PROTON_LOG=1 would turn it on; DREDGE crashed in Sarek's dxgi with it (docs/games.md)
+        os.environ.setdefault("DXVK_LOG_LEVEL", "none")
+    sys.stderr.write("duodeck: Direct3D 10 and 11 through DXVK-Sarek, 8 and 9 through WineD3D (%s)\n" % farm)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    target = os.path.join(farm, "proton")
+    os.execv(target, [target] + argv[1:])
+
+
+try:
+    _d3d11_split()
+except Exception as e:
+    sys.stderr.write("duodeck: Direct3D 10 and 11 stay on WineD3D: %r\n" % (e,))
