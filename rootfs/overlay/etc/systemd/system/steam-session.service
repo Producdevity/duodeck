@@ -4,6 +4,7 @@ After=systemd-user-sessions.service inputplumber.service getty@tty1.service
 Wants=inputplumber.service
 Conflicts=getty@tty1.service
 StartLimitIntervalSec=0
+RequiresMountsFor=/home
 
 [Service]
 # A real logind session: user systemd instance, XDG_RUNTIME_DIR and the seat for gamescope.

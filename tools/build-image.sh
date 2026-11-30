@@ -50,7 +50,7 @@ ln -sf ../run/systemd/resolve/stub-resolv.conf $work/root/etc/resolv.conf
 cat > $work/root/etc/fstab <<FSTAB
 PARTUUID=$ROOT_UUID / ext4 rw,noatime,x-systemd.growfs 0 1
 PARTUUID=$BOOT_UUID /boot vfat rw,noatime,umask=0077,nofail 0 2
-PARTLABEL=duodeck-home /home ext4 rw,noatime,x-systemd.growfs 0 2
+PARTLABEL=duodeck-home /home ext4 rw,noatime,nofail,x-systemd.device-timeout=60s,x-systemd.growfs 0 2
 FSTAB
 # Written here rather than in the overlay: on a card from an older image the root partition already fills the card.
 mkdir -p $work/root/etc/repart.d

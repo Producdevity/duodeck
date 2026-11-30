@@ -1,6 +1,7 @@
 [Unit]
 Description=Install new emulator releases for emulators that have automatic updates on
 After=network-online.target
+RequiresMountsFor=/home
 
 [Service]
 Type=oneshot

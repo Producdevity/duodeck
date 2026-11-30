@@ -2,6 +2,7 @@
 Description=Write DuoDeck's component tools into Steam's compatibilitytools.d
 After=local-fs.target
 Before=steam-session.service
+RequiresMountsFor=/home
 
 [Service]
 Type=oneshot
