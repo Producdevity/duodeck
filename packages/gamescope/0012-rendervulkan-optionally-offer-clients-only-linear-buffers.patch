@@ -1,0 +1,28 @@
+From da781609d234f88e80acfbfec7bc86315752764e Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Mon, 30 Nov 2026 03:10:49 +0100
+Subject: [PATCH] rendervulkan: optionally offer clients only linear buffers
+
+---
+ src/rendervulkan.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 2a1be79..049b4f1 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -3031,6 +3031,11 @@ bool vulkan_init_format(VkFormat format, uint32_t drmFormat)
+ 
+ 			uint64_t modifier = modifierProps[j].drmFormatModifier;
+ 
++			// Clients then allocate linear buffers, which every plane can scan out; the import table above keeps all modifiers.
++			static const bool s_bLinearClientBuffers = env_to_bool( getenv( "GAMESCOPE_LINEAR_CLIENT_BUFFERS" ) );
++			if ( s_bLinearClientBuffers && modifier != DRM_FORMAT_MOD_LINEAR )
++				continue;
++
+ 			if ( !is_image_format_modifier_supported( format, drmFormat, modifier ) )
+ 				continue;
+ 
+-- 
+2.56.0
+

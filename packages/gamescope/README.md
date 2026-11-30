@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with eleven patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+Arch's gamescope 3.17.0 with thirteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
 the next two drive its second screen.
 
 | Patch | Why |
@@ -16,6 +16,8 @@ the next two drive its second screen.
 | `0009` writes the root focus properties only when they change | Each focus pass rewrote eight root properties, even unchanged. Every write is an X event for Steam's client and for mangoapp, which never read its events before our MangoHud patch. While the focus was recomputed on every frame, mangoapp grew by about 300 MB per hour of play. |
 | `0010` keeps damage on the second display from refocusing | A game that draws both screens, such as DraStic, damages its second-screen window after its main one on every frame. That passed the main window in damage order, so the focus was recomputed on every frame although the second-screen window is never a focus candidate. |
 | `0011` lets the session replace Steam's "touch disabled" mode | Steam sets touch mode 5 (disabled) for every game whose Steam Input layout is a gamepad one, and gamescope then drops every touch, so a game's own dialogs cannot be tapped. `--touch-disabled-mode` names the mode used instead; `duodeck-session` passes `GAME_TOUCH_MODE` from `session.conf`. See [Touch](#touch). |
+| `0012` can offer clients only linear buffers | The RK3568 shows compressed (AFBC) buffers only on its `Cluster` planes, and the main panel has one. With `GAMESCOPE_LINEAR_CLIENT_BUFFERS=1` gamescope offers games and Steam only the linear modifier, so Quick Access over a game gets its own plane instead of being composited. `session.conf` turns it on. See [Linear buffers](#linear-buffers). |
+| `0013` draws Night mode with the display's gamma table | gamescope 3.17 tints only in its composite pass, so a game or Steam's UI shown straight on a plane stayed untinted, and turning the colour pass on for the tint took Quick Access over a game from 29 to 20 fps. While colour management is off, the tint goes into the main panel's CRTC `GAMMA_LUT`. A test-only commit checks each new table first, because a property the kernel rejects on a real flip would make gamescope exit. The second panel is not tinted. |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -296,7 +298,7 @@ Where the time goes, measured on the same menu with Panfrost's per-process GPU c
 - Colour management off means the root property `GAMESCOPE_COLOR_MANAGEMENT_DISABLE` set to 1 on the first X
   server. gamescope then composites without its shaper and 3D LUTs. Full captures with it on and off were
   identical in every pixel, because the LUTs are an identity on this SDR panel. Scanout never applies them here:
-  the display planes have no colour properties. Steam did not set the property. The package does not set it yet.
+  the display planes have no colour properties. Steam did not set the property; `duodeck-steam` sets it at start.
 - The menu gets no hardware plane of its own because both buffers are compressed. Steam's X server (`:0`)
   allocates the menu's 640x480 buffer as AFBC, like the game's. On the RK3568 only the `Cluster` planes show
   AFBC; `Esmart0`, `Esmart1` and the `Smart` planes take linear buffers only. `Cluster0` is leased to `DSI-1`, so
@@ -314,6 +316,30 @@ Where the time goes, measured on the same menu with Panfrost's per-process GPU c
 The quick access menu covers the game: the 450 px to its left are opaque black, not the game. That black is in
 Steam's overlay buffer. In a headless gamescope on the same device, a half-transparent test overlay blended
 correctly over a test game. Steam ran with CEF on the CPU (`CEF_GPU=0`); whether that causes the black is not tested.
+
+### Linear buffers
+
+A test build of the 1.11 sources (`0012`, `0013`), Balatro at its main menu, 20 s per case, 2026-11-30. With
+1.10, `duodeck-steam` turned colour management on while Night mode was on, so gamescope could draw the tint.
+
+| Case | 1.10 | 1.11 | 1.11, linear buffers |
+| --- | --- | --- | --- |
+| No overlay | 33.5 | 33.3 | 33.1 |
+| Night mode | 34.6 | 34.2 | 34.6 |
+| Night mode, Quick Access open | 20.1 | 28.6 | 33.4 |
+| Quick Access open | 28.6 | 28.4 | 34.0 |
+| D3D11 test through DXVK-Sarek, 2 runs | 42.4, 42.9 | 42.4, 42.8 | 41.9, 42.2 |
+
+- With linear buffers and Quick Access open, the main panel showed the game on `Smart1` and the menu on `Esmart0`.
+  Without them both were composited onto `Smart1`. In an earlier A/B with
+  `PANVK_DEBUG=wsi_no_afbc` instead of `0012`, gamescope's GPU time fell from 21 % to 0 and moving through Quick
+  Access over the game went from 21-23 to 25 fps.
+- With Night mode on (amount 0.5, with the hue and saturation Steam had set) the main panel's CRTC had a 1024-entry
+  `GAMMA_LUT` ending at (65535, 47376, 34406), the multiplier gamescope computes for its own pass. With Night mode off
+  it had none. The kernel logged no display messages, and Balatro's saves were unchanged.
+- The D3D11 test ran about 1 % slower on average with linear buffers; its steady rate (42.6, 43.1) matched.
+- Not checked by eye: the tint as seen on the panel. Each table change waits for the kernel's LUT update, so one
+  frame may show untinted.
 
 `gamescopectl screenshot <path> <type>` ignores the type: gamescopectl passes gamescope one argument, so every
 such screenshot is the default, the game alone. To capture overlays, set the root property

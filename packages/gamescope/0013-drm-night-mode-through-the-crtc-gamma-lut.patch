@@ -1,0 +1,144 @@
+From 03014a2e353abbd171768e057840cbc64d96505e Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Mon, 30 Nov 2026 03:11:20 +0100
+Subject: [PATCH] drm: apply night mode through the CRTC gamma LUT when colour
+ management is off
+
+---
+ src/Backends/DRMBackend.cpp | 91 +++++++++++++++++++++++++++++++++++++
+ src/steamcompmgr.cpp        |  3 +-
+ 2 files changed, 93 insertions(+), 1 deletion(-)
+
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 369af33..6b62aa8 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -138,6 +138,7 @@ struct drm_t {
+ 		std::shared_ptr<gamescope::BackendBlob> lut3d_id[ EOTF_Count ];
+ 		std::shared_ptr<gamescope::BackendBlob> shaperlut_id[ EOTF_Count ];
+ 		amdgpu_transfer_function output_tf = AMDGPU_TRANSFER_FUNCTION_DEFAULT;
++		std::shared_ptr<gamescope::BackendBlob> gamma_lut;
+ 	} current, pending;
+ 
+ 	// FBs in the atomic request, but not yet submitted to KMS
+@@ -3232,6 +3233,66 @@ static void drm_unlink_foreign_planes( struct drm_t *drm )
+ 
+ /* Prepares an atomic commit for the provided scene-graph. Returns 0 on success,
+  * negative errno on failure or if the scene-graph can't be presented directly. */
++// Night mode without the colour pipeline: the composite shader then has no LUT and directly scanned-out planes are
++// never touched, so the tint goes into the CRTC's gamma LUT. Gamescope multiplies linear light by
++// pow(hsv_to_rgb(...), 2.2) and re-encodes with gamma 2.2, which equals scaling the encoded value by hsv_to_rgb(...).
++static glm::vec3 night_mode_multiplier( const nightmode_t &nightmode )
++{
++	const float flSat = clamp01( nightmode.saturation * nightmode.amount );
++	const float flHue = positive_mod( nightmode.hue, 1.f ) * 6.f;
++	const int i = std::min( (int) flHue, 5 );
++	const float f = flHue - i;
++	const float p = 1.f - flSat;
++	const float q = 1.f - flSat * f;
++	const float t = 1.f - flSat * ( 1.f - f );
++
++	switch ( i )
++	{
++	case 0: return glm::vec3( 1.f, t, p );
++	case 1: return glm::vec3( q, 1.f, p );
++	case 2: return glm::vec3( p, 1.f, t );
++	case 3: return glm::vec3( p, q, 1.f );
++	case 4: return glm::vec3( t, p, 1.f );
++	default: return glm::vec3( 1.f, p, q );
++	}
++}
++
++static std::shared_ptr<gamescope::BackendBlob> drm_night_mode_gamma_lut( struct drm_t *drm )
++{
++	const nightmode_t &nightmode = g_ColorMgmt.current.nightmode;
++	if ( g_ColorMgmt.current.enabled || !( nightmode.amount > 0.f ) )
++		return nullptr;
++
++	static nightmode_t s_LastNightMode{};
++	static uint32_t s_uLastCRTC = 0;
++	static std::shared_ptr<gamescope::BackendBlob> s_pLastBlob;
++	if ( s_pLastBlob && s_LastNightMode == nightmode && s_uLastCRTC == drm->pCRTC->GetObjectId() )
++		return s_pLastBlob;
++
++	drmModeCrtc *pCrtc = drmModeGetCrtc( drm->fd, drm->pCRTC->GetObjectId() );
++	const uint32_t uSize = pCrtc ? pCrtc->gamma_size : 0;
++	drmModeFreeCrtc( pCrtc );
++	if ( uSize < 2 )
++		return nullptr;
++
++	const glm::vec3 vMult = night_mode_multiplier( nightmode );
++	std::vector<drm_color_lut> lut( uSize );
++	for ( uint32_t i = 0; i < uSize; i++ )
++	{
++		const float flValue = float( i ) / float( uSize - 1 ) * 65535.f;
++		lut[i].red = uint16_t( flValue * vMult.r + 0.5f );
++		lut[i].green = uint16_t( flValue * vMult.g + 0.5f );
++		lut[i].blue = uint16_t( flValue * vMult.b + 0.5f );
++		lut[i].reserved = 0;
++	}
++
++	s_pLastBlob = GetBackend()->CreateBackendBlob( typeid( drm_color_lut ),
++		std::span<const uint8_t>( reinterpret_cast<const uint8_t *>( lut.data() ), lut.size() * sizeof( drm_color_lut ) ) );
++	s_LastNightMode = nightmode;
++	s_uLastCRTC = drm->pCRTC->GetObjectId();
++	return s_pLastBlob;
++}
++
+ int drm_prepare( struct drm_t *drm, bool async, const struct FrameInfo_t *frameInfo )
+ {
+ 	if ( !drm->pConnector )
+@@ -3441,6 +3502,36 @@ int drm_prepare( struct drm_t *drm, bool async, const struct FrameInfo_t *frameI
+ 			else
+ 				drm->pCRTC->GetProperties().AMD_CRTC_REGAMMA_TF->SetPendingValue( drm->req, AMDGPU_TRANSFER_FUNCTION_DEFAULT, bForceInRequest );
+ 		}
++
++		// Async flips may only change FB_ID.
++		if ( drm->pCRTC->GetProperties().GAMMA_LUT && !( flags & DRM_MODE_PAGE_FLIP_ASYNC ) )
++		{
++			gamescope::CDRMAtomicProperty &gammaLut = *drm->pCRTC->GetProperties().GAMMA_LUT;
++			drm->pending.gamma_lut = drm_night_mode_gamma_lut( drm );
++
++			// A rejected LUT must not fail the frame's commit: RK3568 allows a gamma LUT on one CRTC at a time.
++			static gamescope::BackendBlob *s_pRejectedLut = nullptr;
++			if ( drm->pending.gamma_lut && drm->pending.gamma_lut != drm->current.gamma_lut )
++			{
++				bool bOk = drm->pending.gamma_lut.get() != s_pRejectedLut;
++				if ( bOk )
++				{
++					drmModeAtomicReq *pTest = drmModeAtomicAlloc();
++					drmModeAtomicAddProperty( pTest, drm->pCRTC->GetObjectId(), gammaLut.GetPropertyId(), drm->pending.gamma_lut->GetBlobValue() );
++					bOk = drmModeAtomicCommit( drm->fd, pTest, DRM_MODE_ATOMIC_TEST_ONLY, nullptr ) == 0;
++					drmModeAtomicFree( pTest );
++				}
++				if ( !bOk )
++				{
++					if ( std::exchange( s_pRejectedLut, drm->pending.gamma_lut.get() ) != drm->pending.gamma_lut.get() )
++						drm_log.errorf( "the display rejected the night mode gamma LUT" );
++					drm->pending.gamma_lut = drm->current.gamma_lut;
++				}
++			}
++
++			if ( needs_modeset || drm->pending.gamma_lut != drm->current.gamma_lut )
++				gammaLut.SetPendingValue( drm->req, drm->pending.gamma_lut ? drm->pending.gamma_lut->GetBlobValue() : 0lu, true );
++		}
+ 	}
+ 
+ 	drm->flags = flags;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index f44b470..19124e0 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -751,7 +751,8 @@ bool set_color_nightmode( const nightmode_t &nightmode )
+ 
+ 	g_ColorMgmt.pending.nightmode = nightmode;
+ 
+-	return g_ColorMgmt.pending.enabled;
++	// With colour management off the DRM backend applies night mode through the CRTC gamma LUT on the next frame.
++	return true;
+ }
+ bool set_color_mgmt_enabled( bool bEnabled )
+ {
+-- 
+2.56.0
+
