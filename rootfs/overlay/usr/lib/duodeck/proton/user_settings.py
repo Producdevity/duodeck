@@ -3,14 +3,14 @@
 # duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports at start-up,
 # before it sets up the game's prefix. It does two things.
 #
-# 1. Direct3D 10 and 11 through DXVK-Sarek, with DUODECK_D3D11=sarek (default wined3d; docs/games.md). WineD3D runs
-# Direct3D 9 on this GPU but offers Direct3D 11 only at feature level 9_3, which games reject; Sarek runs 11 but its
-# Direct3D 9 is slower than WineD3D's. Proton picks one layer for the whole prefix, so this starts Proton again from a
-# copy of its folder made of symlinks whose DXVK folder holds Sarek's d3d11 and dxgi: Proton then sets the prefix up
-# for DXVK as usual, d3d9 is switched back to Wine's own, and a game gets Sarek or WineD3D by the Direct3D version it
-# loads. Only when PROTON_USE_WINED3D=1 (the session's default) is set: duodeck-sarek and DuoDeck tools that pick a
-# layer win. The session sets PROTON_USE_WINED3D=1 for every game, so the same value as a launch option changes
-# nothing; DUODECK_D3D11 picks the layer.
+# 1. Direct3D 10 and 11 through DXVK-Sarek, unless DUODECK_D3D11=wined3d (docs/games.md). WineD3D runs Direct3D 9 on
+# this GPU but offers Direct3D 10 and 11 only at feature level 9_3 (shader model 4 needs GLSL 1.50, Panfrost has 1.40),
+# which games reject; Sarek runs 10 and 11 but its Direct3D 9 is slower than WineD3D's. Proton picks one layer for the
+# whole prefix, so this starts Proton again from a copy of its folder made of symlinks whose DXVK folder holds Sarek's
+# d3d11, d3d10core and dxgi: Proton then sets the prefix up for DXVK as usual, d3d9 is switched back to Wine's own, and
+# a game gets Sarek or WineD3D by the Direct3D version it loads. Only when PROTON_USE_WINED3D=1 (the session's
+# default) is set: duodeck-sarek and DuoDeck tools that pick a layer win. The session sets PROTON_USE_WINED3D=1 for
+# every game, so the same value as a launch option changes nothing; DUODECK_D3D11 picks the layer.
 #
 # 2. Before every launch of a Windows game that has install scripts (for example the Visual C++ redistributable),
 # Steam runs `proton run iscriptevaluator.exe legacycompat\evaluatorscript_<appid>.vdf`. The evaluator boots Wine,
@@ -20,7 +20,6 @@
 # evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off.
 import os
 import shutil
-import struct
 import sys
 
 user_settings = {}
@@ -163,19 +162,6 @@ _ARCHES = {"arm64ec": "aarch64-windows", "x32": "i386-windows", "x64": "x86_64-w
 _MARK = ".duodeck-d3d11"
 
 
-def _pe_machine(path):
-    try:
-        with open(path, "rb") as f:
-            head = f.read(64)
-            if head[:2] != b"MZ":
-                return None
-            f.seek(struct.unpack_from("<I", head, 0x3c)[0])
-            pe = f.read(6)
-        return struct.unpack_from("<H", pe, 4)[0] if pe[:4] == b"PE\0\0" else None
-    except (OSError, struct.error):
-        return None
-
-
 def _populate(real, farm, tree):
     os.mkdir(farm)
     for name in sorted(set(os.listdir(real)) | set(tree)):
@@ -213,8 +199,11 @@ def _split_farm(real):
     for src, arch in _ARCHES.items():
         if not os.path.isdir(os.path.join(wine, "dxvk", arch)):
             continue
-        for name in ("d3d11", "dxgi"):
-            files[arch + "/" + name + ".dll"] = os.path.join(sarek, src, name + ".dll")
+        for name in ("d3d11", "d3d10core", "dxgi"):
+            path = os.path.join(sarek, src, name + ".dll")
+            # builds without d3d10core leave Proton's own in place
+            if name != "d3d10core" or os.path.isfile(path):
+                files[arch + "/" + name + ".dll"] = path
     if "aarch64-windows/dxgi.dll" not in files:
         return None
     parts = [real]
@@ -286,19 +275,14 @@ def _d3d11_split():
         return
     if not _proton_fits(real):
         return
-    if os.environ.get("DUODECK_D3D11", "wined3d") != "sarek" or os.environ.get("PROTON_USE_WINED3D") != "1":
+    if os.environ.get("DUODECK_D3D11", "sarek") != "sarek" or os.environ.get("PROTON_USE_WINED3D") != "1":
         return
     farm = _split_farm(real)
     if not farm:
         return
     os.environ["PROTON_USE_WINED3D"] = "0"
-    exe = next((a for a in argv[2:] if a.lower().endswith(".exe") and os.path.isfile(a)), None)
-    if exe and _pe_machine(exe) == 0x14c:
-        # Sarek's 32-bit build crashes at its first log message
-        os.environ["DXVK_LOG_LEVEL"] = "none"
-    else:
-        # PROTON_LOG=1 would turn it on; DREDGE crashed in Sarek's dxgi with it (docs/games.md)
-        os.environ.setdefault("DXVK_LOG_LEVEL", "none")
+    # PROTON_LOG=1 would turn it on; DREDGE crashed in Sarek's dxgi with it (docs/games.md)
+    os.environ.setdefault("DXVK_LOG_LEVEL", "none")
     sys.stderr.write("duodeck: Direct3D 10 and 11 through DXVK-Sarek, 8 and 9 through WineD3D (%s)\n" % farm)
     sys.stdout.flush()
     sys.stderr.flush()

@@ -55,7 +55,7 @@ COPY --from=tools /duodeck-screenshot /usr/local/bin/
 COPY --from=tools /duodeck-screenshot.debian.tsv /usr/share/duodeck/
 COPY --from=tools /duodeck-sdl-second-display.so /usr/lib/duodeck/
 COPY --from=tools /steam-devtools-pipe.so /usr/lib/duodeck/
-# DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; a game opts in with the duodeck-sarek launch option
+# DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; Direct3D 10 and 11 games run on it (docs/games.md)
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service inputplumber-suspend.service 'usr-share-guestos-fex\x2dmesa.mount' \

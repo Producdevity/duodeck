@@ -26,13 +26,15 @@ scene). They ran under Proton 11.0 (ARM64) on 2026-11-26, 30 s each, with runs o
 - Sarek creates a device on PanVK as predicted. It logs custom border colours, transform feedback, depth bounds and
   non-seamless cube maps as degraded.
 - WineD3D offers D3D11 only at feature level 9_3 here, and `CreateVertexShader` then fails with `E_INVALIDARG`.
-  Why is not known. If games see the same, D3D10 and D3D11 games need Sarek.
+  Its OpenGL renderer needs GLSL 1.50 for shader model 4, and Panfrost offers 1.40
+  ([compatibility-parity.md](compatibility-parity.md)). Games see the same (BALLxPIT, DREDGE), so D3D10 and D3D11
+  games need Sarek.
 - In D3D9 WineD3D is about 5 fps ahead, which is about as large as the drift between runs (the device warmed from
   60 to 68 °C). Sarek's x86-64 build was slower than its ARM64EC build (36.8 against 42 fps in D3D9).
 - The scene uses no geometry shaders or stream output, and 30 s cannot show shader-compile stutter in a game.
 
-DuoDeck keeps WineD3D as the default (`PROTON_USE_WINED3D=1`). Sarek is a per-game choice for D3D10 and D3D11
-games: the launch option `duodeck-sarek %command%` ([how it works](games.md#direct3d-11-games-dxvk-sarek)).
+By default DuoDeck runs D3D8 and D3D9 on WineD3D and D3D10 and D3D11 on Sarek, chosen by the Direct3D version a game
+loads ([how it works](games.md#per-direct3d-version-duodeck_d3d11)).
 
 ## Features PanVK lacks here
 

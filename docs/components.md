@@ -22,7 +22,7 @@ GPU either.
 
 Back to stock: pick Proton 11.0 (ARM64) again, or `duodeck-components set <appid> <kind> default`.
 
-The launch option `duodeck-sarek %command%` ([Running games](games.md#direct3d-11-games-dxvk-sarek)) keeps working
+The launch option `duodeck-sarek %command%` ([Running games](games.md#direct3d-10-and-11-games-dxvk-sarek)) keeps working
 with Valve's Proton. With a DuoDeck tool it steps aside and the components decide.
 
 The first start through a new tool takes longer: Proton links the game's prefix to the copy's files once. TIS-100

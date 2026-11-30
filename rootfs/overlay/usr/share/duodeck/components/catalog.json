@@ -31,8 +31,8 @@
    "force_env": {"PROTON_USE_WINED3D": "0"},
    "force_env_x86_32": {"DXVK_LOG_LEVEL": "none"},
    "stock": {
-    "name": "Proton's default (WineD3D)",
-    "notes": "DuoDeck's session sets PROTON_USE_WINED3D=1: Direct3D 9 runs on OpenGL; Direct3D 10 and 11 do not run."
+    "name": "DuoDeck's default (WineD3D and Sarek)",
+    "notes": "Direct3D 8 and 9 run on WineD3D (OpenGL), Direct3D 10 and 11 on the DXVK-Sarek build in the image."
    },
    "builtin": [
     {
@@ -43,7 +43,7 @@
      "path": "/usr/share/duodeck/dxvk-sarek",
      "layout": {"arm64ec": "arm64ec", "x86_64": "x64", "i386": "x32"},
      "env": {"DXVK_LOG_LEVEL": "none"},
-     "notes": "Built from source for ARM64EC, so 64-bit games run it natively. No d3d10core: Proton's own stays in place."
+     "notes": "Built from source for ARM64EC, so 64-bit games run it natively, and with mingw-w64 gcc for i386 and x86-64. Includes d3d10core and d3d8."
     }
    ],
    "preferred_source": "sarek",

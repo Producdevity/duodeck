@@ -53,76 +53,60 @@ Xalia's CPU use, from a 60 s Direct3D 9 test program (2026-11-29). In a new pref
 either Proton. In the second start it used 47-72% of one core for its first 10 s with both. After that it used 0-1%
 under GE-Proton 11-14 + DuoDeck and 8-10% under Valve's Proton + DuoDeck.
 
-## Direct3D 11 games (DXVK-Sarek)
+## Direct3D 10 and 11 games (DXVK-Sarek)
 
-The default for Windows games is WineD3D (`PROTON_USE_WINED3D=1` in `session.conf`). It runs Direct3D 9 but not 11
-on this GPU: in the test program `CreateVertexShader` fails (`docs/panvk-dxvk.md`). A game can opt into DXVK-Sarek
-1.14.1 instead, which ran Direct3D 9 and 11 there. Keep **Proton 11.0 (ARM64)** selected and set the launch options to
+WineD3D cannot run Direct3D 10 or 11 on this GPU: its OpenGL renderer needs GLSL 1.50 for shader model 4 and Panfrost
+has 1.40, so it stops at feature level 9_3 and `CreateVertexShader` fails (`docs/panvk-dxvk.md`). DXVK-Sarek 1.14.1
+runs them. By default a game gets Sarek when it loads Direct3D 10 or 11 and WineD3D when it loads Direct3D 8 or 9,
+with no launch option.
 
-```
-duodeck-sarek %command%
-```
+### Per Direct3D version: `DUODECK_D3D11`
 
-`duodeck-sarek` does three things:
+`DUODECK_D3D11=sarek` is the default in `session.conf`. DuoDeck's `user_settings.py`, which Proton imports before it
+sets the prefix up, starts Proton again from a copy of its folder built from symlinks in
+`~/.local/share/Steam/duodeck-sarek/`. The copy's DXVK folder holds Sarek's `d3d11`, `d3d10core` and `dxgi`, and
+`d3d9` is switched back to Wine's own. Wine's `d3d10.dll` then calls Sarek's `d3d10core`. The copy is rebuilt when
+Proton or Sarek changes. Proton's folder and the game's folder are not changed.
 
-- Proton copies its DXVK files into a game's prefix from a fixed folder inside its own install. The wrapper builds a
-  copy of Proton's folder out of symlinks in `~/.local/share/Steam/duodeck-sarek/`, with Sarek's `d3d9`, `d3d11` and
-  `dxgi` in that folder, and points the launch command at it. Proton's folder and the game's folder are not changed.
-  The copy is rebuilt when Proton or Sarek changes, so a Proton update is picked up on the next start.
-- It sets `PROTON_USE_WINED3D=0`, overriding the session's value.
-- It sets `DXVK_LOG_LEVEL=none` unless you set it: the 32-bit Sarek build crashed at its first log message
-  (`DXVK_LOG_LEVEL=info`, also with `PROTON_LOG=1`, which turns DXVK logging on). The ARM64EC build logged from the
-  test programs, but DREDGE crashed in Sarek's `dxgi.dll` while creating its device with `DXVK_LOG_LEVEL=info`,
-  `DXVK_LOG_PATH` and the HUD set, so DXVK logging is not safe in games either.
+- `DUODECK_D3D11=wined3d %command%` as a game's launch options puts everything on WineD3D for that game;
+  `DUODECK_D3D11=wined3d` in `session.conf` does it for every game.
+- It only acts while `PROTON_USE_WINED3D=1` (the session's value), so `duodeck-sarek` and the `duodeck-components`
+  tools keep their own choice.
+- DXVK logging stays off (`DXVK_LOG_LEVEL=none`) unless set: DREDGE crashed in Sarek's `dxgi.dll` while creating its
+  device with `DXVK_LOG_LEVEL=info`, `DXVK_LOG_PATH` and the HUD set.
+- The first start after a change of Proton, Sarek or this setting updates the game's prefix, which takes longer.
 
-Proton then sets the prefix up itself: the next start copies Sarek into it, and without the launch option the next start
-copies WineD3D back. Sarek is shipped in the image, in `/usr/share/duodeck/dxvk-sarek` (34 MB, built by
-`tools/build-d3dtests.sh`). Proton's x64 and ARM64EC games get Sarek's ARM64EC build, 32-bit games its i686 build.
+Sarek is shipped in the image, in `/usr/share/duodeck/dxvk-sarek`, built from source by `tools/build-d3dtests.sh`:
+ARM64EC with llvm-mingw, so 64-bit games run it natively, and i386 and x86-64 with mingw-w64 gcc. It includes
+`d3d10core` and `d3d8`, and carries two patches: no geometry shader in Sarek's own blit passes, and DXVK's `__cdecl`
+fix for `__wine_dbg_output` (DXVK `9077e52`). The 32-bit build made with llvm-mingw hung at its first log line
+under FEX; the gcc build with the patch logs normally.
 
-Tested on 2026-11-26 with the d3d9test and d3d11test programs (`tools/d3dtest`), 12 s each, one prefix switched between
-the two settings, while other work ran on the device, so the frame rates are only a rough guide:
+Tested on 2026-11-30 on the default path (session values, no launch options), test programs from `tools/d3dtest`,
+20 s each, while other work ran on the device:
 
-| | Without the option (WineD3D) | `duodeck-sarek` |
+| Program | Result |
+|---|---|
+| D3D11, x64 | 42.5 fps, Sarek's `d3d11` and `dxgi`, no WineD3D loaded |
+| D3D11, 32-bit, `DXVK_LOG_LEVEL=info` | 42.7 fps, 127 DXVK log lines (the llvm-mingw build: no frame in 150 s) |
+| D3D10, x64 | 39.8 fps on "Mali-G52 r1 MC1": Wine's `d3d10`, Sarek's `d3d10core` and `d3d11` |
+| D3D9, 32-bit | 53.0 fps on WineD3D, Wine's `d3d9` |
+
+DREDGE (Unity, Direct3D 11, 64-bit) with empty launch options reached its title menu within 5 minutes of the start,
+including the prefix update, at Direct3D 11.0 feature level 11.1 on "Mali-G52 r1 MC1". Its saves were unchanged.
+
+`duodeck-sarek %command%` still puts the whole prefix on Sarek, Direct3D 9 included. Sarek's `d3d9` was 15-23 %
+slower than WineD3D in the test programs, so it is only worth it for a Direct3D 9 game that WineD3D runs badly.
+Tested on 2026-11-26, 12 s runs, one prefix switched between the two settings:
+
+| | WineD3D | `duodeck-sarek` |
 |---|---|---|
-| D3D11, x64 program | fails at `CreateVertexShader` | runs, 38.8 fps, DXVK log `DXVK-Sarek: v1.14.1`, `Mali-G52 r1 MC1` |
-| D3D11, ARM64EC program | not run | runs, 44.6 fps |
-| D3D11, x64 program, started through Steam's container runtime | not run | runs, 44.0 fps |
 | D3D9, x64 program | 43.6 fps | 37.1 fps |
 | D3D9, 32-bit program | 54.0 fps | 41.6 fps |
 | GPU faults in `dmesg` | none | none |
 
-Limits:
-
-- Direct3D 10 is untested: Proton's own `d3d10core.dll` stays in place, because the Sarek build has no D3D10 part.
-- The test programs are not games. Shader-compile stutter and Sarek's missing features (geometry shaders, transform
-  feedback) are not covered; see `docs/panvk-dxvk.md`.
-- Launchers that Proton drives with its gamepad helper (xalia) need a DXGI display, which Sarek's `dxgi.dll` should
-  provide; this was not checked.
-- One game has been started through Steam with this option: TIS-100 (see the table of games below).
-
-### Per Direct3D version: `DUODECK_D3D11=sarek`
-
-`duodeck-sarek` applies to the whole prefix, so a Direct3D 9 game would get Sarek's `d3d9` too, which was 15-23 %
-slower in the test programs above. `DUODECK_D3D11=sarek` (in `session.conf` for every game, or `DUODECK_D3D11=sarek
-%command%` for one) splits by version instead. DuoDeck's `user_settings.py`, which Proton imports before it sets the
-prefix up, starts Proton again from a copy of its folder whose DXVK folder holds Sarek's `d3d11` and `dxgi`, and
-switches `d3d9` back to Wine's own. A game then gets Sarek when it loads Direct3D 10 or 11 and WineD3D when it loads
-Direct3D 8 or 9. It only acts while `PROTON_USE_WINED3D=1`, so `duodeck-sarek` and the `duodeck-components` tools keep
-their own choice. The default is still `wined3d`.
-
-Tested on 2026-11-30 with the test programs (`tools/d3dtest`), 20 s runs, one prefix switched between the two settings
-for each run, while other work ran on the device:
-
-| | `wined3d` | `sarek` (split) |
-|---|---|---|
-| D3D11, ARM64EC / x64 / 32-bit program | fails at `CreateVertexShader` | 43.4 / 44.4 / 44.1 fps steady, Sarek's `d3d11` and `dxgi` |
-| D3D9, ARM64EC program | 47.1 fps steady | 46.9 fps steady, Wine's `d3d9` ("NVIDIA GeForce 6800"), same frame |
-| D3D9, 32-bit program | 52.4-53.4 fps steady | right frame, then no result within 150 s (2 of 2) |
-
-DREDGE (Unity, Direct3D 11, 64-bit) with `DUODECK_D3D11=sarek` and the patched Sarek (`docs/panvk-dxvk.md`) reached its
-first screen after about 5 minutes of loading, at feature level 11.1. Its "Begin" prompt did not answer a tap.
-
-The 32-bit Direct3D 9 case keeps `wined3d` the default until it is understood.
+Limits: the test programs use no geometry shaders, stream output or tessellation, which PanVK lacks on this GPU
+([compatibility-parity.md](compatibility-parity.md)). A game that needs them fails or draws wrongly under Sarek too.
 
 Under Valve's Proton, WineD3D tells games the GPU is an "NVIDIA GeForce 6800" (vendor 0x10de, driver `nvd3dum.dll`);
 GE-Proton reports "Mali-G52 r1 MC1 (Panfrost)" (vendor 0x13b5). Mesa's driver reports ARM's vendor ID with no
