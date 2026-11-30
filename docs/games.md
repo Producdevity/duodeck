@@ -110,7 +110,19 @@ switches `d3d9` back to Wine's own. A game then gets Sarek when it loads Direct3
 Direct3D 8 or 9. It only acts while `PROTON_USE_WINED3D=1`, so `duodeck-sarek` and the `duodeck-components` tools keep
 their own choice. The default is still `wined3d`.
 
-Measured so far, d3d11test (ARM64EC) through the split: 40.8 fps, with Sarek's `d3d11.dll` and `dxgi.dll` loaded.
+Tested on 2026-11-30 with the test programs (`tools/d3dtest`), 20 s runs, one prefix switched between the two settings
+for each run, while other work ran on the device:
+
+| | `wined3d` | `sarek` (split) |
+|---|---|---|
+| D3D11, ARM64EC / x64 / 32-bit program | fails at `CreateVertexShader` | 43.4 / 44.4 / 44.1 fps steady, Sarek's `d3d11` and `dxgi` |
+| D3D9, ARM64EC program | 47.1 fps steady | 46.9 fps steady, Wine's `d3d9` ("NVIDIA GeForce 6800"), same frame |
+| D3D9, 32-bit program | 52.4-53.4 fps steady | right frame, then no result within 150 s (2 of 2) |
+
+DREDGE (Unity, Direct3D 11, 64-bit) with `DUODECK_D3D11=sarek` and the patched Sarek (`docs/panvk-dxvk.md`) reached its
+first screen after about 5 minutes of loading, at feature level 11.1. Its "Begin" prompt did not answer a tap.
+
+The 32-bit Direct3D 9 case keeps `wined3d` the default until it is understood.
 
 Under Valve's Proton, WineD3D tells games the GPU is an "NVIDIA GeForce 6800" (vendor 0x10de, driver `nvd3dum.dll`);
 GE-Proton reports "Mali-G52 r1 MC1 (Panfrost)" (vendor 0x13b5). Mesa's driver reports ARM's vendor ID with no
