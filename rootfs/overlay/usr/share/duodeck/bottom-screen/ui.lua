@@ -145,7 +145,7 @@ end
 
 -- Section title as in the Quick Access menu: bold, upper case, spaced out. Steam adds 0.5 px between letters; on this
 -- pixel grid that rounds to uneven 1 and 2 px gaps, so this adds a whole pixel.
-function M.label(text, x, y, color, align, width)
+function M.label(text, x, y, color, align, width, gap)
   local font = M.font(13, true)
   lg.setFont(font)
   M.set(color or M.color.dim)
@@ -154,7 +154,7 @@ function M.label(text, x, y, color, align, width)
   local kern, em = data.label_kern or {}, 13 / 2048
   local starts, n, pos, prev = {}, 0, 0, nil
   for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-    if prev then pos = pos + 1 + (kern[prev .. ch] or 0) * em end
+    if prev then pos = pos + (gap or 1) + (kern[prev .. ch] or 0) * em end
     n = n + 1
     starts[n] = {ch, pos}
     pos = pos + font:getWidth(ch)
@@ -223,14 +223,16 @@ function M.toggle(x, y, on, disabled)
   M.circle(cx, y + 16, 16, disabled and M.color.dim or M.color.text)
 end
 
-function M.button(b, label, pressed, size)
-  M.shape(b.x, b.y, b.w, b.h, M.radius_button, pressed and M.color.text or M.color.button)
+-- style: nil is the grey button, "accent" the blue one for the action a row wants, "off" one that cannot be used.
+function M.button(b, label, pressed, size, style)
+  local face = pressed and M.color.text or (style == "accent" and M.color.accent) or (style == "off" and {1, 1, 1, 0.06}) or M.color.button
+  M.shape(b.x, b.y, b.w, b.h, M.radius_button, face)
   local font = M.font(size or b.size or 18, true)
   lg.setFont(font)
-  M.set(pressed and M.color.card or {0.863, 0.871, 0.875})
+  M.set(pressed and M.color.card or (style == "off" and M.color.off) or (style == "accent" and M.color.text) or {0.863, 0.871, 0.875})
   local _, lines = label:gsub("\n", "\n")
   local height = font:getHeight() * (lines + 1)
-  put_text(font, label, b.x, b.y + (b.h - height) / 2, b.w, "center")
+  put_text(font, M.fit(font, label, b.w - 16), b.x, b.y + (b.h - height) / 2, b.w, "center")
 end
 
 function M.inside(b, x, y)

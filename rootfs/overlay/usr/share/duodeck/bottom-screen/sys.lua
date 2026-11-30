@@ -65,7 +65,14 @@ function M.battery(s)
   if not s.battery then return nil end
   local pct = number(s.battery .. "/capacity")
   if not pct then return nil end
-  return {pct = pct, status = trim(read(s.battery .. "/status")) or "Unknown"}
+  -- current_avg is in µA, negative while discharging, and voltage_avg in µV. The sign says which way the energy goes;
+  -- watts is its size. While charging it is the charge, not what the device uses.
+  local ua, uv = number(s.battery .. "/current_avg"), number(s.battery .. "/voltage_avg")
+  return {
+    pct = pct, status = trim(read(s.battery .. "/status")) or "Unknown",
+    watts = ua and uv and math.floor(math.abs(ua) * uv / 1e10 + 0.5) / 100,
+    out = ua and ua < 0 or nil,
+  }
 end
 
 function M.brightness(s)
@@ -333,6 +340,35 @@ function M.downloads(root)
     end
   end
   return out
+end
+
+-- Power profiles (duodeck-power): /usr/share/duodeck/power-profiles lists "id|name|cpu kHz|gpu Hz|summary|fps".
+local PROFILES = "/usr/share/duodeck/power-profiles"
+local POWER_RUN = "/run/duodeck-power"
+
+function M.power_profiles()
+  local out = {}
+  for line in (read(PROFILES) or ""):gmatch("[^\n]+") do
+    if line:sub(1, 1) ~= "#" then
+      local id, name, cpu, gpu, summary, fps = line:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|?([^|]*)$")
+      if id then out[#out + 1] = {id = id, name = name, cpu_khz = tonumber(cpu), gpu_hz = tonumber(gpu), summary = summary, fps = tonumber(fps)} end
+    end
+  end
+  return out
+end
+
+-- The profile duodeck-power applied last; nil before it has run.
+function M.power_active()
+  return trim(read(POWER_RUN .. "/active"))
+end
+
+-- Asks duodeck-power.path to apply a profile; the request is a file only root acts on.
+function M.power_request(id)
+  local f = io.open(POWER_RUN .. "/request", "w")
+  if not f then return false end
+  f:write(id, "\n")
+  f:close()
+  return true
 end
 
 function M.overlay_path()

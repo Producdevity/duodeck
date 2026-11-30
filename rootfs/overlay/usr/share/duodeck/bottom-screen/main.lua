@@ -7,6 +7,7 @@ local ui = require("ui")
 local sys = require("sys")
 local pages = require("pages")
 local sound = require("sound")
+local dd = require("dd")
 
 ffi.cdef([[
 int ftok(const char *path, int id);
@@ -43,7 +44,9 @@ local ui_sounds = true
 local watch_chan = love.thread.getChannel("root_props")
 local fps_chan = love.thread.getChannel("fps_out")
 local fps_thread, fps_qid, fps_stop_sent, fps_last, qid_try = nil, nil, false, -1e9, -1e9
-local TRACKPADS = 6
+-- Without a frame for this long a game's frame rate is no longer the average of its last frames.
+local FRAME_TIMEOUT = 2.5
+local TRACKPADS, DUODECK = 6, 7
 local pads_chan = love.thread.getChannel("pads_out")
 local pads_thread, pads_stop_sent = nil, false
 local events_chan = love.thread.getChannel("audio_events")
@@ -227,8 +230,21 @@ local function refresh_overlay()
   put("overlay", sys.overlay())
 end
 
+-- One reading of the battery's power every 5 s for the Status page's graph: the last 5 minutes.
+local function power_history(now)
+  local b = S.battery
+  if not (b and b.watts) then return end
+  local h = S.power_hist or {}
+  h[#h + 1] = b.watts
+  if #h > 60 then table.remove(h, 1) end
+  S.power_hist = h
+  if S.page == 1 then dirty = true end
+end
+
 local function slow_sample(now)
   put("battery", sys.battery(scan))
+  power_history(now)
+  dd.sample_power(now)
   read_brightness()
   refresh_overlay()
   local w = sys.wifi()
@@ -255,6 +271,7 @@ local function fast_sample()
     put("cpu", pct)
   end
   cpu_prev = cores
+  put("battery", sys.battery(scan))
   local mhz = sys.cpu_mhz(scan)
   put("cpu_mhz", mhz and math.floor(mhz))
   put("gpu", sys.gpu(scan))
@@ -339,16 +356,18 @@ local function find_queue(now)
   fps_qid = id >= 0 and id or nil
 end
 
+-- The rate comes from the newest frames that span about 3 s (at most 60), so a game that slows to a few frames a
+-- second shows that rate within seconds, and one at 0.3 fps still has a value.
 local function summarize(ring)
-  local n = #ring
-  local from = math.max(1, n - 59)
-  local sum, copy = 0, {}
-  for i = from, n do
-    sum = sum + ring[i]
-    copy[#copy + 1] = ring[i]
+  local n, count, span = #ring, 0, 0
+  for i = n, 1, -1 do
+    span, count = span + ring[i], count + 1
+    if count >= 60 or span >= 3000 then break end
   end
+  local copy = {}
+  for i = n - count + 1, n do copy[#copy + 1] = ring[i] end
   table.sort(copy)
-  local avg = sum / #copy
+  local avg = span / count
   return 1000 / avg, avg, copy[math.max(1, math.ceil(#copy * 0.95))]
 end
 
@@ -390,7 +409,9 @@ local function fps_manage(now)
     state = "overlay"
   elseif not fps_qid then
     state = "noqueue"
-  elseif now - fps_last < 2.5 then
+  elseif now - fps_last < FRAME_TIMEOUT or S.play then
+    -- While a game has the focus its page keeps a rate: a game below one frame in 2.5 s still has one, and "no
+    -- frames" would flip in and out as single frames arrive.
     state = "live"
   else
     state = "idle"
@@ -398,9 +419,21 @@ local function fps_manage(now)
   if state ~= S.fps.state then
     S.fps.state = state
     if state ~= "live" then
-      S.fps.ring, S.fps.fps = {}, nil
+      S.fps.ring, S.fps.fps, S.fps.shown, S.fps.wait = {}, nil, nil, nil
     end
     dirty = true
+  end
+  if state == "live" then
+    -- After FRAME_TIMEOUT without a new frame the rate shown falls to one frame over the time since the last one, so a
+    -- game that stopped drawing reads 0.
+    local f = S.fps
+    local since = now - fps_last
+    local shown, wait = f.fps or 0, nil
+    if #f.ring > 0 and since >= FRAME_TIMEOUT then
+      shown, wait = math.min(shown, 1 / since), math.floor(since)
+    end
+    if math.floor(shown + 0.5) ~= math.floor((f.shown or -1) + 0.5) or wait ~= f.wait then dirty = true end
+    f.shown, f.wait = shown, wait
   end
 end
 
@@ -471,6 +504,7 @@ local finish_drag
 local function set_page(i)
   if i == S.page then return end
   if S.drag then finish_drag() end
+  if S.page == DUODECK then dd.leave() end
   S.page = i
   S.touches = {}
   dirty = true
@@ -478,6 +512,8 @@ local function set_page(i)
   clock_tick()
   if i == 1 or i == 5 then
     due.slow, due.vol = 0, 0
+  elseif i == DUODECK then
+    dd.enter(now)
   elseif i == 3 then
     cpu_prev, due.fast = nil, 0
     refresh_overlay()
@@ -566,11 +602,16 @@ finish_drag = function()
   end
 end
 
+dd.init({
+  S = S, run = run, busy = busy, toast = toast, sfx = sfx, now = love.timer.getTime,
+  dirty = function() dirty = true end,
+})
+
 local function tick(now)
   if now >= due.clock then
     due.clock = now + 1
     clock_tick()
-    if S.page == 1 or S.page == 5 then read_brightness() end
+    if S.page == 5 then read_brightness() end
     if S.page == 3 or S.page == 5 then refresh_overlay() end
   end
   if now >= due.slow then
@@ -582,7 +623,7 @@ local function tick(now)
     fast_sample()
   end
   events_manage(now)
-  if not events_thread and (S.page == 1 or S.page == 5) and now >= due.vol then
+  if not events_thread and S.page == 5 and now >= due.vol then
     due.vol = now + 10
     refresh_volume()
   end
@@ -599,6 +640,7 @@ local function tick(now)
   fps_manage(now)
   pads_poll()
   pads_manage()
+  dd.tick(now)
   if S.toast and now > S.toast.due then
     S.toast = nil
     dirty = true
@@ -627,6 +669,7 @@ local function press(touch, x, y)
     end
     return
   end
+  if S.page == DUODECK then return dd.press(touch, x, y) end
   if S.page ~= 5 then return end
   for _, s in ipairs(pages.sliders) do
     if ui.inside(s.hit, x, y) then
@@ -655,11 +698,13 @@ local function unpress()
 end
 
 local function move(touch, x, y)
+  if S.page == DUODECK then return dd.move(touch, x, y) end
   if S.drag and S.drag.touch == touch then drag_to(x) end
   if S.pressed and S.pressed_by == touch and not ui.inside(button(S.pressed), x, y) then unpress() end
 end
 
 local function release(touch)
+  if S.page == DUODECK then return dd.release(touch) end
   if S.drag and S.drag.touch == touch then finish_drag() end
   if S.pressed and S.pressed_by == touch then
     local b = button(S.pressed)
@@ -710,6 +755,7 @@ end
 function love.keypressed(key)
   local n = #pages.tabs
   if key == "escape" then love.event.quit() end
+  if S.page == DUODECK and dd.key(key, love.timer.getTime()) then return end
   if key == "left" then set_page((S.page - 2) % n + 1) end
   if key == "right" then set_page(S.page % n + 1) end
 end
@@ -790,7 +836,7 @@ function love.run()
       drawn_at = now
     end
     local wait = IDLE_WAIT
-    if dirty or held or S.drag or (S.page == TRACKPADS and next(S.touches) ~= nil) then
+    if dirty or held or S.drag or dd.animating() or (S.page == TRACKPADS and next(S.touches) ~= nil) then
       local slot = drawn_at + frame - love.timer.getTime()
       wait = slot > 0.001 and slot or frame
     end

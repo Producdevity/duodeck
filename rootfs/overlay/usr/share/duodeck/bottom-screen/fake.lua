@@ -2,7 +2,11 @@
 -- Invented readings for the screenshots (DUODECK_BOTTOM_SHOT). Nothing here is read from a device.
 local M = {}
 
-M.names = {"status", "playing", "idle", "perf", "perf-overlay", "perf-nodata", "downloads", "downloads-empty", "controls", "controls-muted", "trackpads", "trackpads-error"}
+M.names = {
+  "status", "status-discharging", "playing", "idle", "perf", "perf-stall", "perf-loading", "perf-overlay", "perf-nodata", "downloads",
+  "downloads-empty", "controls", "controls-muted", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
+  "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error",
+}
 
 local function art()
   local w, h = 960, 310
@@ -25,15 +29,73 @@ local function ring()
 end
 
 local pages = {
-  status = 1, playing = 2, idle = 2, perf = 3, ["perf-overlay"] = 3, ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5,
-  trackpads = 6, ["trackpads-error"] = 6,
+  status = 1, ["status-discharging"] = 1, playing = 2, idle = 2, perf = 3, ["perf-stall"] = 3, ["perf-loading"] = 3, ["perf-overlay"] = 3,
+  ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5, trackpads = 6, ["trackpads-error"] = 6,
 }
+for _, n in ipairs(M.names) do
+  if n:find("^duodeck") then pages[n] = 7 end
+end
+
+local function builtin(v) return {version = "builtin", upstream_version = v, builtin = true} end
+
+-- What `duodeck-emulators --json overview` returns on the device, trimmed to the fields the page reads.
+local function emulators()
+  local function e(id, name, cur, ver, prev, updatable, latest, extra)
+    local t = {
+      emulator = id, name = name, current = cur, current_version = ver, previous = prev, updatable = updatable, latest = latest,
+      auto_update = false, builtin = builtin(ver), installed = {}, builds_from_source = false,
+    }
+    for k, v in pairs(extra or {}) do t[k] = v end
+    return t
+  end
+  return {
+    e("retroarch", "RetroArch", "builtin", "1.22.2", nil, false, nil),
+    e("drastic", "DraStic", "builtin", "2.5.2.2", nil, false, nil),
+    e("melonds", "melonDS", "builtin", "1.1", nil, true, {version = "1.1", newer = false, size = 0}, {builds_from_source = true}),
+    e("ppsspp", "PPSSPP", "1.20.3", "1.20.3", "builtin", true, {version = "1.20.4", newer = true, size = 48581283},
+      {auto_update = true, installed = {{version = "1.20.3", upstream_version = "1.20.3"}}}),
+    e("azahar", "Azahar", "builtin", "2127.0.1", nil, true, {version = "2127.1", newer = true, size = 43188852}, {builds_from_source = true}),
+    e("gbads", "GBA DS", "1.6.5", "1.6.5", nil, true, {version = "1.7", newer = true, size = 7273891}),
+    e("dolphin", "Dolphin", nil, nil, nil, true, {version = "2609b", newer = true, size = 0}, {experimental = true, builds_from_source = true}),
+  }
+end
+
+local function dd_state(S, name)
+  local d = {
+    scroll = 0, vel = 0, watts = {saver = 3.1, balanced = 4.4, performance = 5.4}, jobs = {}, busy = {}, active = "balanced",
+    profiles = {
+      {id = "saver", name = "Battery saver", summary = "CPU up to 1104 MHz, GPU up to 400 MHz", fps = 17.7},
+      {id = "balanced", name = "Balanced", summary = "CPU up to 1608 MHz, GPU up to 600 MHz", fps = 30.9},
+      {id = "performance", name = "Performance", summary = "CPU up to 1992 MHz, GPU up to 800 MHz", fps = 35.5},
+    },
+    emu = {list = emulators(), free_bytes = 6.5 * 2 ^ 30},
+  }
+  if name == "duodeck-emulators" then d.scroll = 300 end
+  if name == "duodeck-end" then d.scroll = 1e6 end
+  if name == "duodeck-job" then
+    d.scroll = 640
+    d.jobs.azahar = {state = "running", phase = "build", done = 41, total = 100, started = 0, elapsed = 13 * 60}
+    d.jobs.gbads = {state = "failed", error = {message = "GBA DS 1.7 has no published sha256; refusing it"}}
+  end
+  if name == "duodeck-focus" then d.focus = "update:ppsspp"; d.scroll = 400 end
+  if name == "duodeck-loading" then d.emu, d.profiles = nil, d.profiles end
+  if name == "duodeck-error" then d.emu, d.emu_error = nil, "The emulator manager did not answer." end
+  S.dd = d
+  if name == "duodeck-end" or name == "duodeck-job" or name == "duodeck-error" then
+    d.scroll = math.min(d.scroll, require("settings").max_scroll(S))
+  end
+end
 
 function M.apply(S, name)
   S.page = pages[name]
   S.now_wall = 100000
   S.clock, S.date = "12:47 PM", "Friday, 27 November"
-  S.battery = {pct = 64, status = "Charging"}
+  local discharging = name:find("^perf") or name == "status-discharging" or name:find("^duodeck")
+  S.battery = {pct = 64, status = discharging and "Discharging" or "Charging", watts = discharging and 5.4 or 3.1, out = discharging and true or nil}
+  S.power_hist = {}
+  for i = 1, 60 do
+    S.power_hist[i] = (discharging and 5 or 3) + 1.4 * math.sin(i / 4) + (i % 11 == 0 and 1.2 or 0) + (i > 40 and 0.6 or 0)
+  end
   S.wifi = {iface = "wlan0", dbm = -58, ssid = "Home network"}
   S.volume = {pct = 45, muted = name == "controls-muted"}
   S.bright = {cur = 140, max = 255}
@@ -50,6 +112,10 @@ function M.apply(S, name)
   if name == "perf-nodata" then S.gpu, S.temps = nil, {} end
   S.overlay = {available = name ~= "controls-muted", shown = name == "perf-overlay"}
   S.fps = {state = name == "perf-overlay" and "overlay" or "live", fps = 29.8, avg = 33.6, p95 = 41.2, ring = ring()}
+  S.fps.shown = S.fps.fps
+  if name == "perf-stall" then S.fps.shown, S.fps.wait = 0.2, 4 end
+  if name == "perf-loading" then S.fps = {state = "live", ring = {}, shown = 0} end
+  dd_state(S, name)
   S.downloads = {}
   if name == "downloads" then
     S.downloads = {

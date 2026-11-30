@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- The six pages and their touch targets. draw(S) paints the page S.page; S is main.lua's state.
+-- The seven pages and their touch targets. draw(S) paints the page S.page; S is main.lua's state.
 local ui = require("ui")
 local geom = require("padgeom")
+local settings = require("settings")
 local lg = love.graphics
 local c = ui.color
 
 local M = {}
 
-M.tabs = {"STATUS", "PLAYING", "PERF", "DOWNLOADS", "CONTROLS", "TRACKPADS"}
+M.tabs = {"STATUS", "PLAYING", "PERF", "DOWNLOADS", "CONTROLS", "TRACKPADS", "DUODECK"}
 M.tab_rects = {}
 for i = 1, #M.tabs do
   local x = math.floor((i - 1) * 640 / #M.tabs)
@@ -68,6 +69,11 @@ local icons = {
     lg.rectangle("line", x - 12, y - 7, 10, 14, 2, 2)
     lg.rectangle("line", x + 2, y - 7, 10, 14, 2, 2)
   end,
+  function(x, y, col)
+    lg.rectangle("line", x - 8, y - 11, 16, 9, 2, 2)
+    lg.rectangle("line", x - 8, y + 2, 16, 9, 2, 2)
+    lg.circle("fill", x, y + 6.5, 1.5)
+  end,
 }
 
 local function tab_bar(S)
@@ -86,18 +92,20 @@ local function tab_bar(S)
     lg.setLineWidth(2)
     icons[i](r.x + r.w / 2, r.y + 23, col)
     lg.setLineWidth(1)
-    ui.label(name, r.x, r.y + 42, col, "center", r.w)
+    ui.label(name, r.x, r.y + 42, col, "center", r.w, 0)
   end
   ui.set(c.line)
   lg.rectangle("fill", 0, 416, 640, 1)
 end
 
-local function signal_bars(x, y, dbm)
+-- Four bars in a box w wide and h high with its top left corner at x, y.
+local function signal_bars(x, y, w, h, dbm)
   local lit = 0
   if dbm then lit = dbm >= -55 and 4 or dbm >= -65 and 3 or dbm >= -75 and 2 or dbm >= -85 and 1 or 0 end
+  local bw = math.floor(w / 4 - 2)
   for i = 1, 4 do
-    local h = 6 + i * 6
-    ui.shape(x + (i - 1) * 14, y + 30 - h, 10, h, 2, i <= lit and c.text or c.track)
+    local bh = math.floor(h * (0.3 + 0.7 * (i - 1) / 3) + 0.5)
+    ui.shape(x + (i - 1) * (bw + 3), y + h - bh, bw, bh, 1, i <= lit and c.text or c.track)
   end
 end
 
@@ -116,61 +124,59 @@ local function fade_image()
   return fade
 end
 
-local function status(S)
-  ui.card(16, 16, 388, 140)
-  ui.clock(S.clock, 32, 14, 96, c.text)
-  ui.text(S.date, 36, 122, 20, c.dim)
+-- Power draw over the last 5 minutes, one reading every 5 s (main.lua keeps S.power_hist).
+local function power_graph(x, y, w, h, hist, color)
+  ui.shape(x, y, w, h, 2, c.bg)
+  local n = #hist
+  local top = 8
+  for _, v in ipairs(hist) do top = math.max(top, math.ceil(v / 4) * 4) end
+  if n >= 2 then
+    local pts = {}
+    for i, v in ipairs(hist) do
+      pts[#pts + 1] = x + w * (i - 1) / (n - 1)
+      pts[#pts + 1] = y + h - 2 - (h - 4) * math.min(v, top) / top
+    end
+    ui.set(color)
+    lg.setLineWidth(2)
+    lg.line(pts)
+    lg.setLineWidth(1)
+  end
+end
 
-  ui.card(416, 16, 208, 140)
-  label("BATTERY", 432, 30)
-  if S.battery then
-    local b = S.battery
+local function status(S)
+  ui.card(16, 16, 608, 252)
+  ui.clock(S.clock, 0, 44, 128, c.text, 640)
+  ui.text(S.date, 0, 196, 28, c.dim, "center", 640)
+
+  ui.card(16, 280, 200, 124)
+  label("WI-FI", 32, 294)
+  if S.wifi then
+    local font = ui.font(20, true)
+    ui.text(ui.fit(font, S.wifi.ssid or "Connected", 168), 32, 346, 20, c.text, nil, nil, true)
+    ui.text(S.wifi.dbm and (S.wifi.dbm .. " dBm") or "", 32, 374, 14, c.dim)
+    signal_bars(176, 290, 24, 20, S.wifi.dbm)
+  else
+    ui.text("Not connected", 32, 346, 20, c.dim, nil, nil, true)
+  end
+
+  ui.card(228, 280, 396, 124)
+  label("BATTERY", 244, 294)
+  local b = S.battery
+  if b then
     local charging = b.status == "Charging"
     local color = charging and c.green or (b.pct <= 15 and c.red or (b.pct <= 30 and c.amber or c.text))
-    ui.text(b.pct .. "%", 432, 50, 52, color, nil, nil, true)
-    ui.bar(432, 116, 176, 6, b.pct / 100, charging and c.green or (b.pct <= 30 and color or c.accent))
-    ui.text(b.status, 432, 128, 16, c.dim)
+    ui.text(b.pct .. "%", 244, 316, 40, color, nil, nil, true)
+    ui.bar(244, 372, 116, 6, b.pct / 100, charging and c.green or (b.pct <= 30 and color or c.accent))
+    ui.text(b.status, 244, 382, 14, c.dim)
+    if b.watts then
+      local x = 388
+      ui.text(string.format("%.1f W", b.watts), x, 300, 26, charging and c.green or c.text, "right", 220, true)
+      ui.text(b.out and "from the battery" or (charging and "into the battery" or "on the charger"), x, 332, 14, c.dim, "right", 220)
+      power_graph(x, 356, 220, 36, S.power_hist or {}, charging and c.green or c.accent)
+    end
   else
-    ui.text("none", 432, 62, 32, c.dim)
+    ui.text("none", 244, 330, 32, c.dim)
   end
-
-  ui.card(16, 168, 304, 112)
-  label("WI-FI", 32, 182)
-  if S.wifi then
-    local font = ui.font(26, true)
-    local name = S.wifi.ssid or "Connected"
-    ui.text(ui.fit(font, name, 272), 32, 214, 26, c.text, nil, nil, true)
-    ui.text(S.wifi.dbm and (S.wifi.dbm .. " dBm") or "", 32, 248, 16, c.dim)
-    signal_bars(250, 180, S.wifi.dbm)
-  else
-    ui.text("Not connected", 32, 214, 26, c.dim, nil, nil, true)
-  end
-
-  ui.card(336, 168, 288, 112)
-  label("VOLUME", 352, 182)
-  if S.volume then
-    ui.text(S.volume.muted and "Muted" or (S.volume.pct .. "%"), 352, 200, 40, S.volume.muted and c.amber or c.text, nil, nil, true)
-    ui.bar(352, 256, 256, 6, S.volume.pct / 100, S.volume.muted and c.off or c.accent)
-  else
-    ui.text("-", 352, 206, 40, c.dim)
-  end
-
-  ui.card(16, 292, 304, 112)
-  label("BRIGHTNESS", 32, 306)
-  if S.bright then
-    local pct = math.floor(100 * S.bright.cur / S.bright.max + 0.5)
-    ui.text(pct .. "%", 32, 324, 40, c.text, nil, nil, true)
-    ui.bar(32, 380, 272, 6, pct / 100, c.accent)
-  else
-    ui.text("-", 32, 330, 40, c.dim)
-  end
-
-  ui.card(336, 292, 288, 112)
-  label("NOW PLAYING", 352, 306)
-  local name = S.play and S.play.name or "Nothing running"
-  local font = ui.font(24, true)
-  ui.text(ui.fit(font, name, 256), 352, 336, 24, S.play and c.text or c.dim, nil, nil, true)
-  if S.play then ui.text(ui.duration(S.now_wall - S.play.since), 352, 370, 18, c.green) end
 end
 
 local function playing(S)
@@ -201,10 +207,28 @@ local function playing(S)
   ui.text(ui.duration(S.now_wall - p.since), 16, 344, 44, c.green, nil, nil, true)
 end
 
+-- The sensor for "cpu" or "gpu": RK3568 has soc-thermal and gpu-thermal.
+local function temp(S, kind)
+  for _, t in ipairs(S.temps or {}) do
+    local n = t.name:lower()
+    if (kind == "gpu") == (n:find("gpu") ~= nil) and (kind == "gpu" or n:find("soc") or n:find("cpu")) then return t.c end
+  end
+end
+
+-- `text` right-aligned at the card's right edge with the temperature left of it.
+local function head(S, kind, text, color, y)
+  ui.text(text, 32, y, 16, color, "right", 268)
+  local t = temp(S, kind)
+  if t then
+    local w = ui.font(16):getWidth(text)
+    ui.text(string.format("%.0f°C", t), 32, y, 16, t >= 80 and c.red or (t >= 70 and c.amber or c.text), "right", 268 - w - 14)
+  end
+end
+
 local function cpu_card(S)
   ui.card(16, 16, 300, 150)
   label("CPU", 32, 28)
-  if S.cpu_mhz then ui.text(math.floor(S.cpu_mhz) .. " MHz", 32, 25, 16, c.dim, "right", 268) end
+  head(S, "cpu", S.cpu_mhz and (math.floor(S.cpu_mhz) .. " MHz") or "", c.dim, 25)
   for i = 1, 4 do
     local pct = S.cpu and S.cpu[i] or 0
     local y = 52 + (i - 1) * 25
@@ -218,10 +242,23 @@ local function fps_card(S)
   ui.card(328, 16, 296, 388)
   label("FRAME RATE", 344, 28)
   local f = S.fps
-  if f.state == "live" and f.fps then
-    local color = f.fps >= 50 and c.green or (f.fps >= 25 and c.amber or c.red)
-    ui.text(string.format("%.0f", f.fps), 344, 40, 96, color, nil, nil, true)
-    ui.text(string.format("avg %.1f ms   p95 %.1f ms", f.avg, f.p95), 344, 150, 16, c.dim)
+  if f.state == "live" then
+    local fps = f.shown or f.fps or 0
+    local color = fps >= 50 and c.green or (fps >= 25 and c.amber or c.red)
+    if #f.ring == 0 then
+      ui.text("-", 344, 40, 96, c.dim, nil, nil, true)
+    else
+      ui.text(string.format("%.0f", fps), 344, 40, 96, color, nil, nil, true)
+    end
+    local note
+    if #f.ring == 0 then
+      note = "waiting for the first frame"
+    elseif f.wait then
+      note = string.format("no new frame for %d s", f.wait)
+    else
+      note = string.format("avg %.1f ms   p95 %.1f ms", f.avg, f.p95)
+    end
+    ui.text(note, 344, 150, 16, c.dim)
     local x, y, w, h, top = 344, 184, 220, 200, 50
     ui.shape(x, y, w, h, 2, c.bg)
     for _, ms in ipairs({16.7, 33.3}) do
@@ -261,10 +298,10 @@ local function perf(S)
   ui.card(16, 178, 300, 76)
   label("GPU CLOCK", 32, 190)
   if S.gpu then
-    ui.text(math.floor(S.gpu.mhz) .. " / " .. math.floor(S.gpu.max_mhz) .. " MHz", 32, 188, 16, c.text, "right", 268)
+    head(S, "gpu", math.floor(S.gpu.mhz) .. " / " .. math.floor(S.gpu.max_mhz) .. " MHz", c.text, 188)
     ui.bar(32, 226, 268, 6, S.gpu.mhz / S.gpu.max_mhz, c.accent)
   else
-    ui.text("n/a", 32, 188, 16, c.dim, "right", 268)
+    head(S, "gpu", "n/a", c.dim, 188)
   end
 
   ui.card(16, 266, 300, 76)
@@ -277,13 +314,20 @@ local function perf(S)
   end
 
   ui.card(16, 354, 300, 50)
-  local x = 32
-  if #(S.temps or {}) == 0 then ui.text("No temperature sensors", 32, 368, 18, c.dim) end
-  for _, t in ipairs(S.temps or {}) do
-    local name = t.name:lower():find("gpu") and "GPU" or ((t.name:lower():find("soc") or t.name:lower():find("cpu")) and "CPU" or t.name)
-    local text = string.format("%s %.0f°C", name, t.c)
-    ui.text(text, x, 367, 20, t.c >= 80 and c.red or (t.c >= 70 and c.amber or c.text), nil, nil, true)
-    x = x + ui.font(20, true):getWidth(text) + 18
+  label("POWER", 32, 372)
+  local b = S.battery
+  local profile
+  for _, p in ipairs(S.dd.profiles or {}) do
+    if p.id == S.dd.active then profile = p.name end
+  end
+  if profile then ui.text(profile, 92, 372, 13, c.dim) end
+  if b and b.watts then
+    local charging = b.status == "Charging"
+    local text = string.format("%.1f W", b.watts)
+    ui.text(text, 32, 365, 20, charging and c.green or c.text, "right", 268, true)
+    if charging then ui.text("Charging", 32, 369, 14, c.dim, "right", 268 - ui.font(20, true):getWidth(text) - 10) end
+  else
+    ui.text("n/a", 32, 368, 16, c.dim, "right", 268)
   end
 
   fps_card(S)
@@ -385,7 +429,7 @@ local function trackpads(S)
   end
 end
 
-local pages = {status, playing, perf, downloads, controls, trackpads}
+local pages = {status, playing, perf, downloads, controls, trackpads, settings.draw}
 
 -- The caller clears the window to the background colour, which costs a tiled GPU nothing; a full-window fill would.
 function M.draw(S)

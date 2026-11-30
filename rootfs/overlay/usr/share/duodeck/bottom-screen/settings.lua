@@ -1,0 +1,294 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- The DuoDeck page: one scrolling list of settings that belong to DuoDeck itself. It is built from sections, each a
+-- function that appends rows to a layout; a new group of settings is one more function in `sections`.
+-- layout(S) returns the rows in content coordinates (y from 0, the page's 416 px viewport scrolls over them) and the
+-- touch targets in tab order; main.lua and dd.lua use the same layout for drawing, touches and the D-pad.
+local ui = require("ui")
+local lg = love.graphics
+local c = ui.color
+
+local M = {}
+
+M.view_h = 416
+local MARGIN, W = 16, 608
+
+local function fmt_version(e, v)
+  if v == "builtin" then return e.builtin and e.builtin.upstream_version and (e.builtin.upstream_version .. " built in") or "built in" end
+  return v
+end
+
+local function in_use(e)
+  if not e.current then return "not installed" end
+  if e.current == "builtin" then return (e.current_version or "?") .. " (built in)" end
+  return e.current_version or e.current
+end
+
+local function rollback_text(e)
+  if not e.previous then return nil end
+  if e.previous == "builtin" then return (e.builtin and e.builtin.upstream_version or "?") .. " (built in)" end
+  for _, b in ipairs(e.installed or {}) do
+    if b.version == e.previous then return b.upstream_version or e.previous end
+  end
+  return e.previous
+end
+
+-- Rows are {kind=, id=, y=, h=, ...}; targets are {id=, x=, y=, w=, h=, enabled=, row=} inside them.
+local function power(S, L, y)
+  local d = S.dd
+  L.rows[#L.rows + 1] = {kind = "label", text = "POWER PROFILE", x = MARGIN, y = y}
+  y = y + 28
+  for i, p in ipairs(d.profiles or {}) do
+    local row = {kind = "profile", p = p, x = MARGIN, y = y, w = W, h = 64, active = p.id == d.active}
+    L.rows[#L.rows + 1] = row
+    L.targets[#L.targets + 1] = {id = "profile:" .. p.id, x = row.x, y = y, w = W, h = 64, enabled = true}
+    y = y + 72
+  end
+  if not d.profiles or #d.profiles == 0 then
+    L.rows[#L.rows + 1] = {kind = "note", text = "No power profiles on this system.", x = MARGIN, y = y}
+    y = y + 28
+  else
+    L.rows[#L.rows + 1] = {kind = "note", text = "Caps how fast the CPU and GPU may run. Applies at once and stays after a restart.", x = MARGIN, y = y, w = W}
+    y = y + 44
+  end
+  return y
+end
+
+local function job_line(j)
+  local pct = j.total and j.total > 0 and math.floor(100 * j.done / j.total) or nil
+  local phase = j.phase == "build" and "Building" or j.phase == "download" and "Downloading" or j.phase == "unpack" and "Unpacking" or (j.phase and (j.phase:sub(1, 1):upper() .. j.phase:sub(2)) or "Working")
+  return phase .. (pct and (" " .. pct .. " %") or "...") .. (j.elapsed and j.elapsed >= 60 and ("   " .. ui.duration(j.elapsed)) or ""), pct and pct / 100 or nil
+end
+
+local function emulators(S, L, y)
+  local d = S.dd
+  L.rows[#L.rows + 1] = {kind = "label", text = "EMULATORS", x = MARGIN, y = y}
+  local btn = {id = "check", label = d.checking and "Checking..." or "Check for updates", x = 624 - 188, y = y - 12, w = 188, h = 40, enabled = not d.checking}
+  L.rows[#L.rows + 1] = {kind = "button", b = btn}
+  L.targets[#L.targets + 1] = btn
+  if d.emu and d.emu.free_bytes then
+    L.rows[#L.rows + 1] = {kind = "text", text = ui.bytes(d.emu.free_bytes) .. " free", x = 0, y = y + 1, w = 624 - 188 - 12, align = "right"}
+  end
+  y = y + 36
+  if not d.emu then
+    local msg = d.emu_error or "Reading the emulators..."
+    L.rows[#L.rows + 1] = {kind = "message", text = msg, error = d.emu_error ~= nil, x = MARGIN, y = y, w = W, h = 72}
+    return y + 80
+  end
+  for _, e in ipairs(d.emu.list) do
+    local job = d.jobs[e.emulator]
+    local card = {kind = "emulator", e = e, job = job, x = MARGIN, y = y, w = W, h = e.updatable and 128 or 76}
+    L.rows[#L.rows + 1] = card
+    if e.updatable then
+      local busy = job and job.state == "running" or d.busy[e.emulator]
+      local by = y + 74
+      if job and job.state == "running" then
+        local b = {id = "cancel:" .. e.emulator, label = "Cancel", x = MARGIN + 16 + 392, y = by, w = 184, h = 44, enabled = true}
+        card.cancel = b
+        L.targets[#L.targets + 1] = b
+      else
+        local newer = e.latest and e.latest.newer
+        local label, on = "Up to date", false
+        if not e.current then
+          label, on = "Install " .. (e.latest and e.latest.version or ""), e.latest ~= nil
+        elseif newer then
+          label, on = "Update to " .. e.latest.version, true
+        end
+        local up = {id = "update:" .. e.emulator, label = label, x = MARGIN + 16, y = by, w = 284, h = 44, enabled = on and not busy, primary = on and not busy}
+        local rb = rollback_text(e)
+        local back = {id = "rollback:" .. e.emulator, label = rb and ("Roll back to " .. rb) or "No rollback build", x = MARGIN + 16 + 292, y = by, w = 284, h = 44, enabled = rb ~= nil and not busy}
+        card.up, card.back = up, back
+        L.targets[#L.targets + 1] = up
+        L.targets[#L.targets + 1] = back
+      end
+      local tg = {id = "auto:" .. e.emulator, x = MARGIN + W - 16 - 56, y = y + 12, w = 56, h = 32, enabled = true, hit = {x = MARGIN + W - 200, y = y, w = 200, h = 56}}
+      card.toggle = tg
+      L.targets[#L.targets + 1] = tg
+    end
+    y = y + card.h + 8
+  end
+  return y
+end
+
+M.sections = {power, emulators}
+
+function M.layout(S)
+  local L = {rows = {}, targets = {}}
+  local y = 16
+  for _, section in ipairs(M.sections) do y = section(S, L, y) end
+  L.height = y + 8
+  -- Targets in reading order: top to bottom, left to right.
+  table.sort(L.targets, function(a, b)
+    if a.y ~= b.y then return a.y < b.y end
+    return a.x < b.x
+  end)
+  return L
+end
+
+function M.max_scroll(S)
+  return math.max(0, M.layout(S).height - M.view_h)
+end
+
+-- The D-pad moves between targets: up and down to the nearest row above or below (the closest column), left and right
+-- within the row. Returns the id to focus; with no current target, the first enabled one.
+function M.neighbour(L, from, dir)
+  local cur
+  for _, t in ipairs(L.targets) do
+    if t.id == from then cur = t end
+  end
+  local best, best_score
+  for _, t in ipairs(L.targets) do
+    if t.enabled and t ~= cur then
+      local score
+      if not cur then
+        score = t.y * 1000 + t.x
+      elseif dir == "left" or dir == "right" then
+        local dx = dir == "right" and t.x - cur.x or cur.x - t.x
+        if math.abs(t.y - cur.y) < 8 and dx > 0 then score = dx end
+      else
+        local dy = dir == "down" and t.y - cur.y or cur.y - t.y
+        if dy >= 8 then score = dy * 1000 + math.abs(t.x - cur.x) end
+      end
+      if score and (not best_score or score < best_score) then best, best_score = t, score end
+    end
+  end
+  return best and best.id
+end
+
+local function ring(t, pad)
+  ui.set(c.accent)
+  lg.setLineWidth(2)
+  lg.rectangle("line", t.x - pad, t.y - pad, t.w + pad * 2, t.h + pad * 2, ui.radius + 2, ui.radius + 2)
+  lg.setLineWidth(1)
+end
+
+local function draw_profile(S, r, y0)
+  local p, y = r.p, r.y - y0
+  local pressed = S.pressed == "profile:" .. p.id
+  ui.shape(r.x, y, r.w, r.h, ui.radius, pressed and c.raised or c.card)
+  local cy = y + r.h / 2
+  ui.circle(r.x + 28, cy, 11, r.active and c.accent or c.track)
+  if r.active then
+    ui.circle(r.x + 28, cy, 4.5, c.text)
+  else
+    ui.circle(r.x + 28, cy, 8, pressed and c.raised or c.card)
+  end
+  ui.text(p.name, r.x + 56, y + 12, 18, c.text, nil, nil, true)
+  ui.text(p.summary, r.x + 56, y + 37, 14, c.dim)
+  local w = S.dd.watts and S.dd.watts[p.id]
+  local right = r.x + r.w - 16
+  if w then
+    ui.text(string.format("%.1f W", w), right - 120, y + 10, 18, c.text, "right", 120, true)
+  end
+  if p.fps then ui.text(string.format("%.0f fps", p.fps), right - 120, y + 37, 14, c.dim, "right", 120) end
+  if r.active and S.battery and S.battery.watts and S.battery.out and not w then
+    ui.text(string.format("%.1f W now", S.battery.watts), right - 120, y + 10, 18, c.green, "right", 120, true)
+  end
+end
+
+local function shift(b, dy)
+  return {x = b.x, y = b.y - dy, w = b.w, h = b.h}
+end
+
+local function draw_emulator(S, r, y0)
+  local e, y = r.e, r.y - y0
+  ui.card(r.x, y, r.w, r.h)
+  local nf = ui.font(20, true)
+  ui.text(ui.fit(nf, e.name, 300), r.x + 16, y + 10, 20, c.text, nil, nil, true)
+  local tagx = r.x + 16 + math.min(300, nf:getWidth(e.name)) + 10
+  if e.experimental then ui.text("Experimental", tagx, y + 15, 14, c.amber) end
+  if not e.updatable then
+    ui.text("In use  " .. in_use(e), r.x + 16, y + 44, 14, c.dim)
+    ui.text("Updated with DuoDeck", r.x + r.w - 316, y + 44, 14, c.dim, "right", 300)
+    return
+  end
+  local job = r.job
+  if job and job.state == "running" then
+    local line, frac = job_line(job)
+    ui.text(line, r.x + 16, y + 42, 14, c.text)
+    ui.bar(r.x + 16, y + 64, r.w - 32, 6, frac or 0, c.accent)
+    ui.text(ui.fit(ui.font(14), e.builds_from_source and "Source build at low priority. You can leave this page." or "You can leave this page.", 368), r.x + 16, y + 86, 14, c.dim)
+    ui.button(shift(r.cancel, y0), "Cancel", S.pressed == r.cancel.id, 16)
+  else
+    local x = r.x + 16
+    local function pair(label, value, col, w)
+      ui.text(label, x, y + 44, 14, c.note)
+      local lw = ui.font(14):getWidth(label) + 8
+      ui.text(ui.fit(ui.font(14), value, w - lw), x + lw, y + 44, 14, col or c.sub)
+      x = x + w
+    end
+    local err = r.job and r.job.state == "failed" and r.job.error
+    if err then
+      ui.text(ui.fit(ui.font(14), "Failed: " .. (err.message or "unknown error"), 520), r.x + 16, y + 44, 14, c.red)
+    else
+      pair("In use", in_use(e), c.text, 212)
+      pair("Rollback", rollback_text(e) or "none", c.sub, 176)
+      local newer = e.latest and e.latest.newer
+      if newer then
+        local size = e.latest.size and e.latest.size > 0 and (", " .. ui.bytes(e.latest.size)) or ""
+        pair("Newer", e.latest.version .. size, c.green, 200)
+      elseif e.latest then
+        pair("Newest", e.latest.version, c.sub, 200)
+      end
+    end
+    local up, back = r.up, r.back
+    local dy = y0
+    ui.button(shift(up, dy), up.label, S.pressed == up.id, 16, up.primary and "accent" or (not up.enabled and "off"))
+    ui.button(shift(back, dy), back.label, S.pressed == back.id, 16, not back.enabled and "off")
+  end
+  -- Automatic updates switch.
+  local t = r.toggle
+  local on = S.dd.emu and e.auto_update
+  ui.text("Auto-update", t.x - 96, y + 19, 14, c.dim, "right", 88)
+  ui.toggle(t.x, y + 12, on, false)
+end
+
+function M.draw(S)
+  local d = S.dd
+  local L = M.layout(S)
+  local y0 = d.scroll
+  lg.setScissor(0, 0, 640, M.view_h)
+  for _, r in ipairs(L.rows) do
+    if r.kind == "label" then
+      ui.label(r.text, r.x, r.y - y0, c.dim)
+    elseif r.kind == "text" then
+      ui.text(r.text, r.x, r.y - y0, 14, c.dim, r.align, r.w)
+    elseif r.kind == "note" then
+      lg.setFont(ui.font(14))
+      ui.set(c.note)
+      lg.printf(r.text, r.x, r.y - y0, r.w or W)
+    elseif r.kind == "button" then
+      local b = r.b
+      local moved = {x = b.x, y = b.y - y0, w = b.w, h = b.h}
+      ui.button(moved, b.label, S.pressed == b.id, 16, not b.enabled and "off")
+    elseif r.kind == "message" then
+      ui.card(r.x, r.y - y0, r.w, r.h)
+      ui.text(r.text, r.x + 16, r.y - y0 + 26, 18, r.error and c.red or c.dim, nil, nil, true)
+    elseif r.kind == "profile" then
+      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_profile(S, r, y0) end
+    elseif r.kind == "emulator" then
+      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_emulator(S, r, y0) end
+    end
+  end
+  if d.focus then
+    for _, t in ipairs(L.targets) do
+      if t.id == d.focus then
+        ring({x = t.x, y = t.y - y0, w = t.w, h = t.h}, 3)
+      end
+    end
+  end
+  lg.setScissor()
+  if L.height > M.view_h then
+    local track = M.view_h - 16
+    local th = math.max(32, track * M.view_h / L.height)
+    local ty = 8 + (track - th) * (y0 / (L.height - M.view_h))
+    ui.shape(634, ty, 3, th, 1.5, c.raised)
+  end
+  if S.toast then
+    local font = ui.font(16)
+    local w = font:getWidth(S.toast.text) + 32
+    ui.shape((640 - w) / 2, 368, w, 32, 16, c.raised)
+    ui.text(S.toast.text, 0, 374, 16, c.text, "center", 640)
+  end
+end
+
+return M
