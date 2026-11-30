@@ -233,7 +233,8 @@ Steam's styles changed at run time over DevTools). Frames on screen per s.
 - The GPU clock is not the limit: fixed at its maximum it gives the same frames. With the shipped effects, Quick
   Access on the home screen runs the GPU at about 370 MHz instead of about 570.
 - The UI already renders at the panel's 640x480. Panfrost's buffer object shrinker runs rarely. The 6-7 ms the
-  GPU process waits on X for vsync parameters per frame has no switch in this Chromium.
+  GPU process waits on X for vsync parameters per frame can be turned off with ANGLE features, with no measured
+  gain (Navigation speed below).
 - Steam's own Reduce Motion setting (or its low-performance mode) sets Steam's `LowPerfMode` class. In Steam's CSS
   that stops the hero zoom and turns off only 2 of the 12 background blurs. Setting it in `localconfig.vdf` while
   Steam was stopped did not take effect; Steam kept its own value.
@@ -245,7 +246,8 @@ Steam's files cannot be edited: its checksum pass reinstalls the client. `steam-
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so
    opening them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop <dir>`, which opens the FIFOs and removes the directory;
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,snapscroll,navpin,phfocus,blurfade <dir>`
+   (options under Navigation speed below), which opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
 
@@ -309,4 +311,63 @@ One session with the shipped files, UI scale 0.8:
 - `CEF_GPU=0`: works the same.
 - Steam start, sign-in, the home screen, library, Quick Access and the main menu render correctly; screenshots show
   blurred panels as darker solid panels.
+
+## Navigation speed
+
+Moving between game cards on the home screen took about 0.6 s from press to the new focus on screen, and a held D-pad
+moved 2 cards per s. Six more `steam-effects` options fix the causes; all are on by default.
+
+### Causes
+
+Found with Chrome traces of single D-pad presses and of Quick Access opening (style invalidation tracking on).
+
+| Cause | Cost | Option |
+| --- | --- | --- |
+| The home carousel moves focus only when its 120 ms scroll animation ends; slow frames stretch it to 170-280 ms | press to focus event 170-250 ms | `snapscroll` |
+| react-virtualized sets `pointer-events: none` on the list while it scrolls and back 150 ms later; each change restyles every card | about 250 elements, twice per move | `rvscroll` |
+| The focus glow behind capsules is a blurred layer scaled about 20 times; its .4 s fade redraws it every frame | 60-70 ms GPU per focus frame | `blurfade` |
+| Steam starts in mouse mode; the first D-pad press (and any press after touch or mouse input) adds `Focusable` to about 180 panels | about 960 elements, close to 1 s | `navpin` |
+| A `::placeholder` rule under `.gpfocuswithin` makes Chromium restyle the whole subtree of each element that gains or loses that class | about 930 elements, 150-310 ms, on each Quick Access open and close | `phfocus` |
+| `:root:has()` rules are re-checked on the root for DOM changes | smaller | `roothas` |
+
+- `snapscroll` and `navpin` run in Steam's SharedJSContext. `snapscroll` makes Steam's property animation end in the
+  same call for scroll animations of react-virtualized lists only; End() sets the final position and runs the
+  completion, as when the animation runs out. `navpin` keeps the focus mode on the controller and sets it at start.
+- `phfocus` drops the `.gpfocuswithin` entry only when the same rule also has the `:focus-within` entry. Steam's
+  controller focus moves DOM focus too, so the placeholder looks the same.
+- `blurfade`: the glow appears and goes without the .4 s fade; its look is unchanged.
+
+### Results
+
+Shipped options against `anim,backdrop` (the previous default), three rounds of alternating fresh sessions
+(2026-11-30, `CEF_GPU=1`, `--use-angle=gles`). Press times are medians of 6 single presses on the home screen, from
+the press to the web helper presenting the frame.
+
+| | `anim,backdrop` | Shipped |
+| --- | --- | --- |
+| Press to focus event (ms) | 208, 242, 253 | 16, 16, 17 |
+| Press to new focus presented (ms) | 558, 576, 608 | 275, 283, 277 |
+| GPU time of that frame (ms) | 165, 154, 148 | 94, 94, 94 |
+| Cards moved in 3 s of held D-pad right | 7, 6; 7, 6; 5, 6 | 11, 11; 11, 11; 10, 12 |
+| Quick Access open, first frame (ms) | 1180, 1153, 1184 | 998, 1052, 992 |
+| Quick Access open, settled (ms) | 1376, 1335, 1362 | 1146, 1214, 1122 |
+| Quick Access close, settled (ms) | 967, 949, 921 | 876, 745, 797 |
+| Home, D-pad left and right: frames per s | 27.3, 26.8, 25.2 | 25.7, 27.0, 26.3 |
+| Library, scrolling: frames per s | 36.3, 36.8, 38.7 | 36.3, 34.6, 36.2 |
+
+- The largest style recalculation on Quick Access open and close drops from 933 and 937 elements to 211.
+- Frames per s stay the same: with `snapscroll` a move draws fewer, larger steps, so frame rate is not the measure.
+- Trade-off: stock Steam shows the first frame of its scroll slide 90-160 ms after a press, before focus moves. With
+  `snapscroll` the first change is the new focus itself, at about 280 ms.
+
+Tried and not shipped (same method):
+
+- `--disable-gpu-rasterization` (with and without 3 raster threads): press to present 517-577 ms against 485-526,
+  first change 202-243 ms against 95-102. Slower.
+- ANGLE features `disableSyncControlSupport,disableTimestampQueries` (no X round trips for vsync per frame): 499 and
+  546 ms against 485 and 526. No gain.
+- Stopping the focus ring's outline animation, the capsule shine and the shadow transition: within noise each;
+  only the glow fade (`blurfade`) is a clear gain.
+- Polling the Quick Access key every 16 ms instead of 60 (ADC key, `60-duodeck-stick-poll.rules`) is shipped: it
+  takes 30 ms off that key on average and 44 at worst.
 
