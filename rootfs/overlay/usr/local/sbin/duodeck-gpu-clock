@@ -16,7 +16,11 @@ while :; do
   alive=0
   for f in "$dir"/*; do
     [ -e "$f" ] || continue
-    if [ -d "/proc/${f##*/}" ]; then alive=1; else rm -f "$f"; fi
+    # only process IDs count: /proc also has entries such as self, and any steam process can create a file here
+    case ${f##*/} in
+      *[!0-9]*) rm -f "$f" ;;
+      *) if [ -d "/proc/${f##*/}" ]; then alive=1; else rm -f "$f"; fi ;;
+    esac
   done
   [ "$alive" = 1 ] || exit 0
   sleep 2
