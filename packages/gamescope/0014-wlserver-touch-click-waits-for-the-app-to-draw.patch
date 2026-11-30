@@ -1,0 +1,209 @@
+From a3c70d72a66874b86a7362766ececdae815502bf Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Mon, 30 Nov 2026 16:28:10 +0100
+Subject: [PATCH] wlserver: a touch click waits until the focused app has drawn
+ the pointer move
+
+In a click mode a touch moved the pointer and pressed the button at the same moment. DREDGE's menus only take a
+click on the item the pointer was over in an earlier frame, so taps did nothing there. The press now waits until
+the focused window has committed touch_click_frames (default 4) frames after the move, and a release that comes
+sooner waits as long after the press. Frames already queued when the pointer moved count too, so 2 was not enough
+for DREDGE. A window that draws nothing gets the press after 300 ms, any window after 2 s. touch_click_frames 0
+restores the immediate press.
+---
+ src/backend.cpp      |  1 +
+ src/backend.h        |  1 +
+ src/steamcompmgr.cpp |  8 ++++
+ src/wlserver.cpp     | 96 +++++++++++++++++++++++++++++++++++++++++++-
+ src/wlserver.hpp     |  4 ++
+ 5 files changed, 108 insertions(+), 2 deletions(-)
+
+diff --git a/src/backend.cpp b/src/backend.cpp
+index 7c72ba6..a3ac9f4 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -172,6 +172,7 @@ namespace gamescope
+ 
+     ConVar<bool> cv_touch_external_display_trackpad( "touch_external_display_trackpad", false, "If we are using an external display, should we treat the internal display's touch as a trackpad insteaad?" );
+     ConVar<TouchClickMode> cv_touch_click_mode( "touch_click_mode", TouchClickModes::Left, "The default action to perform on touch." );
++    ConVar<uint32_t> cv_touch_click_frames( "touch_click_frames", 4, "In a click mode, frames the focused app draws after the pointer moves to a touch and before the button goes down, and again before it goes up. 0 = at once." );
+     ConVar<TouchClickMode> cv_touch_disabled_mode( "touch_disabled_mode", TouchClickModes::Disabled, "The action to perform on touch when Steam sets it to disabled." );
+     TouchClickMode CBaseBackend::GetTouchClickMode()
+     {
+diff --git a/src/backend.h b/src/backend.h
+index 122bb13..e529303 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -500,6 +500,7 @@ namespace gamescope
+ 
+     extern ConVar<TouchClickMode> cv_touch_click_mode;
+     extern ConVar<TouchClickMode> cv_touch_disabled_mode;
++    extern ConVar<uint32_t> cv_touch_click_frames;
+ }
+ 
+ inline gamescope::IBackend *GetBackend()
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 19124e0..5b5e464 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -10974,6 +10974,14 @@ steamcompmgr_main(int argc, char **argv)
+ 		}
+ 
+ 		dispatch_queued_touches();
++		if ( g_bTouchClickPending )
++		{
++			global_focus_t *pFocus = GetCurrentFocus();
++			const uint64_t ulCommit = pFocus ? window_last_done_commit_id( pFocus->focusWindow ) : 0;
++			wlserver_lock();
++			wlserver_touch_click_tick( ulCommit, get_time_in_nanos() );
++			wlserver_unlock();
++		}
+ 		present_secondary_window();
+ 
+ 		steamcompmgr_check_xdg(vblank, vblank_idx);
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 13d5b00..b67672a 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -433,6 +433,28 @@ static inline uint32_t TouchClickModeToLinuxButton( gamescope::TouchClickMode eT
+ 
+ std::atomic<bool> g_bPendingTouchMovement = { false };
+ 
++// Some games only take a click on what the pointer was already over in an earlier frame. A touch moves the pointer
++// and presses at the same moment, so the press waits until the focused app has drawn cv_touch_click_frames frames
++// after the move, and a release that comes sooner waits as long after the press.
++std::atomic<bool> g_bTouchClickPending = { false };
++static struct
++{
++	bool bPress = false;		// pointer moved, button not down yet
++	bool bRelease = false;		// finger lifted, button not up yet
++	gamescope::TouchClickMode eMode = gamescope::TouchClickModes::Left;
++	uint64_t ulStart = 0;
++	uint64_t ulLastCommit = 0;
++	bool bHaveCommit = false;
++	uint32_t uFrames = 0;
++} s_TouchClick;
++
++static void touch_click_restart( uint64_t ulNow )
++{
++	s_TouchClick.ulStart = ulNow;
++	s_TouchClick.bHaveCommit = false;
++	s_TouchClick.uFrames = 0;
++}
++
+ static void wlserver_touch_associate_connector(struct wlserver_touch *touch)
+ {
+ 	if (touch->connector != nullptr) return;
+@@ -3547,8 +3569,19 @@ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamesc
+ 
+ 			if ( button != 0 && eMode < WLSERVER_BUTTON_COUNT && !wlserver.button_held[ eMode ] )
+ 			{
+-				wlr_seat_pointer_notify_button( wlserver.wlr.seat, time, button, WL_POINTER_BUTTON_STATE_PRESSED );
+-				wlr_seat_pointer_notify_frame( wlserver.wlr.seat );
++				if ( gamescope::cv_touch_click_frames != 0 && eMode != gamescope::TouchClickModes::Trackpad )
++				{
++					s_TouchClick.bPress = true;
++					s_TouchClick.bRelease = false;
++					s_TouchClick.eMode = eMode;
++					touch_click_restart( get_time_in_nanos() );
++					g_bTouchClickPending = true;
++				}
++				else
++				{
++					wlr_seat_pointer_notify_button( wlserver.wlr.seat, time, button, WL_POINTER_BUTTON_STATE_PRESSED );
++					wlr_seat_pointer_notify_frame( wlserver.wlr.seat );
++				}
+ 
+ 				wlserver.button_held[ eMode ] = true;
+ 			}
+@@ -3568,6 +3601,14 @@ void wlserver_touchup( int touch_id, uint32_t time )
+ 	{
+ 		if ( wlserver.button_held[ i ] == true )
+ 		{
++			if ( g_bTouchClickPending && i == (int) s_TouchClick.eMode )
++			{
++				if ( !s_TouchClick.bPress )
++					touch_click_restart( get_time_in_nanos() );
++				s_TouchClick.bRelease = true;
++				continue;
++			}
++
+ 			uint32_t button = TouchClickModeToLinuxButton( (gamescope::TouchClickMode) i );
+ 
+ 			if ( button != 0 )
+@@ -3595,6 +3636,57 @@ void wlserver_touchup( int touch_id, uint32_t time )
+ 	bump_input_counter();
+ }
+ 
++void wlserver_touch_click_tick( uint64_t ulFocusCommitId, uint64_t ulNow )
++{
++	assert( wlserver_is_lock_held() );
++
++	if ( !g_bTouchClickPending )
++		return;
++
++	if ( !s_TouchClick.bHaveCommit )
++	{
++		s_TouchClick.ulLastCommit = ulFocusCommitId;
++		s_TouchClick.bHaveCommit = true;
++	}
++	else if ( ulFocusCommitId != s_TouchClick.ulLastCommit )
++	{
++		s_TouchClick.ulLastCommit = ulFocusCommitId;
++		s_TouchClick.uFrames++;
++	}
++
++	// An app that draws nothing (a static dialog) gets the click after 300 ms, any app after 2 s.
++	const uint64_t ulWaited = ulNow - s_TouchClick.ulStart;
++	const bool bDue = s_TouchClick.uFrames >= gamescope::cv_touch_click_frames ||
++		( s_TouchClick.uFrames == 0 && ulWaited >= 300'000'000ul ) || ulWaited >= 2'000'000'000ul;
++	if ( !bDue )
++		return;
++
++	const uint32_t button = TouchClickModeToLinuxButton( s_TouchClick.eMode );
++	const uint32_t uTime = ulNow / 1'000'000ul;
++	if ( s_TouchClick.bPress )
++	{
++		s_TouchClick.bPress = false;
++		if ( wlserver.button_held[ s_TouchClick.eMode ] )
++		{
++			wlr_seat_pointer_notify_button( wlserver.wlr.seat, uTime, button, WL_POINTER_BUTTON_STATE_PRESSED );
++			wlr_seat_pointer_notify_frame( wlserver.wlr.seat );
++		}
++		touch_click_restart( ulNow );
++		if ( s_TouchClick.bRelease )
++			return;
++	}
++	else if ( s_TouchClick.bRelease )
++	{
++		wlr_seat_pointer_notify_button( wlserver.wlr.seat, uTime, button, WL_POINTER_BUTTON_STATE_RELEASED );
++		wlr_seat_pointer_notify_frame( wlserver.wlr.seat );
++		wlserver.button_held[ s_TouchClick.eMode ] = false;
++	}
++
++	s_TouchClick.bRelease = false;
++	g_bTouchClickPending = false;
++	bump_input_counter();
++}
++
+ gamescope_xwayland_server_t *wlserver_get_xwayland_server( size_t index )
+ {
+ 	if (index >= wlserver.wlr.xwayland_servers.size() )
+diff --git a/src/wlserver.hpp b/src/wlserver.hpp
+index 9a669af..05f6f0b 100644
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -285,6 +285,10 @@ void wlserver_drag_anchor_move( struct wlr_surface *surface, int x, int y, int b
+ void wlserver_touchmotion( double x, double y, int touch_id, uint32_t time, bool bAlwaysWarpCursor = false, gamescope::IBackendConnector* connector = nullptr );
+ void wlserver_touchdown( double x, double y, int touch_id, uint32_t time, gamescope::IBackendConnector* connector = nullptr );
+ void wlserver_touchup( int touch_id, uint32_t time );
++// A touch click waiting for the focused app to draw (cv_touch_click_frames). steamcompmgr calls the tick with the
++// focused window's last done commit while a click is pending.
++extern std::atomic<bool> g_bTouchClickPending;
++void wlserver_touch_click_tick( uint64_t ulFocusCommitId, uint64_t ulNow );
+ 
+ // A touch waiting for steamcompmgr to put the right X window on top.
+ struct wlserver_queued_touch
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with thirteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+Arch's gamescope 3.17.0 with fourteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
 the next two drive its second screen.
 
 | Patch | Why |
@@ -18,6 +18,7 @@ the next two drive its second screen.
 | `0011` lets the session replace Steam's "touch disabled" mode | Steam sets touch mode 5 (disabled) for every game whose Steam Input layout is a gamepad one, and gamescope then drops every touch, so a game's own dialogs cannot be tapped. `--touch-disabled-mode` names the mode used instead; `duodeck-session` passes `GAME_TOUCH_MODE` from `session.conf`. See [Touch](#touch). |
 | `0012` can offer clients only linear buffers | The RK3568 shows compressed (AFBC) buffers only on its `Cluster` planes, and the main panel has one. With `GAMESCOPE_LINEAR_CLIENT_BUFFERS=1` gamescope offers games and Steam only the linear modifier, so Quick Access over a game gets its own plane instead of being composited. `session.conf` turns it on. See [Linear buffers](#linear-buffers). |
 | `0013` draws Night mode with the display's gamma table | gamescope 3.17 tints only in its composite pass, so a game or Steam's UI shown straight on a plane stayed untinted, and turning the colour pass on for the tint took Quick Access over a game from 29 to 20 fps. While colour management is off, the tint goes into the main panel's CRTC `GAMMA_LUT`. A test-only commit checks each new table first, because a property the kernel rejects on a real flip would make gamescope exit. The second panel is not tinted. |
+| `0014` holds a touch click until the game has drawn the pointer move | In a click mode gamescope moved the pointer to the touch and pressed the button at once. Unity menus, such as DREDGE's title menu, act only on the item hovered in an earlier frame, so a tap did nothing. The press now waits until the focused window has committed `touch_click_frames` frames (default 4; frames already queued at the move count too) after the move, and the release as many after the press. A window that draws nothing gets the press after 300 ms, any window after 2 s. See [Touch](#touch). |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -153,6 +154,21 @@ closed by a tap. Checked with package 3.17.0-1.10 by writing taps into the main 
 
 `session.conf` uses 1, the mode Steam itself sets for mouse layouts, because passthrough gives nothing to a game that
 only reads core X11 events (see above). Modes Steam sets other than 5 are kept.
+
+With mode 1 a tap reached DREDGE as a left click, but its title menu (Unity, about 5 fps there) ignored it: the
+pointer moved and the button went down in the same instant, and the menu acts only on the item hovered in an earlier
+frame. A hover first, then a tap, worked. `0014` holds the press for `touch_click_frames` frames of the focused window
+(`gamescopectl touch_click_frames <n>`), DREDGE under `DUODECK_D3D11=sarek`, one fresh tap each (2026-11-30):
+
+| `touch_click_frames`, longest wait | Tap |
+| --- | --- |
+| 0 (stock behaviour) | ignored: Credits, 3 of 3 |
+| 2, 700 ms | ignored: Credits |
+| 4, 700 ms | Back in Settings opened the menu; Credits got the hover but not the click |
+| 6, 700 ms | opened Settings |
+| 4, 2 s (default) | opened Credits; Unity's error dialog still closes with a tap (WineD3D path) |
+
+DREDGE's "Begin" and "Skip" prompts are hold actions; a tap is not meant to work there.
 
 ## Second screen
 

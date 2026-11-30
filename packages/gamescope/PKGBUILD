@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.11
+pkgrel=1.12
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -87,6 +87,7 @@ source=(
   0011-steamcompmgr-map-steam-touch-mode-disabled.patch
   0012-rendervulkan-optionally-offer-clients-only-linear-buffers.patch
   0013-drm-night-mode-through-the-crtc-gamma-lut.patch
+  0014-wlserver-touch-click-waits-for-the-app-to-draw.patch
 )
 b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff03d0a73d75cbc76f15198ba19d8c0185e676aa27fa8b3dfba576ae0278'
         'SKIP'
@@ -108,7 +109,8 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         '6a6384399c70c045e13bdd01621583dde40ef9f1d3ce38a945ccfd488ba6ccd27ddfce7fa94b8d72465e36013a626442204ece4bcb31170a9559564f9f7a5ef6'
         '6c5310a692af28b33730170ceed8c3e0af42c074aceb6872ecd90f66a44d0bf0431c90b266b02e4fa7907126dccaa0cef4a627526f2c4bffaa3ab2618e4595f9'
         '0896992a839b9b994a75b9bcbd5adc36a8c2c597fd6736f9095a60edc1a7b22b0ff12d38666cb0703571fc5243908d7a87a5dfca3c275187918d7159354c922c'
-        'bb1ba758f32e65789549759ff11051f4f2e4e5926925b798f6e97ecc2bea8176da67772539df3ae5a4f8d1c82998e4bb378407d5842843b94ee56ace6f8376e6')
+        'bb1ba758f32e65789549759ff11051f4f2e4e5926925b798f6e97ecc2bea8176da67772539df3ae5a4f8d1c82998e4bb378407d5842843b94ee56ace6f8376e6'
+        'f0d43d967253cb3fbf0d0d11e79892f5b4741bb2ae3c6e40d97b7d54b5151b296b8fb737e6096a7d139951a4212adc43f85826bd2cec9857d00c83c62ed2f063')
 
 prepare() {
   cd gamescope
@@ -126,6 +128,7 @@ prepare() {
   patch -Np1 -i ../0011-steamcompmgr-map-steam-touch-mode-disabled.patch
   patch -Np1 -i ../0012-rendervulkan-optionally-offer-clients-only-linear-buffers.patch
   patch -Np1 -i ../0013-drm-night-mode-through-the-crtc-gamma-lut.patch
+  patch -Np1 -i ../0014-wlserver-touch-click-waits-for-the-app-to-draw.patch
 
   meson subprojects download
 
