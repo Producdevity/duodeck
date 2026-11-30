@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with ten patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+Arch's gamescope 3.17.0 with eleven patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
 the next two drive its second screen.
 
 | Patch | Why |
@@ -15,6 +15,7 @@ the next two drive its second screen.
 | `0008` lets a companion window have the second display | A program marked as a companion gets the panel even when it is alone and on Steam's own X server. See [Companion window](#companion-window). |
 | `0009` writes the root focus properties only when they change | Each focus pass rewrote eight root properties, even unchanged. Every write is an X event for Steam's client and for mangoapp, which never read its events before our MangoHud patch. While the focus was recomputed on every frame, mangoapp grew by about 300 MB per hour of play. |
 | `0010` keeps damage on the second display from refocusing | A game that draws both screens, such as DraStic, damages its second-screen window after its main one on every frame. That passed the main window in damage order, so the focus was recomputed on every frame although the second-screen window is never a focus candidate. |
+| `0011` lets the session replace Steam's "touch disabled" mode | Steam sets touch mode 5 (disabled) for every game whose Steam Input layout is a gamepad one, and gamescope then drops every touch, so a game's own dialogs cannot be tapped. `--touch-disabled-mode` names the mode used instead; `duodeck-session` passes `GAME_TOUCH_MODE` from `session.conf`. See [Touch](#touch). |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -136,6 +137,20 @@ Checked with package 3.17.0-1.4 by writing events into the two touch devices. No
   used, a udev rule that sets `LIBINPUT_IGNORE_DEVICE=1` on its panel stops this.
 - With `DSI-2` as the main screen, the second panel is `platform-fe5e0000.i2c`. This comes from ROCKNIX's touch
   mapping and has not been checked by finger on DuoDeck.
+
+Steam writes the touch mode for the focused game into the root property `STEAM_TOUCH_CLICK_MODE`. For a game with a
+gamepad layout it writes 5 (disabled), and gamescope dropped every touch: DREDGE's Unity error dialog could not be
+closed by a tap. Checked with package 3.17.0-1.10 by writing taps into the main touch device, while Steam had set 5:
+
+| Mode used instead of 5 | Tap on the dialog's button |
+| --- | --- |
+| 5 (stock, `gamescopectl touch_click_mode 5`) | ignored, dialog stayed |
+| 1, left click (`gamescopectl`) | closed it |
+| 4, passthrough (`gamescopectl`) | closed it |
+| `GAME_TOUCH_MODE=1` in `session.conf`, no manual change, 2 launches | closed it both times |
+
+`session.conf` uses 1, the mode Steam itself sets for mouse layouts, because passthrough gives nothing to a game that
+only reads core X11 events (see above). Modes Steam sets other than 5 are kept.
 
 ## Second screen
 

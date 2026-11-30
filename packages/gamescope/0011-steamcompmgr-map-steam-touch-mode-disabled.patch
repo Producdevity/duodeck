@@ -1,0 +1,78 @@
+Subject: [PATCH] steamcompmgr: let the session replace Steam's "touch disabled" mode
+
+Steam sets STEAM_TOUCH_CLICK_MODE from the game's Steam Input layout. A gamepad layout
+that uses neither the mouse nor native touch gives 5 (disabled), and every touch on the
+screen is then dropped, also on a game's dialogs and menus. --touch-disabled-mode
+(convar touch_disabled_mode) names the mode used instead; the default, 5, keeps
+gamescope's behaviour.
+---
+diff --git a/src/backend.cpp b/src/backend.cpp
+index cc91853..7c72ba6 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -172,6 +172,7 @@ namespace gamescope
+ 
+     ConVar<bool> cv_touch_external_display_trackpad( "touch_external_display_trackpad", false, "If we are using an external display, should we treat the internal display's touch as a trackpad insteaad?" );
+     ConVar<TouchClickMode> cv_touch_click_mode( "touch_click_mode", TouchClickModes::Left, "The default action to perform on touch." );
++    ConVar<TouchClickMode> cv_touch_disabled_mode( "touch_disabled_mode", TouchClickModes::Disabled, "The action to perform on touch when Steam sets it to disabled." );
+     TouchClickMode CBaseBackend::GetTouchClickMode()
+     {
+         if ( cv_touch_external_display_trackpad && this->GetCurrentConnector() )
+diff --git a/src/backend.h b/src/backend.h
+index a1546c1..122bb13 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -499,6 +499,7 @@ namespace gamescope
+     };
+ 
+     extern ConVar<TouchClickMode> cv_touch_click_mode;
++    extern ConVar<TouchClickMode> cv_touch_disabled_mode;
+ }
+ 
+ inline gamescope::IBackend *GetBackend()
+diff --git a/src/main.cpp b/src/main.cpp
+index ce69497..1fe58c4 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -95,6 +95,7 @@ const struct option *gamescope_options = (struct option[]){
+ 	{ "secondary-title", required_argument, nullptr, 0 },
+ 	{ "secondary-touch", required_argument, nullptr, 0 },
+ 	{ "default-touch-mode", required_argument, nullptr, 0 },
++	{ "touch-disabled-mode", required_argument, nullptr, 0 },
+ 	{ "generate-drm-mode", required_argument, nullptr, 0 },
+ 	{ "immediate-flips", no_argument, nullptr, 0 },
+ 	{ "framerate-limit", required_argument, nullptr, 0 },
+@@ -239,6 +240,7 @@ const char usage[] =
+ 	"  --secondary-title              case-insensitive regex for that window's title\n"
+ 	"  --secondary-touch              part of the sysfs path of the touchscreen on that connector\n"
+ 	"  --default-touch-mode           0: hover, 1: left, 2: right, 3: middle, 4: passthrough\n"
++	"  --touch-disabled-mode          mode used when Steam turns touch off (5) for a game, default 5\n"
+ 	"  --generate-drm-mode            DRM mode generation algorithm (cvt, fixed)\n"
+ 	"  --immediate-flips              Enable immediate flips, may result in tearing\n"
+ 	"\n"
+@@ -826,6 +828,8 @@ int main(int argc, char **argv)
+ 					g_sSecondaryTouch = optarg;
+ 				} else if (strcmp(opt_name, "default-touch-mode") == 0) {
+ 					gamescope::cv_touch_click_mode = (gamescope::TouchClickMode) parse_integer( optarg, opt_name );
++				} else if (strcmp(opt_name, "touch-disabled-mode") == 0) {
++					gamescope::cv_touch_disabled_mode = (gamescope::TouchClickMode) parse_integer( optarg, opt_name );
+ 				} else if (strcmp(opt_name, "generate-drm-mode") == 0) {
+ 					g_eGamescopeModeGeneration = parse_gamescope_mode_generation( optarg );
+ 				} else if (strcmp(opt_name, "force-composition-rotation") == 0) {
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index d4c0077..f44b470 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -7292,7 +7292,11 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 	}
+ 	if (ev->atom == ctx->atoms.steamTouchClickModeAtom )
+ 	{
+-		gamescope::cv_touch_click_mode = (gamescope::TouchClickMode) get_prop(ctx, ctx->root, ctx->atoms.steamTouchClickModeAtom, 0u );
++		uint32_t uMode = get_prop(ctx, ctx->root, ctx->atoms.steamTouchClickModeAtom, 0u );
++		// Steam turns touch off for games whose Steam Input layout is a gamepad one.
++		if ( uMode == gamescope::TouchClickModes::Disabled )
++			uMode = gamescope::cv_touch_disabled_mode;
++		gamescope::cv_touch_click_mode = (gamescope::TouchClickMode) uMode;
+ 	}
+ 	if (ev->atom == ctx->atoms.steamStreamingClientAtom)
+ 	{

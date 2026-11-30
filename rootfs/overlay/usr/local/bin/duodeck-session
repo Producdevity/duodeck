@@ -25,5 +25,10 @@ if [ "$PERF_OVERLAY" = 1 ] && command -v mangoapp >/dev/null; then
   export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
   overlay=(--mangoapp)
 fi
+touch=()
+# packages/gamescope 0011; an older gamescope would refuse the option and not start
+if [ -n "$GAME_TOUCH_MODE" ] && grep -qa touch-disabled-mode "$(command -v gamescope)"; then
+  touch=(--touch-disabled-mode "$GAME_TOUCH_MODE")
+fi
 exec gamescope --backend drm -O "$MAIN_OUTPUT" "${screens[@]}" -W 640 -H 480 -r 60 -e --xwayland-count 2 \
-  --hide-cursor-delay 3000 --default-touch-mode 4 "${overlay[@]}" -- /usr/local/bin/duodeck-steam
+  --hide-cursor-delay 3000 --default-touch-mode 4 "${touch[@]}" "${overlay[@]}" -- /usr/local/bin/duodeck-steam
