@@ -80,10 +80,14 @@ find $r -path $r/proc -prune -o \( -name '*.pem' -o -name 'id_rsa' -o -name 'id_
 echo "== first boot"
 release=$(cat $r/etc/duodeck-release 2>/dev/null || true)
 [ "$release" = "$version" ] && ok "/etc/duodeck-release is $version" || fail "/etc/duodeck-release is '$release', expected $version"
-for u in sshd iwd NetworkManager systemd-resolved systemd-timesyncd bluetooth steam-session duodeck-wifi \
-         duodeck-ssh-keys duodeck-pacman-init inputplumber; do
-  compgen -G "$r/etc/systemd/system/*.wants/$u.service" >/dev/null && ok "enabled: $u" || fail "not enabled: $u"
+for u in sshd.service iwd.service NetworkManager.service systemd-resolved.service systemd-timesyncd.service \
+         bluetooth.service steam-session.service duodeck-wifi.service duodeck-ssh-keys.service \
+         duodeck-pacman-init.service inputplumber.service duodeck-components-tools.service \
+         duodeck-zram-recompress.service duodeck-gpu-clock.path duodeck-bootlog.timer \
+         duodeck-components-update.timer duodeck-emulators-update.timer; do
+  compgen -G "$r/etc/systemd/system/*.wants/$u" >/dev/null && ok "enabled: $u" || fail "not enabled: $u"
 done
+check "fstab: /home does not stop the boot" grep -Eq '^PARTLABEL=duodeck-home /home ext4 [^ ]*nofail' $r/etc/fstab
 check "repart: root" grep -q 'Type=root-arm64' $r/etc/repart.d/50-root.conf
 check "repart: home" grep -q 'Label=duodeck-home' $r/etc/repart.d/60-home.conf
 check "fstab: /home" grep -q '^PARTLABEL=duodeck-home /home ext4' $r/etc/fstab
