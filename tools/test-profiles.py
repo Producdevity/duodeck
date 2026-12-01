@@ -272,6 +272,8 @@ check(rc == 0 and by["400"]["profile"]["fex"] == {"tso": False} and by["400"]["p
 check(by["370360"]["profile"]["components"] == {"dxvk": "sarek-1.14.1"}, "migrate: duodeck-sarek becomes a component")
 check(by["9"]["unknown"] and not by["9"].get("clear"), "migrate: unknown options stay and are reported")
 check(not os.path.exists(os.path.join(user, "400.json")), "migrate without --apply writes nothing")
+rc, one = dc("profile", "migrate", "370360")
+check(rc == 0 and [p["appid"] for p in one["plans"]] == ["370360"], "migrate: an APPID limits the plan to that game")
 
 # ---- the Linux tool's chain and its launch
 common = os.path.join(steam, "steamapps/common")

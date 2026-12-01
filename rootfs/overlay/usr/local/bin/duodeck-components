@@ -2045,10 +2045,12 @@ def launch_options():
     return out
 
 
-def profile_migrate(apply=False):
+def profile_migrate(apply=False, only=()):
     P = profiles()
     plans = []
     for (path, appid), text in sorted(launch_options().items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        if only and appid not in only:
+            continue
         c = classify_options(text)
         plan = {"appid": appid, "options": text, "profile": c["profile"], "unknown": c["unknown"], "clear": c["clear"],
                 "new_options": c["keep"] if c["clear"] else text, "account": os.path.basename(
@@ -2172,7 +2174,7 @@ def profile_cmd(rest):
     if sub == "pending":
         return profile_pending()
     if sub == "migrate":
-        return profile_migrate(bool(take(rest, "--apply")))
+        return profile_migrate(bool(take(rest, "--apply")), tuple(str(a) for a in rest))
     if sub == "apply":
         if not rest:
             raise Failure("usage", "profile apply APPID|--all")
