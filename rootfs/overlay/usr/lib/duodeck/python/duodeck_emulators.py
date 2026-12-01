@@ -44,7 +44,8 @@ GPU_CLOCK = os.environ.get("DUODECK_GPU_CLOCK_DIR", "/run/duodeck-gpu-clock")
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
 USER_AGENT = "duodeck-emulators/1"
-SMOKE_TIMEOUT = 20
+# A freshly unpacked 300 MB build is read from storage on its first start
+SMOKE_TIMEOUT = 90
 BUILD_ROOT = os.path.join(ROOT, "build")
 BUILD_TOOLS = {"cmake": "cmake", "ninja": "ninja", "gcc": "gcc", "g++": "gcc", "git": "git", "pkg-config": "pkgconf",
                "make": "make"}
