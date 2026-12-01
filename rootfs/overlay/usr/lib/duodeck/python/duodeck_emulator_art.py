@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Steam artwork for emulators and games, made on the device from what is already there: an emulator's own icon,
-and for games the icon and title inside the game file (DS banner, 3DS SMDH, PSP ICON0/PIC1/PARAM.SFO), otherwise a
+and for games the icon and title inside the game file (DS banner, 3DS SMDH, Switch homebrew NACP, PSP ICON0/PIC1/PARAM.SFO), otherwise a
 card in the system's colour with the game's name. cover_art lays out the libretro covers that
 duodeck_emulator_covers fetched; this module downloads nothing."""
 import functools
@@ -83,6 +83,35 @@ def n3dsx_info(path):
         off, size = struct.unpack_from("<II", head, 32)
         f.seek(off)
         return smdh_info(f.read(size))
+
+
+def nro_info(path):
+    """Homebrew (.nro): the asset section after the program holds a 256x256 JPEG icon and the NACP with the title.
+    Commercial .nsp and .xci files keep theirs in encrypted archives, which need the console's keys."""
+    with open(path, "rb") as f:
+        head = f.read(0x20)
+        if head[0x10:0x14] != b"NRO0":
+            return None
+        f.seek(struct.unpack_from("<I", head, 0x18)[0])
+        aset = f.read(0x38)
+        if aset[:4] != b"ASET":
+            return None
+        base = f.tell() - 0x38
+        icon_off, icon_size, nacp_off, nacp_size = struct.unpack_from("<4Q", aset, 8)
+        icon = title = author = None
+        if 0 < icon_size <= 4 << 20:
+            f.seek(base + icon_off)
+            icon = png(f.read(icon_size))
+        if nacp_size >= 0x3000:
+            f.seek(base + nacp_off)
+            nacp = f.read(0x3000)
+            for lang in range(16):
+                name = nacp[lang * 0x300:lang * 0x300 + 0x200].split(b"\0")[0].decode("utf-8", "replace").strip()
+                if name:
+                    title = name
+                    author = nacp[lang * 0x300 + 0x200:(lang + 1) * 0x300].split(b"\0")[0].decode("utf-8", "replace").strip()
+                    break
+    return {"title": title, "publisher": author or None, "icon": icon}
 
 
 def sfo_title(data, wanted=b"TITLE"):
@@ -181,6 +210,8 @@ def game_info(path):
             info = nds_info(path)
         elif lower.endswith(".3dsx"):
             info = n3dsx_info(path)
+        elif lower.endswith(".nro"):
+            info = nro_info(path)
         elif lower.endswith(".pbp"):
             info = pbp_info(path)
         elif lower.endswith(".iso") and os.path.getsize(path) > 32 * 2048:

@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 
 HOME = "/home/steam"
 STEAM = HOME + "/.local/share/Steam"
@@ -107,6 +108,22 @@ def pbp_file(title):
         offs.append(pos)
         pos += len(p)
     return b"\0PBP" + struct.pack("<I", 0x10000) + struct.pack("<8I", *offs) + b"".join(parts)
+
+
+def nro_file(title, author):
+    """A Switch homebrew file: a program stub, then the asset section with a JPEG icon and the NACP."""
+    from PIL import Image
+    icon = io.BytesIO()
+    Image.new("RGB", (256, 256), (200, 40, 40)).save(icon, "JPEG")
+    nacp = bytearray(0x4000)
+    nacp[:len(title)] = title.encode()
+    nacp[0x200:0x200 + len(author)] = author.encode()
+    head = bytearray(0x100)
+    head[0x10:0x14] = b"NRO0"
+    struct.pack_into("<I", head, 0x18, 0x100)
+    icon = icon.getvalue()
+    aset = b"ASET" + struct.pack("<I", 0) + struct.pack("<4Q", 0x38, len(icon), 0x38 + len(icon), len(nacp)) + b"\0" * 16
+    return bytes(head) + aset + icon + bytes(nacp)
 
 
 def steam_fixture():
@@ -299,6 +316,44 @@ def main():
               "the changes are marked as modified for Steam to upload")
     rc, _ = sh("/usr/local/bin/duodeck-ports-sync", "--check", user="steam", ok=(0, 1))
     check(rc == 0, "nothing left to sync after the rename")
+
+    # Eden: its release comes from its own Forgejo server with a sha256 the catalogue pins; a game starts in fullscreen
+    res = jcall("available", "eden")
+    check(res["releases"] and res["releases"][0]["verified"] == "sha256" and res["releases"][0]["format"] == "appimage"
+          and res["releases"][0]["url"].startswith("https://") and "aarch64" in res["releases"][0]["url"],
+          "Eden's Linux arm64 release is listed with a pinned sha256")
+    check("switch" not in os.listdir(ROMS), "no Switch folder before Eden is installed")
+    build = HOME + "/.local/share/duodeck/emulators/eden/0.2.1"
+    os.makedirs(build + "/app", exist_ok=True)
+    with open(build + "/app/AppRun", "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(build + "/app/AppRun", 0o755)
+    with open(build + "/build.json", "w") as f:
+        json.dump({"version": "0.2.1", "upstream_version": "0.2.1", "name": "Eden 0.2.1"}, f)
+    write_rom("switch/Game.nsp", b"\0" * 512)
+    write_rom("switch/Tool.nro", nro_file("Dummy Tool", "Somebody"))
+    sh("chown", "-R", "steam:steam", HOME)
+    sh("/usr/local/bin/duodeck-emulators", "games", user="steam")
+    check(os.path.isfile(ROMS + "/switch/_readme.txt"), "Switch folder with a note once Eden is installed")
+    rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/switch/Game.nsp", user="steam")
+    check("/app/AppRun -f -g " in out, "a Switch game starts in Eden, fullscreen")
+    sh("/usr/local/bin/duodeck-ports-sync", user="steam")
+    shortcuts, collections = steam_state()
+    check("Eden" in shortcuts and "Game" in shortcuts and "Tool" in shortcuts and
+          len(collections.get("Nintendo Switch", [])) == 2, "Eden and its games in Steam, in a Nintendo Switch collection")
+    sys.path.insert(0, "/usr/lib/duodeck/python")
+    import duodeck_emulator_art as art
+    info = art.game_info(ROMS + "/switch/Tool.nro")
+    check(info.get("title") == "Dummy Tool" and info.get("publisher") == "Somebody" and info["icon"].size == (256, 256),
+          "a Switch homebrew file gives its title and icon")
+    # a sync starts the artwork job itself, and --art returns at once while another is already waiting
+    for _ in range(120):
+        if all(os.path.exists("%s/%d%s.png" % (CFG + "/grid", shortcuts[n]["appid"], x)) for n in ("Tool", "Game") for x in ("p", "_hero")):
+            break
+        time.sleep(1)
+    for name in ("Tool", "Game"):
+        check(all(os.path.getsize("%s/%d%s.png" % (CFG + "/grid", shortcuts[name]["appid"], s)) > 1000
+                  for s in ("p", "", "_hero", "_logo")), "artwork for the Switch file %s" % name)
 
     if os.path.isdir("/art"):
         for name, s in shortcuts.items():

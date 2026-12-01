@@ -154,7 +154,7 @@ def emulation_entries(E, create, with_covers):
     games = E.scan_games()
     for game in games:
         # a PlayStation eboot carries the disc's serial, which names the game in the libretro database
-        if game["system"] in ("nds", "n3ds", "psp") or game["path"].lower().endswith(".pbp"):
+        if game["system"] in ("nds", "n3ds", "psp", "switch") or game["path"].lower().endswith(".pbp"):
             info = art_module().game_info(game["path"])
             game["title"], game["serial"] = info.get("title"), info.get("serial")
     found = {}
