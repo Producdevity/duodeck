@@ -130,6 +130,92 @@ A tone played as `steam` through ALSA's `default` and `pipewire` devices, `papla
 sink counted four underruns since boot and none while The Swapper played for 30 s. Whether the speaker itself is
 audible was not checked by ear.
 
+## 32-bit (armhf) ports
+
+`duodeck-armhf` (`packages/duodeck-armhf`) puts a 32-bit ARM userland next to the 64-bit system, as PortMaster
+expects for its `PORT_32BIT=Y` ports (gmloader, so-loader ports such as BioShock):
+
+- **Layout.** The libraries are in `/usr/lib32` and the loader is `/usr/lib/ld-linux-armhf.so.3`, which the kernel
+  finds through the ELF interpreter path. `duodeck-port` adds `/usr/lib32` to `LD_LIBRARY_PATH`; the dynamic loader
+  skips libraries of the other architecture, so 64-bit ports never load them. They are Arch Linux ARM's armv7h
+  packages (glibc, libstdc++, SDL3 with sdl2-compat, SDL2 image/mixer/ttf, X11 and Wayland client libraries, ALSA,
+  PulseAudio and PipeWire client libraries, OpenAL, FreeType, image and audio codecs, and what their ELF files need,
+  76 packages; `roots.txt` and
+  `reach.py` choose them), unpacked without a package manager.
+- **Mesa and Panfrost.** A 32-bit Mesa 26.3.1 (the version of the 64-bit one) with only Panfrost and softpipe and
+  no LLVM, built by cross-compiling in Docker (`mesa.sh`), identifying itself as `26.3.1-duodeck-armhf`. It draws on
+  the same Mali-G52 as the 64-bit one.
+- **Size.** The package is 25 MB (xz) and 81 MiB installed, of which the Mesa drivers are about a fifth.
+- **Sound.** PipeWire's and SPA's plugin directories are compiled in as `/usr/lib`, so `mod_DuoDeck.txt` sets
+  `SPA_PLUGIN_DIR` and `PIPEWIRE_MODULE_DIR` to `/usr/lib32/...` for ports that set `PORT_32BIT=Y`.
+- **Address space.** BioShock's loader maps memory below 32 KiB, which the ARM kernel default for `vm.mmap_min_addr`
+  (32768) forbids to a user that is not root; `/etc/sysctl.d/60-armhf.conf` sets it to 4096.
+
+### 32-bit ports checked
+
+Checked in the Steam session on the RG DS, each started from its Steam shortcut. The four
+gmloader ports are Android GameMaker games, flattened from the user's handheld; they run as armhf programs.
+
+| Port | Draws | Sound | Input |
+|---|---|---|---|
+| Lineoff | Yes, on Panfrost | Plays | Not tried |
+| Snaklipse | Yes, on Panfrost | Plays | Not tried |
+| Battalion | Yes, on Panfrost | Silent at its menus | Works |
+| Sokobrawn | Yes, on Panfrost | Silent at its menus | Not tried |
+
+Whether the silent menus are the games' own (they have no menu sound) was not checked.
+
+BioShock (a so-loader port of the iOS release, 32-bit) first stopped at `Objective-C runtime: MissingEGLDisplay`.
+SDL on X11 takes a GLX context for OpenGL ES when Mesa offers one, and the port reads its display from the current
+EGL context, which a GLX context does not have. `mod_DuoDeck.txt` now sets `SDL_VIDEO_FORCE_EGL=1` (and the SDL 2 name)
+for `PORT_32BIT=Y` ports; with it BioShock starts from its Steam shortcut, draws its main menu and uses the
+`duodeck-armhf` Mesa and Panfrost. Only the menu was reached: no new game, no sound check, no gameplay. The
+re-check of Lineoff after the change drew as before.
+
+### Dual-screen ports
+
+A port that drives a second screen looks for it as a second display of its X server (SDL's display list) and, for
+some, in `DEVICE_HAS_DUAL_SCREEN`. ROCKNIX gives it that with two sway outputs. `duodeck-port` does the same here: it
+sets `DEVICE_HAS_DUAL_SCREEN=Y` and, when gamescope has `--secondary-output`, writes `GAMESCOPE_SECOND_MONITOR` (the
+panel's width and height) on the game server's root window. gamescope 1.13 then adds a second RandR monitor to the
+right of the main one (`packages/gamescope/README.md`, "Second monitor"), and a window placed there is shown on the
+second panel and gets its touches. The bottom-screen app gives the panel up while the window exists and takes it back
+when it goes. No port is changed. The property is removed when the port exits.
+
+Checked on 2026-12-01 with an aarch64 dual-screen port (640x480 per screen) from its Steam shortcut, package
+3.17.0-1.13:
+
+| Check | Result |
+|---|---|
+| Monitors | `xrandr --listmonitors` on the game's server: `gamescope 640x480+0+0` and `gamescope-2 640x480+640+0`; the game logged `Second screen: 640x480` |
+| Both screens | `video_port1` (main) scanned out the title screen; `video_port0` (second) the starfield with the game's FPS counter, 30 fps |
+| Touch | A tap on the second panel (`fe5e0000.i2c`) reached the game's X server as XI2 touch events at x = 1119.98 (inside the second monitor); a tap on the main panel as pointer motion and button events. The port's own log has no touch line either way |
+| Hand back | After quitting: the property was gone, one monitor, and the bottom-screen app was on the second panel again |
+| Single-screen port | Lineoff started with the same environment (it sees two monitors) and drew on the main screen; the second panel stayed on the bottom-screen app |
+
+BioShock (32-bit, 640x480 per screen, same package) from its Steam shortcut: two monitors on the game's server;
+`video_port1` scanned out the main menu and `video_port0` the port's own second-screen art (a leather panel with the
+BioShock title and an empty frame). A tap on the second panel arrived as XI2 touch events at x = 1119.98, as with
+the aarch64 port; the panel is static in the menu, so there was no visible reaction. After quitting the monitor count went back
+to one.
+
+Not checked: a touch that either game acts on (both were left at their title or menu), gameplay on the second screen,
+and dual-screen ports other than these two.
+
+### Frame rate, RG DS and H700
+
+BioShock's main menu, 20 s, from its Steam shortcut (RG DS, 1992 MHz, `duodeck-armhf` Mesa): 59.9 fps app frame rate
+with a 1 % low of 39.2 and a 95th percentile frame time of 18.4 ms. With `vblank_mode=0` the app rate was the same
+(59.9, 1 % low 43.0): the port paces itself at 60 fps, which is the on-screen overlay's 59.2. On the RG40XX-H
+(KNULLI) the same menu measured 59.1 fps. The menu is not a gameplay load and the port warns that busy scenes can
+drop below 30 fps; none was measured.
+
+The aarch64 port's title screen, 20 s windows from its Steam shortcut (RG DS) and from EmulationStation (RG40XX-H on
+KNULLI): 55.5 fps on the RG DS and 54.9 on the H700. With `vblank_mode=0` the RG DS reached 60.6. Its menus
+run at 30 fps on the RG DS, the game's own rate there. The title scene is the same on both; no
+slowdown of the RG DS against the H700 was found, but gameplay was not reached for either game, so busy scenes are
+not compared.
+
 ## Limits
 
 - **The Swapper draws its text as blank boxes.** The port's `libtexture_astc.so` replaces texture uploads with ASTC
@@ -137,7 +223,8 @@ audible was not checked by ear.
   cannot make ASTC mipmaps, so these textures stay incomplete. Its font and detail textures, which the port already
   leaves uncompressed under gl4es, show it: with those left uncompressed the menu text draws correctly. The fix
   belongs in the port; with the port's ASTC hook off, the whole menu draws correctly.
-- Only aarch64 ports. 32-bit (armhf) ports need a 32-bit userland, which DuoDeck does not have.
+- 32-bit ports run on the `duodeck-armhf` userland (see above). Ports that need other 32-bit libraries than its list are
+  untested.
 - Ports that bring their own SDL built for KMSDRM only, or that draw with gl4es on GBM regardless of `libgl_*.txt`,
   cannot draw inside gamescope.
 - No Debian 11 compatibility libraries are installed. Ports that need libraries a CFW has but Arch does not are
