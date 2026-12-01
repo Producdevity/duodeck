@@ -2,7 +2,7 @@
 # Assembles out/<device>/duodeck-<device>.img from the bootloader, our kernel and out/rootfs.tar.
 #   tools/build-image.sh [device]
 # SSH_KEY (default ~/.ssh/id_ed25519.pub) is the public key allowed to log in as root; SSH_KEY= (empty) builds an
-# image without one, where sshd stays off until a key is added (docs/install.md#ssh).
+# image without one, where sshd stays off until a key is added (docs/install.md, SSH).
 # DUODECK_VERSION (default dev) is written to /etc/duodeck-release.
 # Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents. On first
 # boot systemd-repart grows root to at most ROOT_GIB and adds p3, an ext4 /home on the rest of the card, so that a
