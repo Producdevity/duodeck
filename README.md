@@ -76,7 +76,7 @@ written a minute after boot, shows why.
 - [ROCKNIX](https://github.com/ROCKNIX/distribution): the kernel configuration and patches, device tree, panel driver
   and bootloader.
 - [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later): the low-battery power-off, the journal and
-  core-dump limits, the layout of the host-side tests, and parts of the emulator setup (controller shortcuts, settings reset).
+  core-dump limits, the layout of the host-side tests, the boot-time Select hotkey, and parts of the emulator setup (controller shortcuts, settings reset).
 - [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT) draws Steam's performance overlay.
 - [PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT) and [GBA DS](https://github.com/kyannon/gba-ds)
   (GPL-3.0) are downloaded on the device, not shipped. DuoDeck's PortMaster files follow its knulli and ROCKNIX ones.

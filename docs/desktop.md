@@ -15,6 +15,9 @@ through events written to its own input devices.
   own start is 29 to 33 s of that). The Deck gamepad is back afterwards.
 - Boot into the desktop (`BOOT_SESSION=desktop`): a boot start of `steam-session` ends in the desktop after 5.8 s, with
   `steam-session` inactive and no failed unit.
+- Select at power-on (checked with a uinput stand-in for the pad; a real press needs a reboot): Select held 1.3 s
+  starts the desktop for that boot, labwc is up 15 s later, and Return to Gaming brings Steam back in 15 s. Start held
+  or no key held boots Steam as usual.
 - Memory: MemAvailable 1.4 to 1.6 GB with Steam, 2.1 to 2.3 GB on the desktop. labwc uses 81 MB resident, waybar 63 MB and
   squeekboard 47 MB.
 - Image size: 42 packages, 16.6 MiB to download, about 82 MiB installed.
@@ -77,6 +80,16 @@ fails or labwc ends by itself (a crash, or Exit in a menu), Steam starts again, 
 The desktop is never enabled, so a reboot starts Steam, also when the last session was the desktop, as on SteamOS.
 To boot into the desktop set `BOOT_SESSION=desktop` in `/etc/duodeck/session.conf`; "Return to Gaming" then starts
 Steam until the next boot. `steam-session.service` checks this once per boot (`boot-session`, an `ExecCondition`).
+
+### Select at power-on
+
+Holding Select while the device starts (the check is made about 10 s after the kernel starts) starts the desktop for that boot, whatever `BOOT_SESSION` says.
+It is the way out of a Steam that does not start, with no computer: the desktop has a terminal, a file manager and
+the settings. `boot-session` runs `boot-hotkey`, which reads the key state of the pad's own buttons (the
+`gpio-keys-control` input, an `EVIOCGKEY` read, so InputPlumber's grab does not hide it). It looks once when
+`steam-session.service` starts and, if Select is down, looks again for a second; a press that ends sooner, or any
+other button, changes nothing. `BOOT_HOTKEY=0` in `/etc/duodeck/session.conf` turns it off. The reading is adapted from
+Armada's boot hotkeys; `tests/boot-hotkey-test.py` runs its decisions on the build host.
 
 ## Touch
 
