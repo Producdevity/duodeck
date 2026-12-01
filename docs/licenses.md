@@ -63,3 +63,5 @@ These are downloaded on the handheld, from their publishers, when you first use 
 - Proton and Steam's FEX tool, by Steam.
 - PortMaster, from its GitHub releases.
 - Emulators installed with `duodeck-emulators`, from their projects' releases.
+- Eden (GPL-3.0-or-later), when you install it: [eden-emu.dev](https://eden-emu.dev), release from
+  [git.eden-emu.dev/eden-emu/eden](https://git.eden-emu.dev/eden-emu/eden), which is also where its source code is.

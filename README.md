@@ -79,8 +79,9 @@ written a minute after boot, shows why.
 - [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later): the low-battery power-off, the journal and
   core-dump limits, the layout of the host-side tests, the boot-time Select hotkey, the battery time Steam shows, the Mesa patch behind Steam's frame limit for OpenGL games, and parts of the emulator setup (controller shortcuts, settings reset).
 - [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT) draws Steam's performance overlay.
-- [PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT) and [GBA DS](https://github.com/kyannon/gba-ds)
-  (GPL-3.0) are downloaded on the device, not shipped. DuoDeck's PortMaster files follow its knulli and ROCKNIX ones.
+- [PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT), [GBA DS](https://github.com/kyannon/gba-ds)
+  (GPL-3.0) and [Eden](https://git.eden-emu.dev/eden-emu/eden) (GPL-3.0-or-later) are downloaded on the device, not
+  shipped. DuoDeck's PortMaster files follow its knulli and ROCKNIX ones.
 - Nintendo DS games run in DraStic by Exophase (closed-source freeware). Its two-screen hook follows
   [SuperDrastic](https://github.com/JorreFog/SuperDrastic) (MIT).
 - `packages/` holds patched builds of [gamescope](https://github.com/ValveSoftware/gamescope) and

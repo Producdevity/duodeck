@@ -1,7 +1,7 @@
 # Emulators
 
 DuoDeck ships RetroArch, DraStic, melonDS, PPSSPP and Azahar. GBA DS (Game Boy Advance on both screens) is an optional
-install, Dolphin (GameCube, Wii) an optional one.
+install, as are Dolphin (GameCube, Wii) and Eden (Nintendo Switch).
 Each emulator and each game is an entry in Steam's library. Steam's controller layout works as it is; no emulator
 needs setup before the first game.
 
@@ -23,6 +23,7 @@ new games the next time it starts (or run `duodeck-ports-sync` while Steam is st
 | `psx` | PlayStation | RetroArch (SwanStation with a BIOS, PCSX ReARMed without) | `.cue .chd .pbp .m3u` |
 | `megadrive`, `mastersystem`, `gamegear`, `segacd` | Sega | RetroArch (Genesis Plus GX) | `.md .bin .sms .gg .cue .chd` |
 | `gc`, `wii` | GameCube, Wii | Dolphin, once installed | `.iso .rvz .gcz .wbfs .ciso .dol` |
+| `switch` | Nintendo Switch | Eden, once installed | `.nsp .xci .nro .nso .nca` |
 
 The `_readme.txt` in each folder is the complete list. Multi-disc games: list the `.cue` files in an `.m3u`; Steam
 then shows one entry for the game.
@@ -108,7 +109,7 @@ Steam's default gamepad layout. Quit a game from the Steam menu (Exit game), or 
 | Azahar | Steam menu > Exit game | Select + R1 / Select + L1 | - |
 | GBA DS | Select + Start | Select + R1 / Select + L1 | L3, or swipe up on the bottom screen |
 | DraStic | Steam menu > Exit game | DraStic's menu | L3 |
-| melonDS, PPSSPP, Dolphin | Steam menu > Exit game | emulator menu | - |
+| melonDS, PPSSPP, Dolphin, Eden | Steam menu > Exit game | emulator menu | - |
 
 In Azahar and melonDS, R3 swaps the two screens. In DraStic, R3 swaps them and R2 fast-forwards.
 
@@ -121,7 +122,7 @@ as `.bak`.
 Saves stay in each emulator's own folder: `~/.config/retroarch/saves` and `states`, `~/.config/melonDS` (next to the
 game for DS saves: `.sav` beside the `.nds`), `~/.config/drastic` (states and settings; its in-game save
 `backup/<game>.dsv` is a link to the same `.sav`, so a DS game keeps its progress in DraStic and melonDS),
-`~/.config/ppsspp/PSP/SAVEDATA`, `~/.local/share/azahar-emu`, `~/.local/share/dolphin-emu`. GBA DS reads and
+`~/.config/ppsspp/PSP/SAVEDATA`, `~/.local/share/azahar-emu`, `~/.local/share/dolphin-emu`, `~/.local/share/eden`. GBA DS reads and
 writes the same battery saves as RetroArch's mGBA (`~/.config/retroarch/saves/mGBA/*.srm`), so a game keeps its
 progress in either; its states and menu settings are in `~/.local/share/gba-ds` and its settings file is
 `~/.config/gba-ds/gba-ds.cfg`.
@@ -139,8 +140,11 @@ duodeck-emulators use melonds builtin   # back to the build DuoDeck shipped
 duodeck-emulators config auto_update.melonds on
 ```
 
-- Releases come from the emulator's official GitHub releases (PPSSPP, GBA DS). A release without a
-  published sha256 is refused. GBA DS's own update check is off; DuoDeck installs its releases. RetroArch and its cores come with DuoDeck's system packages and update with DuoDeck.
+- Releases come from the emulator's official release page: GitHub (PPSSPP, GBA DS) or, for Eden, the project's own
+  server, `git.eden-emu.dev`. A release without a sha256 is refused. Eden publishes none, so DuoDeck's catalogue pins
+  the sha256 of each Eden release it has checked, and a newer release is installable once the catalogue names it.
+  GBA DS's own update check is off; DuoDeck installs its releases. RetroArch and its cores come with DuoDeck's
+  system packages and update with DuoDeck.
 - Azahar, melonDS and Dolphin are built from the project's own source on the device: Azahar and Dolphin have no
   Linux arm64 releases, and DuoDeck's melonDS carries patches. A DuoDeck patch that a newer melonDS no longer
   needs, or that no longer fits, is left out; the build's `build.json` lists which went in. Azahar uses the source archive attached to its GitHub release, checked against its
