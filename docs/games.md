@@ -381,6 +381,7 @@ time. One run per row unless a range is given.
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Runs; gamepad works | 44.3-45.7 fps, 25-29 ms (3 runs) | 36.4 fps, 36 ms in the first area | Game's main thread, 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title (2 runs); not checked in the game |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | None found |
 | Half-Life | Linux 32-bit (GoldSrc, OpenGL), FEX | Runs; touch moves the main menu; sound plays | 11.4-11.7 fps with the Load Game window open, slowest 5 % 97-109 ms | Opening tram ride: 13.7-21.5 fps; with `FEX_TSOENABLED=0` 23.9-33.1 fps (see [Half-Life](#half-life-goldsrc)) | Game's main thread, 85-90 % of a core, all of it x86 code under FEX including the game's own x86 Mesa | `FEX_TSOENABLED=0 %command%` (set) |
+| Portal | Linux 32-bit (Source 2007; Direct3D 9 translated to OpenGL by the game), FEX. Steam's first install fetches only the Windows files and picks Proton; with the Steam Linux Runtime setting it adds the Linux files (38 MB) | Runs; the main menu takes about 3 minutes to appear (shader compiling in translated code) | Not measured | Opening cell: 14.5-17.1 fps in the first window, then 4.6-5.8 fps; with `FEX_TSOENABLED=0` 17.1, 5.5, 5.8 against 14.5, 4.7, 4.6 (see [Portal](#portal-source)) | GPU fragment unit 59-76 % busy at 745-798 MHz and the game's render thread 81-91 % of a core; the game picks its top settings (4x MSAA, 16x anisotropic, full HDR, motion blur) | `FEX_TSOENABLED=0 %command%` (set); lower video settings not measured |
 | Mindustry | Linux (Java 25); its jar on DuoDeck's arm64 Java (`duodeck-java %command%`). Its own x86 Java under FEX crashes while loading (5 of 5) | Runs; gamepad works | 58.0-60.0 fps, slowest 5 % 17 ms (3 runs) | 55.2-59.3 fps, 20-23 ms in Ground Zero (3 runs) | Game's main thread, 77-83 % of a core | `duodeck-java %command%` (set) |
 
 What did not work:
@@ -452,6 +453,45 @@ and `config.cfg` are its own. The numbers above were measured this way, with eve
 Watts were not measured: the device was on the charger with a full battery (battery current 6 mA).
 Gamepad input in the game was not tested, the ride takes none; the main menu answers touch.
 Blue Shift runs on the same engine and was not tested with `FEX_TSOENABLED=0`.
+
+## Portal (Source)
+
+Portal (app 400) on 2026-12-01, 640x480. Steam installs only the Windows files (`hl2.exe`) and sets Proton 11.0 ARM64
+when the game is first installed; setting the game's compatibility tool to the Steam Linux Runtime makes Steam add the
+Linux files (38 MB, `hl2_linux`, 32-bit), and the game then runs under FEX like Half-Life. Before the game starts,
+Steam shows Steam Input notices and "Processing Vulkan shaders", which wait for A (Skip); the game's own window
+follows 70-85 s later, and the first picture of a map 95-105 s after that. The game compiles its shaders at load,
+as translated x86 code.
+
+Spot: the opening cell of `testchmb_a_00`. Nothing moves the player, so three 20 s windows, 15, 55 and 95 s after the
+first picture, are the same scene every time. The game started on that map with `+map testchmb_a_00`, which is what
+New game runs. Tapping "Start new game" in the menu's dialog did not register (four taps of 0.12 to 0.5 s, one with
+movement before the release, and A); the dialog before it, opened by tapping "New game", did.
+
+| Setting | fps in the three windows | Slowest 5 % | GPU |
+|---|---|---|---|
+| Linux program under FEX, no options | 14.5, 4.7, 4.6 | 95, 264, 247 ms | fragment unit 66, 60, 59 % busy, 745-790 MHz |
+| `FEX_TSOENABLED=0 %command%` | 17.1, 5.5, 5.8 | 75, 254, 214 ms | fragment unit 77, 69, 72 % busy, 760-798 MHz |
+
+One run each. The game's render thread (`MatQueue0`) is 81-91 % busy and the fragment unit 59-77 %, so neither is
+free. The game's automatic setup chose its highest quality (4x MSAA, 16x anisotropic
+filtering, full HDR, motion blur, shadow depth textures, vertical sync on). Lower settings, FEX's OpenGL pass-through and Proton were not measured.
+
+Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
+`portal/gameinfo.txt` with `game+game_write portal` changed to `game portal`, so the game reads `portal/` and writes
+saves, screenshots and settings into `portalbench/`. The engine takes the first `-game` on the command line, and Steam's
+is `-game portal`; a script in the launch option (`script %command%`) that replaces the word `portal` in the
+arguments with `portalbench` did it (appending a second `-game` was not tried). Two things still reach the
+account's Steam Cloud:
+
+- The engine saves `cfg/config.cfg` through Steam's remote storage, outside the game folder, and Steam uploaded it
+  when the game exited and the file had changed (after two of the four runs that ended normally).
+- Steam's rules for Portal no longer match `portal/save/*.tga` (they match `*.sav` and `bonus_maps_data.bmd`), and
+  after the first game exit Steam logged "no longer matches any patterns, removing from cloud" for the nine
+  thumbnails and stopped tracking them.
+
+A test run that must leave the cloud alone has to make `userdata/<id>/400/remote/cfg` read-only while the game runs
+(`chattr +i` on the folder and the file as root); the thumbnail removal comes with the first game exit.
 
 ## GPU clock, memory clock and composition
 
