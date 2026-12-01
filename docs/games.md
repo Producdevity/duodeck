@@ -68,6 +68,20 @@ sets the prefix up, starts Proton again from a copy of its folder built from sym
 `d3d9` is switched back to Wine's own. Wine's `d3d10.dll` then calls Sarek's `d3d10core`. The copy is rebuilt when
 Proton or Sarek changes. Proton's folder and the game's folder are not changed.
 
+The copy also changes two Wine time limits, each found as an exact byte sequence and skipped when a Proton build
+lacks it. Both were tested on 2026-12-01 with the 32-bit test programs while another job read large files from the
+card in a loop:
+
+| Limit | Stock Proton | Result in the copy |
+|---|---|---|
+| How long a program waits for `explorer.exe` (win32u, `NtUserWaitForInputIdle`) | 10 s: explorer needed 4.0-6.6 s in 4 of 5 starts and 30.7 s in the fifth, which then had no display driver ("The explorer process failed to start") and could not create a Direct3D device | 60 s: explorer needed 3.6-37.4 s in 4 starts, all ran |
+| How long wineserver lets a program's unix process finish exiting before `SIGKILL` | 0.5 s: `steam.exe` was still reading the code it runs on exit back from the card, and Proton exited with 247 after 7 of 12 runs, although the game had quit normally | 4 s: exit code 0 in 9 of 9 runs |
+
+The explorer wait still ends as soon as explorer is ready, and the exit grace as soon as the process is gone. For
+the explorer change the copy holds real copies of Wine's loader files, because Wine looks for `win32u.so` next to
+them; `WINESERVER` points Wine at the changed wineserver. Reading Mesa's OpenGL driver into the page cache before the
+start did not help explorer (4.0-30.7 s, one failure) and is not used.
+
 - `DUODECK_D3D11=wined3d %command%` as a game's launch options puts everything on WineD3D for that game;
   `DUODECK_D3D11=wined3d` in `session.conf` does it for every game.
 - It only acts while `PROTON_USE_WINED3D=1` (the session's value), so `duodeck-sarek` and the `duodeck-components`
@@ -94,6 +108,9 @@ Tested on 2026-11-30 on the default path (session values, no launch options), te
 
 DREDGE (Unity, Direct3D 11, 64-bit) with empty launch options reached its title menu within 5 minutes of the start,
 including the prefix update, at Direct3D 11.0 feature level 11.1 on "Mali-G52 r1 MC1". Its saves were unchanged.
+BALLxPIT (Unity, Direct3D 11, 64-bit) reached its title menu the same way on 2026-12-01, at feature level 11.1:
+12.8 fps at 640x480 in the menu, with the GPU's fragment unit 86 % busy. Reaching the menu writes
+`saveslotinfo.balls` to its save folder; no other save file changed.
 
 `duodeck-sarek %command%` still puts the whole prefix on Sarek, Direct3D 9 included. Sarek's `d3d9` was 15-23 %
 slower than WineD3D in the test programs, so it is only worth it for a Direct3D 9 game that WineD3D runs badly.

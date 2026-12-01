@@ -160,19 +160,66 @@ _SAREK = ("/usr/share/duodeck/dxvk-sarek", "/run/host/usr/share/duodeck/dxvk-sar
 # Sarek's folder -> Proton's DXVK folder of the same architecture
 _ARCHES = {"arm64ec": "aarch64-windows", "x32": "i386-windows", "x64": "x86_64-windows"}
 _MARK = ".duodeck-d3d11"
-
+# The first process to need a desktop starts explorer.exe and waits at most 10 s for it (win32u get_desktop_window:
+# mov w1, #10000; mov w2, wzr; bl NtUserWaitForInputIdle). When explorer misses that, the process keeps no display
+# driver ("The explorer process failed to start") and so does a game started meanwhile. Explorer took up to 37 s to
+# start on the RG DS with the disk busy, so the copy waits up to 60 s; the wait still ends as soon as explorer is ready.
+_EXPLORER_WAIT = (bytes.fromhex("01e28452e2031f2a"), bytes.fromhex("014c9d52e2031f2a"))
+# Once a process has terminated, wineserver kills its unix process with SIGKILL if it has not exited 0.5 s later
+# (process_sigkill: sigkill_delay > 4999999). With the disk busy, steam.exe's exit took longer while it paged code
+# back in, and Proton then exited with 247 after the game had quit normally. The copy allows 4 s (39999999).
+_SIGKILL_GRACE = (bytes.fromhex("f5678952" "9509a072" "14f97fd3"), bytes.fromhex("f5478b52" "554ca072" "14f97fd3"))
+# Wine looks for its libraries next to the resolved path of the running executable, so the patched win32u.so is only
+# used when the loader files on that path are real copies.
+_LOADER = ("files/bin-arm64/wine", "files/lib/wine/aarch64-unix/wine", "files/lib/wine/aarch64-unix/wine-preloader",
+           "files/lib/wine/aarch64-unix/ntdll.so")
+_WIN32U = "files/lib/wine/aarch64-unix/win32u.so"
+_WINESERVER = "files/bin-arm64/wineserver"
 
 def _populate(real, farm, tree):
     os.mkdir(farm)
     for name in sorted(set(os.listdir(real)) | set(tree)):
         node = tree.get(name)
+        dest = os.path.join(farm, name)
         if node is None:
-            os.symlink(os.path.join(real, name), os.path.join(farm, name))
+            os.symlink(os.path.join(real, name), dest)
         elif isinstance(node, dict):
-            _populate(os.path.join(real, name), os.path.join(farm, name), node)
+            _populate(os.path.join(real, name), dest, node)
+        elif isinstance(node, bytes):
+            with open(dest, "wb") as f:
+                f.write(node)
+            os.chmod(dest, 0o755)
         else:
             # a real file: the host's /usr is not where Proton runs
-            shutil.copyfile(node, os.path.join(farm, name))
+            shutil.copy(node, dest)
+
+
+def _patch(path, change):
+    """(contents with the change applied, its offset), or (None, -1) when the old bytes are not there exactly once."""
+    try:
+        with open(path, "rb") as f:
+            lib = f.read()
+    except OSError:
+        return None, -1
+    old, new = change
+    at = lib.find(old)
+    if at < 0 or at % 4 or lib.find(old, at + 1) >= 0:
+        return None, -1
+    return lib[:at] + new + lib[at + len(old):], at
+
+
+def _patched(real):
+    """{relative path: source path or contents} of the changed files; a change with no place here is skipped."""
+    files = {}
+    lib, at = _patch(os.path.join(real, _WIN32U), _EXPLORER_WAIT)
+    # followed by a bl
+    if lib and lib[at + 11] & 0xFC == 0x94 and all(os.path.isfile(os.path.join(real, p)) for p in _LOADER):
+        files.update({p: os.path.join(real, p) for p in _LOADER})
+        files[_WIN32U] = lib
+    server = _patch(os.path.join(real, _WINESERVER), _SIGKILL_GRACE)[0]
+    if server:
+        files[_WINESERVER] = server
+    return files
 
 
 def _remove_stale(root, keep):
@@ -203,12 +250,16 @@ def _split_farm(real):
             path = os.path.join(sarek, src, name + ".dll")
             # builds without d3d10core leave Proton's own in place
             if name != "d3d10core" or os.path.isfile(path):
-                files[arch + "/" + name + ".dll"] = path
-    if "aarch64-windows/dxgi.dll" not in files:
+                files["files/lib/wine/dxvk/" + arch + "/" + name + ".dll"] = path
+    if "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" not in files:
         return None
-    parts = [real]
-    for path in [os.path.join(real, "version"), os.path.join(real, "proton")] + [files[k] for k in sorted(files)]:
-        st = os.stat(path)
+    parts = [real, "explorer wait 60 s, exit grace 4 s"]
+    checked = ("version", "proton", _WIN32U, _WINESERVER) + _LOADER
+    for path in [os.path.join(real, p) for p in checked] + sorted(files.values()):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
         parts.append("%s %d %d" % (path, st.st_mtime, st.st_size))
     stamp = "\n".join(parts) + "\n"
     root = os.path.join(os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "duodeck-sarek")
@@ -219,14 +270,18 @@ def _split_farm(real):
                 return farm
     except OSError:
         pass
+    files.update(_patched(real))
     tree = {}
     for rel, src in files.items():
-        tree.setdefault(os.path.dirname(rel), {})[os.path.basename(rel)] = src
+        node = tree
+        for part in rel.split("/")[:-1]:
+            node = node.setdefault(part, {})
+        node[os.path.basename(rel)] = src
     tmp = "%s.build.%d" % (farm, os.getpid())
     os.makedirs(root, exist_ok=True)
     shutil.rmtree(tmp, ignore_errors=True)
     try:
-        _populate(real, tmp, {"files": {"lib": {"wine": {"dxvk": tree}}}})
+        _populate(real, tmp, tree)
         with open(os.path.join(tmp, _MARK), "w") as f:
             f.write(stamp)
         if os.path.isdir(farm):
@@ -286,6 +341,10 @@ def _d3d11_split():
     sys.stderr.write("duodeck: Direct3D 10 and 11 through DXVK-Sarek, 8 and 9 through WineD3D (%s)\n" % farm)
     sys.stdout.flush()
     sys.stderr.flush()
+    server = os.path.join(farm, _WINESERVER)
+    # Wine starts the wineserver this names instead of looking for one
+    if "WINESERVER" not in os.environ and not os.path.islink(server) and os.path.isfile(server):
+        os.environ["WINESERVER"] = server
     target = os.path.join(farm, "proton")
     os.execv(target, [target] + argv[1:])
 
