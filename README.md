@@ -68,31 +68,25 @@ written a minute after boot, shows why.
 
 ## Credits
 
-* [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (now MicroDeck) by
-  [xXJSONDeruloXx](https://github.com/xXJSONDeruloXx) (GPL-3.0), whose work showed that Valve's arm64 Steam client runs
-  on a cheap handheld and which DuoDeck starts from: the Steam session and installer (`duodeck-steam`, after
-  `run-steam.sh`; `duodeck-steam-install`, after `steam-install.sh`), the SteamOS helper stubs Steam's client mode
-  calls (`steam-shims`, `steamos-polkit-helpers`), the web helper launch changes (`steam-shims/taskset`), the button-press
-  syntax of the `duodeck-pad` test tool (after `sxx pad`) and the Wi-Fi reconnect retry (`duodeck-wifi-retry`, after
-  `mdeck-wifi-retry`). Each file taken from it names its origin in its header.
+- [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (now MicroDeck) by
+  [xXJSONDeruloXx](https://github.com/xXJSONDeruloXx) (GPL-3.0) showed that Valve's arm64 Steam client runs on a cheap
+  handheld, and DuoDeck started from it. The Steam session and installer, the SteamOS helper stubs and the Wi-Fi
+  reconnect retry come from there. Each file taken from it names its origin in its header.
+- [DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0): Steam's UI scaling (`duodeck-steam-ui-scale`).
+- [ROCKNIX](https://github.com/ROCKNIX/distribution): the kernel configuration and patches, device tree, panel driver
+  and bootloader.
+- [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later): the low-battery power-off and the journal and
+  core-dump limits.
+- [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT) draws Steam's performance overlay.
+- [PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT) and [GBA DS](https://github.com/kyannon/gba-ds)
+  (GPL-3.0) are downloaded on the device, not shipped. DuoDeck's PortMaster files follow its knulli and ROCKNIX ones.
+- Nintendo DS games run in DraStic by Exophase (closed-source freeware). Its two-screen hook follows
+  [SuperDrastic](https://github.com/JorreFog/SuperDrastic) (MIT).
+- `packages/` holds patched builds of [gamescope](https://github.com/ValveSoftware/gamescope) and
+  [InputPlumber](https://github.com/ShadowBlip/InputPlumber), and builds of Mesa, GTK 2 and Azahar, each under its own
+  licence (see its `PKGBUILD`).
 
-`duodeck-steam-ui-scale` is adapted from
-[DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0). The kernel configuration, patches, device tree, panel driver
-and bootloader come from [ROCKNIX](https://github.com/ROCKNIX/distribution).
-Steam's performance overlay is drawn by [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT), built in
-`packages/mangohud`.
-[PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT) is not shipped: `duodeck-portmaster` downloads its
-release on first start. DuoDeck's `mod_DuoDeck.txt` and `libgl_DuoDeck.txt` follow PortMaster's knulli and ROCKNIX
-files (`docs/portmaster.md`).
-The low-battery power-off and the journal and core-dump limits are adapted from
-[Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later).
-[GBA DS](https://github.com/kyannon/gba-ds) (GPL-3.0) is not shipped:
-`duodeck-emulators install gbads stable` downloads its release from GitHub (`docs/emulators.md`).
-`packages/` also holds patched builds of [gamescope](https://github.com/ValveSoftware/gamescope) and
-[InputPlumber](https://github.com/ShadowBlip/InputPlumber), and builds of Mesa, GTK 2 and Azahar, each under its own
-licence (see its `PKGBUILD`). Nintendo DS games run in DraStic by Exophase (closed-source freeware); its two-screen
-hook follows [SuperDrastic](https://github.com/JorreFog/SuperDrastic) (MIT). [Licences and sources](docs/licenses.md)
-lists every component in the image and where its source code is.
+[Licences and sources](docs/licenses.md) lists every component in the image and where its source code is.
 
 ## Contributing
 
