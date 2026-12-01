@@ -1,0 +1,152 @@
+Subject: [PATCH] panfrost: no label or madvise ioctls on BO cache reuse
+
+Every trip of a BO through the BO cache cost four ioctls: a label and a
+madvise(DONTNEED) when it went in, a madvise(WILLNEED) and a label when
+it came out. Batch pools and shadowed buffers go through the cache
+hundreds of times per frame.
+
+The kernel label is now set only when a BO is allocated; a BO reused
+from the cache gets its new label in userspace only. A cached BO is
+marked DONTNEED for the kernel shrinker only once it has sat in the
+cache for a second (a pass that runs at most once per second); most
+come back out within a frame, so they no longer need a madvise either
+way. BOs are still freed after two to three seconds in the cache.
+
+Portal (FEX, OpenGL pass-through, glthread, Mali-G52), 4 runs in
+alternating order: with the portals open, label and madvise ioctls go
+from 572 to 9-24 per frame, the GL worker thread from 29.9-31.2 to
+27.7-28.6 ms of CPU per frame, and 12.3 / 11.4 fps become 13.1 / 12.0.
+---
+ src/gallium/drivers/panfrost/pan_bo.c     | 43 +++++++++++++++++++++++++------
+ src/gallium/drivers/panfrost/pan_bo.h     |  5 ++++
+ src/gallium/drivers/panfrost/pan_device.h |  3 +++
+ 3 files changed, 43 insertions(+), 8 deletions(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_bo.c b/src/gallium/drivers/panfrost/pan_bo.c
+index b2c2724..a30fd3e 100644
+--- a/src/gallium/drivers/panfrost/pan_bo.c
++++ b/src/gallium/drivers/panfrost/pan_bo.c
+@@ -208,10 +208,12 @@ panfrost_bo_cache_fetch(struct panfrost_device *dev, size_t size,
+       list_del(&entry->bucket_link);
+       list_del(&entry->lru_link);
+ 
+-      if (!pan_kmod_bo_make_unevictable(entry->kmod_bo)) {
++      if (entry->evictable &&
++          !pan_kmod_bo_make_unevictable(entry->kmod_bo)) {
+          panfrost_bo_free(entry);
+          continue;
+       }
++      entry->evictable = false;
+       /* Let's go! */
+       bo = entry;
+       break;
+@@ -244,6 +246,26 @@ panfrost_bo_cache_evict_stale_bos(struct panfrost_device *dev)
+       list_del(&entry->lru_link);
+       panfrost_bo_free(entry);
+    }
++
++   /* Most BOs come back out of the cache within a frame, so they are only
++    * handed to the kernel shrinker once they have sat in the cache for a
++    * second. That saves two madvise ioctls per reuse; the pass runs at most
++    * once per second.
++    */
++   if (dev->bo_cache.evictable_pass == time.tv_sec)
++      return;
++
++   dev->bo_cache.evictable_pass = time.tv_sec;
++   list_for_each_entry(struct panfrost_bo, entry, &dev->bo_cache.lru,
++                       lru_link) {
++      if (time.tv_sec - entry->last_used < 1)
++         break;
++
++      if (!entry->evictable) {
++         pan_kmod_bo_make_evictable(entry->kmod_bo);
++         entry->evictable = true;
++      }
++   }
+ }
+ 
+ /* Tries to add a BO to the cache. Returns if it was
+@@ -263,8 +285,6 @@ panfrost_bo_cache_put(struct panfrost_bo *bo)
+    struct list_head *bucket = pan_bucket(dev, MAX2(panfrost_bo_size(bo), 4096));
+    struct timespec time;
+ 
+-   pan_kmod_bo_make_evictable(bo->kmod_bo);
+-
+    /* Add us to the bucket */
+    list_addtail(&bo->bucket_link, bucket);
+ 
+@@ -278,8 +298,11 @@ panfrost_bo_cache_put(struct panfrost_bo *bo)
+     */
+    panfrost_bo_cache_evict_stale_bos(dev);
+ 
+-   /* Update the label to help debug BO cache memory usage issues */
+-   panfrost_bo_set_label(bo, "Unused (BO cache)");
++   /* Update the label to help debug BO cache memory usage issues. The
++    * kernel copy is left alone: a BO can go through the cache hundreds of
++    * times per frame, and each kernel label is an ioctl.
++    */
++   panfrost_bo_replace_label(bo, "Unused (BO cache)", false);
+ 
+    /* Must be last */
+    pthread_mutex_unlock(&dev->bo_cache.lock);
+@@ -375,14 +398,15 @@ panfrost_bo_create(struct panfrost_device *dev, size_t size, uint32_t flags,
+     * cache. But if there's no nothing suitable, we should flush the cache
+     * to make space for the new allocation.
+     */
++   bool fresh = false;
+    bo = panfrost_bo_cache_fetch(dev, size, flags, label, true);
+    if (!bo)
+-      bo = panfrost_bo_alloc(dev, size, flags, label);
++      fresh = (bo = panfrost_bo_alloc(dev, size, flags, label)) != NULL;
+    if (!bo)
+       bo = panfrost_bo_cache_fetch(dev, size, flags, label, false);
+    if (!bo) {
+       panfrost_bo_cache_evict_all(dev);
+-      bo = panfrost_bo_alloc(dev, size, flags, label);
++      fresh = (bo = panfrost_bo_alloc(dev, size, flags, label)) != NULL;
+    }
+ 
+    if (!bo)
+@@ -410,7 +434,10 @@ panfrost_bo_create(struct panfrost_device *dev, size_t size, uint32_t flags,
+                                panfrost_bo_size(bo), NULL);
+    }
+ 
+-   panfrost_bo_set_label(bo, label);
++   /* The kernel label is set when the BO is created; a BO reused from the
++    * cache only gets the new label in userspace.
++    */
++   panfrost_bo_replace_label(bo, label, fresh);
+    bo->seqno++;
+ 
+    return bo;
+diff --git a/src/gallium/drivers/panfrost/pan_bo.h b/src/gallium/drivers/panfrost/pan_bo.h
+index fedeb7c..2c13271 100644
+--- a/src/gallium/drivers/panfrost/pan_bo.h
++++ b/src/gallium/drivers/panfrost/pan_bo.h
+@@ -52,6 +52,11 @@ struct panfrost_bo {
+     */
+    time_t last_used;
+ 
++   /* Whether the BO has been marked DONTNEED for the kernel shrinker while
++    * sitting in the BO cache.
++    */
++   bool evictable;
++
+    /* Atomic reference count */
+    int32_t refcnt;
+ 
+diff --git a/src/gallium/drivers/panfrost/pan_device.h b/src/gallium/drivers/panfrost/pan_device.h
+index 3512273..86e6661 100644
+--- a/src/gallium/drivers/panfrost/pan_device.h
++++ b/src/gallium/drivers/panfrost/pan_device.h
+@@ -131,6 +131,9 @@ struct panfrost_device {
+        * Each bucket is a linked list of free panfrost_bo objects. */
+ 
+       struct list_head buckets[NR_BO_CACHE_BUCKETS];
++
++      /* Second in which cached BOs were last marked evictable. */
++      time_t evictable_pass;
+    } bo_cache;
+ 
+    struct pan_fb_preload_cache fb_preload_cache;
