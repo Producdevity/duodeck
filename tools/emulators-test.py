@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import time
+import zipfile
 
 HOME = "/home/steam"
 STEAM = HOME + "/.local/share/Steam"
@@ -343,6 +344,25 @@ def main():
     check(os.readlink(data + "/keys") == bios and
           os.readlink(data + "/nand/system/Contents/registered") == bios + "/firmware",
           "Eden's keys and firmware folders link to ~/Emulation/bios/switch")
+    with zipfile.ZipFile(bios + "/My firmware.ZIP", "w") as z:
+        z.writestr("a.nca", b"a" * 100)
+        z.writestr("sub/B.NCA", b"b" * 100)
+    with zipfile.ZipFile(bios + "/other.zip", "w") as z:
+        z.writestr("readme.txt", b"x")
+    sh("chown", "-R", "steam:steam", HOME)
+    eden_home = ("import sys; sys.path.insert(0, '/usr/lib/duodeck/python'); import duodeck_emulators as E; E.eden_home()")
+    sh("python3", "-I", "-c", eden_home, user="steam")
+    check(sorted(os.listdir(bios + "/firmware")) == ["B.NCA", "a.nca"] and os.path.exists(bios + "/My firmware.ZIP"),
+          "a firmware zip of any name is unpacked into firmware/ and kept")
+    for f in os.listdir(bios + "/firmware"):
+        os.unlink(bios + "/firmware/" + f)
+    open(bios + "/firmware/own.nca", "wb").close()
+    sh("python3", "-I", "-c", eden_home, user="steam")
+    check(os.listdir(bios + "/firmware") == ["own.nca"], "firmware that is there is left alone")
+    os.unlink(bios + "/firmware/own.nca")
+    os.unlink(bios + "/My firmware.ZIP")
+    sh("python3", "-I", "-c", eden_home, user="steam")
+    check(os.listdir(bios + "/firmware") == [], "a zip that holds anything else is not unpacked")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/switch/Game.nsp", user="steam")
     check("/app/AppRun -f -g " in out, "a Switch game starts in Eden, fullscreen")
     sh("/usr/local/bin/duodeck-ports-sync", user="steam")

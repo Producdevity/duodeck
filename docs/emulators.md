@@ -31,6 +31,8 @@ then shows one entry for the game.
 BIOS files go in `~/Emulation/bios/`. DuoDeck does not include or download any. Mega-CD games need
 one; for the PlayStation it is optional. The readme of those folders names the file. Eden reads its Switch keys
 from `~/Emulation/bios/switch` (`prod.keys`, `title.keys`) and the firmware from `~/Emulation/bios/switch/firmware`.
+A `.zip` of the firmware's `.nca` files, with any name, can lie in `~/Emulation/bios/switch` instead: when `firmware/` has no
+`.nca` file, Eden's launcher unpacks the zip into it and leaves the zip where it is.
 
 ## In Steam
 

@@ -1476,10 +1476,41 @@ def drastic_home(exe, game=None):
         link(os.path.splitext(game["path"])[0] + ".sav", os.path.join(DRASTIC_HOME, "backup", base + ".dsv"))
 
 
+def unpack_firmware():
+    """With no .nca in firmware/, a .zip of only .nca files beside the keys is unpacked into it; the zip stays."""
+    folder = os.path.join(SWITCH_BIOS, "firmware")
+    if any(f.lower().endswith(".nca") for f in os.listdir(folder)):
+        return
+    for name in sorted(os.listdir(SWITCH_BIOS)):
+        path = os.path.join(SWITCH_BIOS, name)
+        if not name.lower().endswith(".zip") or not os.path.isfile(path):
+            continue
+        try:
+            with zipfile.ZipFile(path) as z:
+                files = [i for i in z.infolist() if not i.is_dir()]
+                if not files or not all(i.filename.lower().endswith(".nca") for i in files):
+                    continue
+                if free_bytes(folder) < sum(i.file_size for i in files) + RESERVE:
+                    print("duodeck-emu: not enough space to unpack %s" % name, file=sys.stderr)
+                    return
+                for i in files:
+                    target = os.path.join(folder, os.path.basename(i.filename))
+                    with z.open(i) as src, open(target + ".part", "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    os.rename(target + ".part", target)
+            return
+        except (OSError, zipfile.BadZipFile) as e:
+            print("duodeck-emu: cannot unpack %s: %s" % (name, e), file=sys.stderr)
+            for f in os.listdir(folder):
+                if f.endswith(".part"):
+                    os.unlink(os.path.join(folder, f))
+
+
 def eden_home():
     """Eden's keys folder and its registered firmware contents are links into ~/Emulation/bios/switch; an empty folder
     Eden made there first is replaced."""
     os.makedirs(os.path.join(SWITCH_BIOS, "firmware"), exist_ok=True)
+    unpack_firmware()
     for rel, target in (("keys", SWITCH_BIOS),
                         ("nand/system/Contents/registered", os.path.join(SWITCH_BIOS, "firmware"))):
         path = os.path.join(EDEN_DATA, rel)
