@@ -173,6 +173,12 @@ sha256, the format a DuoDeck release asset would use. DuoDeck does not publish s
 
 `duodeck-emulators cancel <job>` stops an install started with `--background`.
 
+The bottom screen's DuoDeck page does all of this by touch (`duodeck-emulators --json overview`, `install ... --background`,
+`status`, `cancel`, `rollback` and `config auto_update.<emulator>`): see
+[Bottom screen companion](bottom-screen.md#emulators). It also holds the power profiles, which cap the CPU and GPU clocks
+(`duodeck-power`, [Power profile](bottom-screen.md#power-profile)); `duodeck-gpu-clock`, which holds the GPU's lowest clock for
+melonDS, holds it at the highest clock the profile allows.
+
 ## Performance notes
 
 Measured on the device with the same game and scene for each pair of builds, runs alternated, three 20 s windows
