@@ -29,7 +29,8 @@ The `_readme.txt` in each folder is the complete list. Multi-disc games: list th
 then shows one entry for the game.
 
 BIOS files go in `~/Emulation/bios/`. DuoDeck does not include or download any. Mega-CD games need
-one; for the PlayStation it is optional. The readme of those folders names the file.
+one; for the PlayStation it is optional. The readme of those folders names the file. Eden reads its Switch keys
+from `~/Emulation/bios/switch` (`prod.keys`, `title.keys`) and the firmware from `~/Emulation/bios/switch/firmware`.
 
 ## In Steam
 

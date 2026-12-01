@@ -332,6 +332,17 @@ def main():
     sh("chown", "-R", "steam:steam", HOME)
     sh("/usr/local/bin/duodeck-emulators", "games", user="steam")
     check(os.path.isfile(ROMS + "/switch/_readme.txt"), "Switch folder with a note once Eden is installed")
+    check(os.path.isdir(HOME + "/Emulation/bios/switch/firmware"), "Switch keys and firmware folders")
+    data = HOME + "/.local/share/eden"
+    os.makedirs(data + "/keys")
+    os.makedirs(data + "/nand/system/Contents/registered")
+    sh("chown", "-R", "steam:steam", HOME)
+    sh("python3", "-I", "-c", "import sys; sys.path.insert(0, '/usr/lib/duodeck/python'); import duodeck_emulators as E; "
+       "E.eden_home()", user="steam")
+    bios = HOME + "/Emulation/bios/switch"
+    check(os.readlink(data + "/keys") == bios and
+          os.readlink(data + "/nand/system/Contents/registered") == bios + "/firmware",
+          "Eden's keys and firmware folders link to ~/Emulation/bios/switch")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/switch/Game.nsp", user="steam")
     check("/app/AppRun -f -g " in out, "a Switch game starts in Eden, fullscreen")
     sh("/usr/local/bin/duodeck-ports-sync", user="steam")

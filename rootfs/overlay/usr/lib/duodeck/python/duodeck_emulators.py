@@ -38,6 +38,8 @@ LIBRETRO = "/usr/lib/libretro"
 SECOND_DISPLAY = os.environ.get("DUODECK_SECOND_DISPLAY_SO", "/usr/lib/duodeck/duodeck-sdl-second-display.so")
 DRASTIC_SCREENS = os.environ.get("DUODECK_DRASTIC_SO", "/usr/lib/duodeck/duodeck-drastic.so")
 DRASTIC_HOME = os.path.join(HOME, ".config/drastic")
+EDEN_DATA = os.path.join(HOME, ".local/share/eden")
+SWITCH_BIOS = os.path.join(BIOS, "switch")
 GPU_CLOCK = os.environ.get("DUODECK_GPU_CLOCK_DIR", "/run/duodeck-gpu-clock")
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
@@ -1189,6 +1191,8 @@ def ensure_folders():
         with open(note, "w", encoding="utf-8") as f:
             f.write(text)
     os.makedirs(BIOS, exist_ok=True)
+    if current_build("eden"):
+        os.makedirs(os.path.join(SWITCH_BIOS, "firmware"), exist_ok=True)
     return made
 
 
@@ -1471,6 +1475,19 @@ def drastic_home(exe, game=None):
         link(os.path.splitext(game["path"])[0] + ".sav", os.path.join(DRASTIC_HOME, "backup", base + ".dsv"))
 
 
+def eden_home():
+    """Eden's keys folder and its registered firmware contents are links into ~/Emulation/bios/switch; an empty folder
+    Eden made there first is replaced."""
+    os.makedirs(os.path.join(SWITCH_BIOS, "firmware"), exist_ok=True)
+    for rel, target in (("keys", SWITCH_BIOS),
+                        ("nand/system/Contents/registered", os.path.join(SWITCH_BIOS, "firmware"))):
+        path = os.path.join(EDEN_DATA, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.isdir(path) and not os.path.islink(path) and not os.listdir(path):
+            os.rmdir(path)
+        link(target, path)
+
+
 def workdir(emu, game=None):
     if emu == "drastic":
         return DRASTIC_HOME
@@ -1493,6 +1510,8 @@ def exec_emulator(emu, game=None):
     argv, env = command(emu, game)
     if emu == "drastic":
         drastic_home(argv[0], game)
+    elif emu == "eden":
+        eden_home()
     request_gpu_clock(emu)
     os.environ.pop("LD_PRELOAD", None)
     os.environ.pop("LD_LIBRARY_PATH", None)

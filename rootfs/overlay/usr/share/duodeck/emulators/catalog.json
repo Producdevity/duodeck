@@ -261,7 +261,7 @@
           "ext": [".iso", ".rvz", ".wbfs", ".ciso", ".gcz", ".wad", ".dol", ".elf"], "color": "#5d6b78"},
   "switch": {"name": "Switch", "full": "Nintendo Switch", "emulator": "eden",
              "ext": [".nsp", ".xci", ".nca", ".nro", ".nso", ".nsz", ".xcz"], "color": "#2a4a7f",
-             "bios": "Needed: prod.keys, and the firmware from the same console, in Eden's own folders (~/.local/share/eden/keys and nand). DuoDeck does not include or download them."},
+             "bios": "Needed: prod.keys and title.keys in ~/Emulation/bios/switch, and the firmware .nca files from the same console in ~/Emulation/bios/switch/firmware. DuoDeck does not include or download them."},
   "psp": {"name": "PSP", "full": "PlayStation Portable", "libretro": "Sony - PlayStation Portable", "db": "no-intro",
           "emulator": "ppsspp", "ext": [".iso", ".cso", ".chd", ".pbp", ".elf"], "color": "#123a63"},
   "psx": {"name": "PlayStation", "full": "PlayStation", "libretro": "Sony - PlayStation", "db": "redump",
