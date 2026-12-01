@@ -115,6 +115,11 @@ finds.
 
 A USB Ethernet adapter also works: plug it in and DuoDeck skips this step.
 
+If the signal drops while DuoDeck is joining a network, NetworkManager can stop retrying that network. A timer
+(`duodeck-wifi-retry.timer`) then reconnects once a minute while Wi-Fi is on and the network is still allowed to
+autoconnect. A network you disconnected yourself is left alone. Adapted from MicroDeck's `mdeck-wifi-retry`
+([SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) commit `bd07dc7`, by XxJSONDeruloxX).
+
 ## 6. Steam download
 
 Once online, the screen shows **Downloading Steam** with a progress bar. DuoDeck downloads Valve's Steam client from

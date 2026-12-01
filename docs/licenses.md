@@ -47,6 +47,7 @@ The programs DuoDeck builds itself (`packages/`) are built from the upstream rel
 | DXVK-Sarek | zlib | [pythonlover02/DXVK-Sarek](https://github.com/pythonlover02/DXVK-Sarek), built by `tools/build-d3dtests.sh` |
 | `duodeck-steam-ui-scale` | GPL-3.0 | adapted from [DroidDeck](https://github.com/Droid-Deck/DroidDeck) |
 | Steam session, shims and tools | GPL-3.0 | [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX); files taken from it keep their notices |
+| `duodeck-wifi-retry` | GPL-3.0 | adapted from MicroDeck's `mdeck-wifi-retry` ([SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) `bd07dc7`, by XxJSONDeruloxX) |
 | Low-battery power-off, journal and core-dump limits | GPL-2.0-or-later | adapted from [Armada](https://github.com/armada-os/armada) |
 | PortMaster settings (`mod_DuoDeck.txt`, `libgl_DuoDeck.txt`) | MIT | follow [PortMaster](https://github.com/PortsMaster/PortMaster-GUI)'s knulli and ROCKNIX files |
 

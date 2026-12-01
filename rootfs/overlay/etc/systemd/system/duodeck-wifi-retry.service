@@ -1,0 +1,8 @@
+[Unit]
+Description=Reconnect Wi-Fi that NetworkManager stopped trying
+After=NetworkManager.service
+Requires=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/duodeck-wifi-retry
