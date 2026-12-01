@@ -19,6 +19,7 @@ the next two drive its second screen.
 | `0012` can offer clients only linear buffers | The RK3568 shows compressed (AFBC) buffers only on its `Cluster` planes, and the main panel has one. With `GAMESCOPE_LINEAR_CLIENT_BUFFERS=1` gamescope offers games and Steam only the linear modifier, so Quick Access over a game gets its own plane instead of being composited. `session.conf` turns it on. See [Linear buffers](#linear-buffers). |
 | `0013` draws Night mode with the display's gamma table | gamescope 3.17 tints only in its composite pass, so a game or Steam's UI shown straight on a plane stayed untinted, and turning the colour pass on for the tint took Quick Access over a game from 29 to 20 fps. While colour management is off, the tint goes into the main panel's CRTC `GAMMA_LUT`. A test-only commit checks each new table first, because a property the kernel rejects on a real flip would make gamescope exit. The second panel is not tinted. |
 | `0014` holds a touch click until the game has drawn the pointer move | In a click mode gamescope moved the pointer to the touch and pressed the button at once. Unity menus, such as DREDGE's title menu, act only on the item hovered in an earlier frame, so a tap did nothing. The press now waits until the focused window has committed `touch_click_frames` frames (default 4; frames already queued at the move count too) after the move, and the release as many after the press. A window that draws nothing gets the press after 300 ms, any window after 2 s. See [Touch](#touch). |
+| `0015` gives a game's Xwayland a second monitor | A dual-screen program (Super Mario Galaxy, BioShock) looks for its second screen as a second display of its X server. Under one Xwayland, SDL saw a single display and the program never opened a second window. While `GAMESCOPE_SECOND_MONITOR` (width, height) is set on a game server's root window, that server gets a second headless output to the right of the main one, so RandR and SDL report two displays, and a window the program puts there is shown on `--secondary-output`. See [Second monitor](#second-monitor). |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -225,6 +226,18 @@ Tested with package 3.17.0-1.7 in the Steam session on the RG DS (`SECOND_SCREEN
 | Touch | Taps injected into the `DSI-1` touch device (`fe5e0000.i2c`) switched the app's pages and pressed its buttons; brightness and volume changed and were put back. |
 | Game window | `twowin` (a game-like client with a main and a `Secondary` window) on the game's server: the `Secondary` window took `DSI-1` (`Cluster0` buffer changed, no `(companion)` in the log line); 12 s later, when it exited, the companion took the panel back. The main window did not change Steam's focus or the main screen's plane. |
 | Restart | `steam-session` restarted twice with the app running; it came back each time. |
+
+### Second monitor
+
+For a program that looks for its second screen as a second display of its X server (Super Mario Galaxy, BioShock),
+as on ROCKNIX's two-output sway. Added in `0015`, package 1.13.
+
+| | |
+| --- | --- |
+| Request | `GAMESCOPE_SECOND_MONITOR` (CARDINAL, 32-bit: width, height) on the root window of a game's Xwayland server. `duodeck-port` sets it from the mode of `DUODECK_SECOND_OUTPUT` and removes it on exit. It is ignored on the first server in a Steam session, and while no `--secondary-output` is active. |
+| Effect | The server gets a second headless output, `gamescope-2`, at x = the main output's width. RandR then lists two monitors, and SDL sees two displays. The root window is kept at the main monitor's size, so a program that sizes itself to the root stays on the main screen. |
+| Routing | A window whose left edge is at or beyond that x goes to the second display, whatever its title, and is moved to the panel's origin. A title match (`--secondary-title`) still works as before. A window on the second monitor never takes part in main-screen focus. |
+| Hand-back | The window replaces the companion on the panel while it exists. When it goes, the newest companion returns. |
 
 ### Display planes
 

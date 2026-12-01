@@ -22,8 +22,28 @@ export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib:/usr/lib32
 export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
 DUODECK_PORT_MOUNTS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.XXXXXX") || exit 1
 export DUODECK_PORT_MOUNTS
+# Ports that drive a second screen (Super Mario Galaxy, BioShock, melonDS-style ports) look for it as a second display
+# of their X server and in PortMaster's DEVICE_HAS_DUAL_SCREEN, as on ROCKNIX's two-output sway. gamescope adds a
+# second monitor to this X server while GAMESCOPE_SECOND_MONITOR is set on the root window, and shows a window placed
+# on it on the second screen.
+second_monitor=
+if [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -n "$DISPLAY" ] && command -v xprop >/dev/null &&
+  grep -qa GAMESCOPE_SECOND_MONITOR "$(command -v gamescope)"; then
+  mode=$(cat /sys/class/drm/card*-"$DUODECK_SECOND_OUTPUT"/modes 2>/dev/null | head -n1)
+  if [[ $mode =~ ^([0-9]+)x([0-9]+) ]]; then
+    second_monitor="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"
+    xprop -root -f GAMESCOPE_SECOND_MONITOR 32c -set GAMESCOPE_SECOND_MONITOR "$second_monitor"
+    # The monitor appears once Xwayland has bound the new output
+    for _ in $(seq 20); do
+      [ "$(xrandr --listmonitors 2>/dev/null | head -n1)" = "Monitors: 2" ] && break
+      sleep 0.1
+    done
+    export DEVICE_HAS_DUAL_SCREEN=Y
+  fi
+fi
 # squashfuse daemons that a port leaves mounted would keep Steam's reaper, and so the game, running
 cleanup() {
+  [ -n "$second_monitor" ] && xprop -root -remove GAMESCOPE_SECOND_MONITOR
   [ -n "$child" ] && kill -TERM "$child" 2>/dev/null && wait "$child"
   awk -F '\t' '{ print $2 }' "$DUODECK_PORT_MOUNTS" | sort -u | while read -r dir; do
     grep -q " $dir fuse.squashfuse " /proc/self/mounts && fusermount -u "$dir"

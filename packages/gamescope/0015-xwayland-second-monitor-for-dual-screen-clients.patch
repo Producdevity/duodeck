@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Tue, 1 Dec 2026 12:00:00 +0100
+Subject: [PATCH] xwayland: a second monitor for clients that drive two
+ displays
+
+A program sets GAMESCOPE_SECOND_MONITOR on the root window of a game's
+Xwayland server (width, height). The server then gets a second headless
+output, placed to the right of the main one, so RandR and SDL report two
+displays the way ROCKNIX's two-output sway does. The root window grows to
+both, so root_width stays the main display's. A window that a client places
+on the second monitor goes to --secondary-output, at the position it chose,
+and never takes part in main display focus. Removing the property removes the
+monitor. The title rules keep working.
+---
+diff -ruN a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+--- a/src/steamcompmgr.cpp	2026-12-01 09:44:23
++++ b/src/steamcompmgr.cpp	2026-12-01 12:52:01
+@@ -4592,6 +4592,7 @@
+ 
+ // The window shown on --secondary-output, by steamcompmgr_win_t::seq. 0 when there is none.
+ static uint64_t s_ulSecondaryWinSeq = 0;
++static bool window_on_second_monitor( steamcompmgr_win_t *w );
+ 
+  std::vector< steamcompmgr_win_t* > xwayland_ctx_t::GetPossibleFocusWindows()
+  {
+@@ -4611,6 +4612,12 @@
+ 			continue;
+ 		}
+ 
++		// A window a client put on the second monitor never takes the main display.
++		if ( window_on_second_monitor( w ) )
++		{
++			continue;
++		}
++
+ 		// Always skip system tray icons and overlays
+ 		if ( w->isSysTrayIcon || w->isOverlay || w->isExternalOverlay )
+ 		{
+@@ -5175,6 +5182,22 @@
+ 	return s_oTitle && w->title && std::regex_search( *w->title, *s_oTitle );
+ }
+ 
++// A window that a client placed on the second monitor it was offered.
++static bool window_on_second_monitor( steamcompmgr_win_t *w )
++{
++	xwayland_ctx_t *ctx = w->xwayland().ctx;
++	if ( !ctx->second_monitor_width )
++		return false;
++
++	// Its corner, as a window too big for the main monitor can reach across.
++	return w->xwayland().a.x >= ctx->second_monitor_x;
++}
++
++static bool window_wants_second_display( steamcompmgr_win_t *w )
++{
++	return window_has_secondary_title( w ) || window_on_second_monitor( w );
++}
++
+ // A program that is only a companion of the second display sets this as its WM_CLASS class.
+ static constexpr const char *k_szSecondaryCompanionClass = "DuoDeckCompanion";
+ 
+@@ -5231,7 +5254,7 @@
+ 	for (steamcompmgr_win_t *w = pList; w; w = w->xwayland().next)
+ 	{
+ 		if ( w != pCandidate && w->pid == pCandidate->pid && window_can_use_a_display( w ) &&
+-			!win_is_useless( w ) && !window_has_secondary_title( w ) && !w->bSecondaryCompanion )
++			!win_is_useless( w ) && !window_wants_second_display( w ) && !w->bSecondaryCompanion )
+ 			return true;
+ 	}
+ 	return false;
+@@ -5263,9 +5286,12 @@
+ 				continue;
+ 			}
+ 
+-			if ( i < uFirstServer || !window_has_secondary_title( w ) || ( pBest && w->seq < pBest->seq ) )
++			if ( i < uFirstServer || ( pBest && w->seq < pBest->seq ) )
+ 				continue;
+-			if ( window_leaves_one_on_the_main_display( w, server->ctx->list ) )
++
++			// A window on the second monitor is meant for it, a title only counts when the game keeps another window.
++			if ( window_on_second_monitor( w ) ||
++				( window_has_secondary_title( w ) && window_leaves_one_on_the_main_display( w, server->ctx->list ) ) )
+ 				pBest = w;
+ 		}
+ 	}
+@@ -5288,7 +5314,9 @@
+ 	{
+ 		xwm_log.infof( "window 0x%lx '%s'%s goes to the second display", pBest->xwayland().id,
+ 			pBest->title ? pBest->title->c_str() : "", pBest->bSecondaryCompanion ? " (companion)" : "" );
+-		XMoveResizeWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id, 0, 0, nWidth, nHeight );
++		// On a monitor of its own it stays there, so the client sees the window where it put it.
++		const int nX = window_on_second_monitor( pBest ) ? pBest->xwayland().ctx->second_monitor_x : 0;
++		XMoveResizeWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id, nX, 0, nWidth, nHeight );
+ 		// It shares the X screen with the main window, so keep it out of the way of main display input.
+ 		XLowerWindow( pBest->xwayland().ctx->dpy, pBest->xwayland().id );
+ 		XFlush( pBest->xwayland().ctx->dpy );
+@@ -6498,7 +6526,8 @@
+ 	{
+ 		if (ce->window == ctx->root)
+ 		{
+-			ctx->root_width = ce->width;
++			// The second monitor is not part of the area the main display shows.
++			ctx->root_width = ctx->second_monitor_width ? std::min( ce->width, ctx->second_monitor_x ) : ce->width;
+ 			ctx->root_height = ce->height;
+ 			MakeFocusDirty();
+ 
+@@ -7640,6 +7669,33 @@
+ 			}
+ 		}
+ 	}
++	if ( ev->atom == ctx->atoms.gamescopeSecondMonitor && ev->window == ctx->root )
++	{
++		// Set by a program that wants to see the second display as a monitor: width, height.
++		std::vector< uint32_t > monitor;
++		const bool bHas = get_prop( ctx, ctx->root, ctx->atoms.gamescopeSecondMonitor, monitor ) && monitor.size() >= 2;
++		const int nWidth = bHas && secondary_output_active() ? (int) monitor[ 0 ] : 0;
++		const int nHeight = bHas ? (int) monitor[ 1 ] : 0;
++
++		gamescope_xwayland_server_t *server = NULL;
++		for (size_t i = 0; (server = wlserver_get_xwayland_server(i)); i++)
++		{
++			if ( server->ctx.get() != ctx )
++				continue;
++
++			// Server 0 is Steam's own in a Steam session.
++			if ( steamMode && i == 0 && wlserver_get_xwayland_server( 1 ) )
++				break;
++
++			const int nX = ctx->second_monitor_width ? ctx->second_monitor_x : (int) currentOutputWidth;
++			ctx->second_monitor_x = nX;
++			ctx->second_monitor_width = nWidth && nHeight ? nWidth : 0;
++			wlserver_lock();
++			wlserver_set_xwayland_second_monitor( i, nWidth, nHeight, nX );
++			wlserver_unlock();
++			break;
++		}
++	}
+ 	if ( ev->atom == ctx->atoms.gamescopeFPSLimit )
+ 	{
+ 		g_nSteamCompMgrTargetFPS = get_prop( ctx, ctx->root, ctx->atoms.gamescopeFPSLimit, 0 );
+@@ -9516,6 +9572,7 @@
+ 	ctx->atoms.gamescopeSharpness = XInternAtom( ctx->dpy, "GAMESCOPE_SHARPNESS", false );
+ 
+ 	ctx->atoms.gamescopeXWaylandModeControl = XInternAtom( ctx->dpy, "GAMESCOPE_XWAYLAND_MODE_CONTROL", false );
++	ctx->atoms.gamescopeSecondMonitor = XInternAtom( ctx->dpy, "GAMESCOPE_SECOND_MONITOR", false );
+ 	ctx->atoms.gamescopeFPSLimit = XInternAtom( ctx->dpy, "GAMESCOPE_FPS_LIMIT", false );
+ 	ctx->atoms.gamescopeKeyboardLayout = XInternAtom( ctx->dpy, "GAMESCOPE_KEYBOARD_LAYOUT", false );
+ 	ctx->atoms.gamescopeLimiterFeedback = XInternAtom( ctx->dpy, "GAMESCOPE_LIMITER_FEEDBACK", false );
+diff -ruN a/src/wlserver.cpp b/src/wlserver.cpp
+--- a/src/wlserver.cpp	2026-12-01 09:44:23
++++ b/src/wlserver.cpp	2026-12-01 12:52:01
+@@ -1969,7 +1969,7 @@
+ 	for (size_t i = 0; i < wlserver.wlr.xwayland_servers.size(); i++) {
+ 		gamescope_xwayland_server_t *server = wlserver.wlr.xwayland_servers[i].get();
+ 		if (server && server->get_client() == client)
+-			return server->get_output() == output;
++			return server->get_output() == output || server->get_second_output() == output;
+ 	}
+ 
+ 	if (wlserver.wlr.xwayland_servers.empty())
+@@ -2142,10 +2142,77 @@
+ 	wlr_xwayland_server_destroy(xwayland_server);
+ 	xwayland_server = nullptr;
+ 
++	set_second_monitor( 0, 0, 0 );
+ 	wlr_output_destroy(output);
+ 	delete output_state;	
+ }
+ 
++void gamescope_xwayland_server_t::second_output_bind_callback(struct wl_listener *listener, void *data)
++{
++	gamescope_xwayland_server_t *server = wl_container_of( listener, server, second_bind_listener );
++	struct wlr_output_event_bind *event = (struct wlr_output_event_bind *) data;
++	struct wlr_output *out = event->output;
++
++	// wlroots always reports the position as 0,0, and Xwayland places the monitor from it.
++	wl_output_send_geometry( event->resource, server->second_x, 0,
++		out->phys_width, out->phys_height, out->subpixel, out->make, out->model, out->transform );
++	if ( wl_resource_get_version( event->resource ) >= WL_OUTPUT_DONE_SINCE_VERSION )
++		wl_output_send_done( event->resource );
++}
++
++void gamescope_xwayland_server_t::set_second_monitor( int w, int h, int x )
++{
++	if ( w <= 0 || h <= 0 )
++	{
++		if ( !second_output )
++			return;
++
++		wl_list_remove( &second_bind_listener.link );
++		wlr_output_destroy( second_output );
++		second_output = nullptr;
++		delete second_output_state;
++		second_output_state = nullptr;
++		wl_log.infof( "Removed the second monitor of xwayland server #%d", m_nIndex );
++		return;
++	}
++
++	int refresh = g_nNestedRefresh;
++	if ( refresh == 0 )
++		refresh = g_nOutputRefresh;
++
++	if ( second_output )
++	{
++		second_x = x;
++		wlr_output_state_set_custom_mode( second_output_state, w, h, refresh );
++		if ( !wlr_output_commit_state( second_output, second_output_state ) )
++			wl_log.errorf( "Failed to update the second monitor" );
++		return;
++	}
++
++	second_x = x;
++	second_output = wlr_headless_add_output( wlserver.wlr.headless_backend, w, h );
++	second_output_state = new wlr_output_state;
++	wlr_output_state_init( second_output_state );
++
++	second_output->make = strdup( "gamescope" );  // freed by wlroots
++	second_output->model = strdup( "gamescope" ); // freed by wlroots
++	wlr_output_set_name( second_output, "gamescope-2" );
++	second_output->phys_width = output->phys_width;
++	second_output->phys_height = output->phys_height;
++
++	wlr_output_state_set_enabled( second_output_state, true );
++	wlr_output_state_set_custom_mode( second_output_state, w, h, refresh );
++	if ( !wlr_output_commit_state( second_output, second_output_state ) )
++	{
++		wl_log.errorf( "Failed to commit the second monitor" );
++		abort();
++	}
++
++	wl_signal_add( &second_output->events.bind, &second_bind_listener );
++	wlr_output_create_global( second_output, wlserver.display );
++	wl_log.infof( "Added a %dx%d second monitor at x=%d to xwayland server #%d", w, h, x, m_nIndex );
++}
++
+ void gamescope_xwayland_server_t::update_output_info()
+ {
+ 	const auto *info = &wlserver.output_info;
+@@ -3883,6 +3950,14 @@
+ 	}
+ 
+ 	wl_log.infof("Updating mode for xwayland server #%zu: %dx%d@%d", idx, w, h, gamescope::ConvertmHzToHz( nRefreshmHz ) );
++}
++
++void wlserver_set_xwayland_second_monitor( size_t idx, int w, int h, int x )
++{
++	assert( wlserver_is_lock_held() );
++
++	if ( gamescope_xwayland_server_t *server = wlserver_get_xwayland_server( idx ) )
++		server->set_second_monitor( w, h, x );
+ }
+ 
+ // Definitely not very efficient if we end up with
+diff -ruN a/src/wlserver.hpp b/src/wlserver.hpp
+--- a/src/wlserver.hpp	2026-12-01 09:44:23
++++ b/src/wlserver.hpp	2026-12-01 12:52:01
+@@ -91,6 +91,12 @@
+ 
+ 	void update_output_info();
+ 
++	// A second monitor of the X screen, to the right of the main one, so clients see two displays.
++	// A width of 0 removes it.
++	void set_second_monitor( int w, int h, int x );
++	struct wlr_output *get_second_output() { return second_output; }
++	int get_second_x() const { return second_x; }
++
+ 	int get_index() const { return m_nIndex; }
+ 
+ private:
+@@ -100,6 +106,12 @@
+ 	struct wlr_output *output = nullptr;
+ 	struct wlr_output_state *output_state = nullptr;
+ 
++	struct wlr_output *second_output = nullptr;
++	struct wlr_output_state *second_output_state = nullptr;
++	struct wl_listener second_bind_listener = { .notify = second_output_bind_callback };
++	int second_x = 0;
++	static void second_output_bind_callback(struct wl_listener *listener, void *data);
++
+ 	std::unordered_map<uint32_t, wlserver_content_override *> content_overrides;
+ 
+ 	bool xwayland_ready = false;
+@@ -332,6 +344,7 @@
+ void wlserver_x11_surface_info_finish( struct wlserver_x11_surface_info *surf );
+ 
+ void wlserver_set_xwayland_server_mode( size_t idx, int w, int h, int refresh );
++void wlserver_set_xwayland_second_monitor( size_t idx, int w, int h, int x );
+ 
+ extern std::atomic<bool> g_bPendingTouchMovement;
+ 
+diff -ruN a/src/xwayland_ctx.hpp b/src/xwayland_ctx.hpp
+--- a/src/xwayland_ctx.hpp	2026-12-01 09:44:23
++++ b/src/xwayland_ctx.hpp	2026-12-01 12:52:01
+@@ -82,6 +82,8 @@
+ 	XserverRegion	allDamage;
+ 	bool			clipChanged;
+ 	int				root_height, root_width;
++	// A client-visible second monitor, to the right of the main one. 0 when there is none.
++	int				second_monitor_x = 0, second_monitor_width = 0;
+ 	int				xfixes_event, xfixes_error;
+ 	int				damage_event, damage_error;
+ 	int				composite_event, composite_error;
+@@ -174,6 +176,7 @@
+ 		Atom gamescopeSharpness;
+ 
+ 		Atom gamescopeXWaylandModeControl;
++		Atom gamescopeSecondMonitor;
+ 
+ 		Atom gamescopeFPSLimit;
+ 		Atom gamescopeKeyboardLayout;
