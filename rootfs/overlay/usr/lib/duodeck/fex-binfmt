@@ -42,6 +42,61 @@ if [ -d "$scout" ]; then
   [ -d "$legacy" ] && export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$legacy/x86_64:$legacy/i386"
 fi
 
+# The game's profile (docs/profiles.md), rendered by duodeck-components into one small file per app: lines of
+# "set NAME VALUE" (preceded by "session NAME VALUE" when session.conf sets it too), "exe NAME" and "arg WORD". A
+# variable set by a launch option wins; one that only holds session.conf's value gives way to the profile.
+# DUODECK_PROFILE=0 as a launch option and DUODECK_PROFILES=0 in session.conf switch it off.
+appid=${SteamAppId:-${STEAM_COMPAT_APP_ID:-${SteamGameId:-}}}
+case $appid in '' | *[!0-9]* | 0) appid= ;; esac
+rendered=$HOME/.local/share/duodeck/profiles/.rendered/$appid.env
+if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:-1}" != 0 ] && [ -r "$rendered" ] &&
+  ! grep -qx 'DUODECK_PROFILES=0' /etc/duodeck/session.conf 2>/dev/null; then
+  launches=$HOME/.local/share/duodeck/components/launches
+  mkdir -p "$launches" 2>/dev/null
+  note=$launches/$appid.native.log
+  { echo "time $(date +%Y-%m-%dT%H:%M:%S)"; echo "hook fex-binfmt"; echo "profile $appid"; } >"$note" 2>/dev/null
+  exe= extra=$(mktemp 2>/dev/null) pn= pv=
+  while IFS=' ' read -r kind name value; do
+    case $kind in
+      session) pn=$name pv=$value ;;
+      set)
+        eval "have=\${$name-}"
+        if [ -z "$have" ] || { [ "$pn" = "$name" ] && [ "$have" = "$pv" ]; } || [ "$have" = "$value" ]; then
+          export "$name=$value"
+          echo "env $name=$value from profile" >>"$note" 2>/dev/null
+        else
+          echo "env $name=$have from launch_options (profile: $value)" >>"$note" 2>/dev/null
+        fi
+        pn= pv=
+        ;;
+      exe) exe=$name ;;
+      arg) [ -n "$extra" ] && printf '%s\n' "${name}${value:+ $value}" >>"$extra" ;;
+    esac
+  done <"$rendered"
+  export DUODECK_PROFILE_APPLIED=$appid
+  if [ -n "$exe" ] && [ -s "$extra" ]; then
+    total=$# i=0
+    while [ "$i" -lt "$total" ]; do
+      word=$1
+      shift
+      set -- "$@" "$word"
+      i=$((i + 1))
+      if [ "${word##*/}" = "$exe" ]; then
+        while IFS= read -r word; do set -- "$@" "$word"; done <"$extra"
+        # the rest of the arguments follow the executable as before
+        while [ "$i" -lt "$total" ]; do
+          word=$1
+          shift
+          set -- "$@" "$word"
+          i=$((i + 1))
+        done
+        echo "args added after $exe" >>"$note" 2>/dev/null
+      fi
+    done
+  fi
+  [ -n "$extra" ] && rm -f "$extra"
+fi
+
 # OpenGL calls go to the handheld's own driver instead of the x86 Mesa running under FEX (docs/games.md).
 # Steam's ThunksDB.json names /usr/lib for 32-bit libraries, which this root keeps in /usr/lib32, so the one here names
 # both. DUODECK_FEX_GL=0 turns this off.

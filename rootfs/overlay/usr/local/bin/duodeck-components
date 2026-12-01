@@ -846,9 +846,11 @@ def set_selection(scope, kind, version):
     return {"scope": scope, "kind": kind, "selected": version}
 
 
-def effective(appid, preset=None):
+def effective(appid, preset=None, use_global=True):
     """Per game > the tool's own preset > global > stock."""
     sel = selection()
+    if not use_global:
+        sel["global"] = {}
     game = game_components(appid)
     out = {}
     for kind in list(catalog()["kinds"]) + ["proton"]:
@@ -1186,9 +1188,9 @@ def gc_farms():
             remove_tree(os.path.join(base, name))
 
 
-def launch_plan(tool_info, appid):
+def launch_plan(tool_info, appid, use_global=True):
     """What a start through a DuoDeck tool uses: Proton folder, overlay files, environment, and the choices."""
-    eff = effective(appid, tool_info.get("preset"))
+    eff = effective(appid, tool_info.get("preset"), use_global)
     proton = tool_info["proton"]
     if eff["proton"]["version"] != "stock":
         p = find_installed("proton", eff["proton"]["version"])
@@ -1222,9 +1224,105 @@ def launch_plan(tool_info, appid):
             "applied": applied}
 
 
+def ids_of_launch():
+    return {k: os.environ[k] for k in ("SteamAppId", "STEAM_COMPAT_APP_ID", "SteamGameId") if os.environ.get(k)}
+
+
+def launch_appid():
+    """The app ID of this launch: Steam's own for a game, the shortcut's for a non-Steam game (SteamAppId is 0 there)."""
+    for key in ("SteamAppId", "STEAM_COMPAT_APP_ID", "SteamGameId"):
+        value = os.environ.get(key, "")
+        if value.isdigit() and value != "0":
+            return value
+    return ""
+
+
+def apply_profile(appid, route, argv, log, hook):
+    """Applies the game's profile to this launch: environment (a launch option's value stays), arguments, files.
+    Returns (arguments to start with, the resolved plan or None). Everything it did goes into log."""
+    P = profiles()
+    record = {"disabled": False, "layers": []}
+    log.update(hook=hook, route=route, ids=ids_of_launch(), profile=record)
+    if os.environ.get("DUODECK_PROFILE_APPLIED"):
+        record["skipped"] = "already applied by an earlier hook of this launch"
+        return argv, None
+    why = P.disabled_by_env(os.environ)
+    if why:
+        record["disabled"] = why
+        return argv, None
+    if not appid.isdigit():
+        return argv, None
+    loaded = P.load(appid)
+    record["layers"] = P.layer_summary(loaded["layers"])
+    profile = loaded["profile"]
+    if loaded["errors"]:
+        log["warnings"] = loaded["errors"]
+    if not profile:
+        return argv, None
+    if loaded["disabled"]:
+        record["disabled"] = "profile off"
+        return argv, None
+    errors, warnings = P.check(profile)
+    if errors:
+        log["warnings"] = warnings + errors
+        log["error"] = "profile has errors: %s" % "; ".join(errors)
+        return argv, None
+    plan = P.resolve(profile, route, os.environ, P.session_conf(), P.user_layer(appid))
+    for name, item in plan["env"].items():
+        if item["from"] != "launch_options":
+            os.environ[name] = item["value"]
+    os.environ["DUODECK_PROFILE_APPLIED"] = appid
+    log.setdefault("env", {}).update(plan["env"])
+    exe = (profile.get("args") or {}).get("exe")
+    if plan["args_add"]:
+        argv, done = P.insert_args(argv, exe, plan["args_add"])
+        log["args_added"] = plan["args_add"] if done else []
+        if not done:
+            warnings.append("args.exe %r is not in the command; arguments not added" % exe)
+    log["command_chars"] = sum(len(a) + 1 for a in argv)
+    warnings += ["%s ignored on this route" % i for i in plan["ignored"]]
+    warnings += ["%s set by a launch option; the profile's %s is not used" % (n, plan["env"][n]["profile_value"])
+                 for n in plan["kept"]]
+    if profile.get("files"):
+        try:
+            log["files"] = P.place_files(appid, profile)
+        except OSError as e:
+            log["files"] = {"error": str(e)}
+    if warnings:
+        log["warnings"] = warnings
+    return argv, plan
+
+
+def proton_profile_hook(real, argv):
+    """Valve's Proton, started through user_settings.py: the profile's environment and arguments, and its components
+    from a copy of Proton's folder. Returns (Proton to run, arguments) or None when the launch stays as it is."""
+    log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": launch_appid(), "tool": None, "verb": argv[0] if argv else None}
+    appid = launch_appid()
+    new, plan = apply_profile(appid, "proton", list(argv), log, "user_settings")
+    target = None
+    if plan is not None:
+        try:
+            info = {"proton": real, "preset": {}}
+            lp = launch_plan(info, appid, use_global=False)
+            if lp["overlays"]:
+                target = os.path.join(build_farm(lp["proton"], lp["overlays"]), "proton")
+                for k, v in lp["env"].items():
+                    os.environ.setdefault(k, v)
+                os.environ.update(lp["force_env"])
+                log.update(applied=lp["applied"], effective=lp["effective"], proton=target)
+        except Exception as e:  # noqa: BLE001 - the game must still start
+            log["error"] = "%s: %s" % (type(e).__name__, e)
+    if argv and argv[0] in ("waitforexitandrun", "run") and log.get("profile", {}).get("layers"):
+        try:
+            profiles().record_launch(appid, log)
+        except OSError:
+            pass
+    return (target, new) if (plan is not None and (target or new != list(argv))) else None
+
+
 def launch(tool_dir, args):
     """Runs inside Steam's container runtime. Any failure here falls back to Valve's Proton unchanged."""
-    appid = os.environ.get("SteamAppId") or os.environ.get("STEAM_COMPAT_APP_ID") or os.environ.get("SteamGameId") or ""
+    appid = launch_appid()
     info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
     proton = info.get("proton")
     if not proton or not os.path.isfile(os.path.join(proton, "proton")):
@@ -1238,6 +1336,7 @@ def launch(tool_dir, args):
            "verb": args[0] if args else None}
     target = os.path.join(proton, "proton") if proton else None
     try:
+        args, _ = apply_profile(appid, "proton", list(args), log, "launch")
         plan = launch_plan(info, appid)
         farm = build_farm(plan["proton"], plan["overlays"]) if plan["overlays"] else plan["proton"]
         target = os.path.join(farm, "proton")
@@ -1251,16 +1350,17 @@ def launch(tool_dir, args):
                     if os.environ.get(k) != v:
                         log.setdefault("overridden", {})[k] = os.environ.get(k)
                     os.environ[k] = v
-        log.update(applied=plan["applied"], effective=plan["effective"], proton=target,
-                   env={k: os.environ.get(k) for k in sorted(set(plan["env"]) | set(plan["force_env"]) |
-                                                              set(log.get("overridden", {})))})
+        env = log.setdefault("env", {})
+        for k in sorted(set(plan["env"]) | set(plan["force_env"]) | set(log.get("overridden", {}))):
+            env[k] = {"value": os.environ.get(k), "from": "components"}
+        log.update(applied=plan["applied"], effective=plan["effective"], proton=target)
     except Exception as e:  # noqa: BLE001 - the game must still start
         log["error"] = "%s: %s" % (type(e).__name__, e)
         print("duodeck-components: %s; starting Proton without components" % log["error"], file=sys.stderr)
         target = os.path.join(proton, "proton") if proton else target
     if args and args[0] in ("waitforexitandrun", "run"):
         try:
-            write_json(os.path.join(ROOT, "launches", "%s.json" % (appid or "unknown")), log)
+            profiles().record_launch(appid, log)
         except OSError:
             pass
     if not target or not os.path.exists(target):

@@ -443,12 +443,15 @@ def disabled_by_env(environ, session=None):
 
 
 def insert_args(argv, exe, add):
-    """argv with `add` right after the game's executable (the first word whose base name is `exe`); argv unchanged
-    when the executable is not found."""
+    """argv with `add` right after the game's executable (the first word whose base name is `exe`, any case, a
+    backslash path too); at the end when the profile names no executable. Unchanged when the executable is not found."""
     if not add:
         return list(argv), False
+    if not exe:
+        return list(argv) + list(add), True
+    want = exe.lower()
     for i, word in enumerate(argv):
-        if os.path.basename(word) == exe:
+        if word.replace("\\", "/").rsplit("/", 1)[-1].lower() == want:
             return list(argv[:i + 1]) + list(add) + list(argv[i + 1:]), True
     return list(argv), False
 
@@ -652,9 +655,9 @@ def render(appid, environ=None, shipped_dir=None, user_dir=None):
     plan = resolve(profile, "native", environ or {}, session, user_layer(appid, user_dir))
     lines = []
     for name, item in plan["env"].items():
-        lines.append("set %s %s" % (name, item["value"]))
         if name in session:
             lines.append("session %s %s" % (name, session[name]))
+        lines.append("set %s %s" % (name, item["value"]))
     exe = (profile.get("args") or {}).get("exe")
     if exe and plan["args_add"]:
         lines.append("exe %s" % exe)

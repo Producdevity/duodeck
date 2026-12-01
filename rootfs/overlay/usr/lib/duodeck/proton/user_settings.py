@@ -12,7 +12,11 @@
 # default) is set: duodeck-sarek and DuoDeck tools that pick a layer win. The session sets PROTON_USE_WINED3D=1 for
 # every game, so the same value as a launch option changes nothing; DUODECK_D3D11 picks the layer.
 #
-# 2. Before every launch of a Windows game that has install scripts (for example the Visual C++ redistributable),
+# 2. The game's DuoDeck profile (docs/profiles.md): its environment and arguments, and its components, for a game
+# started through Valve's Proton. The work is duodeck-components' proton_profile_hook; this file only calls it. A game
+# without a profile, DUODECK_PROFILE=0 and DUODECK_PROFILES=0 leave the launch as it is.
+#
+# 3. Before every launch of a Windows game that has install scripts (for example the Visual C++ redistributable),
 # Steam runs `proton run iscriptevaluator.exe legacycompat\evaluatorscript_<appid>.vdf`. The evaluator boots Wine,
 # finds each step's "has run" registry value already set and exits; on the RG DS that took 15-30 s of each launch.
 # This skips that run when every step is a "run process" step whose value is already set in the prefix's
@@ -320,6 +324,33 @@ def _proton_fits(real):
     return all(k in text for k in ("g_compatdata = ", "g_session = ", "def setup_prefix(", "dlloverrides[f] = \"n\""))
 
 
+def _profile():
+    """The game's profile, from duodeck-components (a host file, seen under /run/host in Steam's container)."""
+    argv = sys.argv
+    if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun") or os.environ.get("DUODECK_PROFILE_APPLIED"):
+        return
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    for path in ("/usr/local/bin/duodeck-components", "/run/host/usr/local/bin/duodeck-components"):
+        if os.path.isfile(path):
+            break
+    else:
+        return
+    loader = SourceFileLoader("duodeck_components", path)
+    module = module_from_spec(spec_from_loader("duodeck_components", loader))
+    loader.exec_module(module)
+    real = os.path.dirname(os.path.abspath(argv[0]))
+    done = module.proton_profile_hook(real, argv[1:])
+    if not done:
+        return
+    target, new = done
+    if target and os.path.abspath(target) != os.path.abspath(argv[0]):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(target, [target] + list(new))
+    argv[1:] = list(new)
+
+
 def _d3d11_split():
     argv = sys.argv
     real = os.path.dirname(os.path.abspath(argv[0]))
@@ -348,6 +379,11 @@ def _d3d11_split():
     target = os.path.join(farm, "proton")
     os.execv(target, [target] + argv[1:])
 
+
+try:
+    _profile()
+except Exception as e:
+    sys.stderr.write("duodeck: the game's profile was not applied: %r\n" % (e,))
 
 try:
     _d3d11_split()
