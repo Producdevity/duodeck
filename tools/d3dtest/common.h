@@ -254,6 +254,8 @@ struct Stats {
   // Call after each Present; returns elapsed seconds since start().
   double frame() {
     double t = now_ms();
+    // GetTickCount matches the time stamps of WINEDEBUG=+timestamp, so a stall can be matched to the Wine log.
+    if (t - prev > 200) lg("LONGFRAME tick=%lu ms=%.1f frame=%d", (unsigned long)GetTickCount(), t - prev, n);
     if (n < 1000000) ft[n++] = t - prev;
     prev = t;
     if (steady_t0 >= 0) steady_n++;
