@@ -42,6 +42,17 @@ if [ -d "$scout" ]; then
   [ -d "$legacy" ] && export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$legacy/x86_64:$legacy/i386"
 fi
 
+# OpenGL calls go to the handheld's own driver instead of the x86 Mesa running under FEX (docs/games.md).
+# Steam's ThunksDB.json names /usr/lib for 32-bit libraries, which this root keeps in /usr/lib32, so the one here names
+# both. DUODECK_FEX_GL=0 turns this off.
+if [ "${DUODECK_FEX_GL:-1}" != 0 ] && [ -z "$FEX_APP_CONFIG_LOCATION" ]; then
+  export FEX_APP_CONFIG_LOCATION=/usr/lib/duodeck/fex/ FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks \
+    FEX_THUNKGUESTLIBS="${fex%/bin/FEX}/share/fex-emu/GuestThunks"
+  # With the driver running natively, Mesa's GL worker thread moves its work off the game's thread (docs/games.md).
+  # A mesa_glthread setting of the game's own wins; DUODECK_FEX_GLTHREAD=0 keeps Mesa's default (off on this CPU).
+  [ "${DUODECK_FEX_GLTHREAD:-1}" = 0 ] || export mesa_glthread="${mesa_glthread:-true}"
+fi
+
 # Steam's overlay library here is arm64 and cannot load into an x86 program
 unset LD_PRELOAD
 export FEX_PORTABLE=1 FEX_ROOTFS=$root FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"

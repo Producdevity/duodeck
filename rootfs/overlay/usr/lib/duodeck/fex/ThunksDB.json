@@ -1,0 +1,17 @@
+{
+  "DB": {
+    "GL": {
+      "Library": "libGL-guest.so",
+      "Overlay": [
+        "/usr/lib/libGL.so",
+        "/usr/lib/libGL.so.1",
+        "/usr/lib/libGL.so.1.2.0",
+        "/usr/lib/libGL.so.1.7.0",
+        "/usr/lib32/libGL.so",
+        "/usr/lib32/libGL.so.1",
+        "/usr/lib32/libGL.so.1.2.0",
+        "/usr/lib32/libGL.so.1.7.0"
+      ]
+    }
+  }
+}

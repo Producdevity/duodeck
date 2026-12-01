@@ -8,6 +8,7 @@ RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck
       libc6-dev $(dpkg-query -W -f '${Package}\n' 'libgcc-*-dev') linux-libc-dev >/duodeck-screenshot.debian.tsv
 RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /duodeck-sdl-second-display.so /src/duodeck-sdl-second-display.c
 RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /steam-devtools-pipe.so /src/steam-devtools-pipe.c
+RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /fex-gl-host.so /src/fex-gl-host.c
 
 FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -56,6 +57,9 @@ COPY --from=tools /duodeck-screenshot /usr/local/bin/
 COPY --from=tools /duodeck-screenshot.debian.tsv /usr/share/duodeck/
 COPY --from=tools /duodeck-sdl-second-display.so /usr/lib/duodeck/
 COPY --from=tools /steam-devtools-pipe.so /usr/lib/duodeck/
+# FEX's OpenGL pass-through for x86 Linux games, used by /usr/lib/duodeck/fex-binfmt (docs/games.md)
+COPY --from=tools /fex-gl-host.so /usr/lib/duodeck/fex/HostThunks/libGL-host.so
+COPY --from=tools /fex-gl-host.so /usr/lib/duodeck/fex/HostThunks_32/libGL-host.so
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; Direct3D 10 and 11 games run on it (docs/games.md)
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \
