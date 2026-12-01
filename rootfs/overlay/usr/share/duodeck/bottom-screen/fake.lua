@@ -3,7 +3,7 @@
 local M = {}
 
 M.names = {
-  "status", "status-discharging", "playing", "idle", "perf", "perf-stall", "perf-loading", "perf-overlay", "perf-nodata", "downloads",
+  "status", "status-discharging", "playing", "idle", "perf", "perf-stall", "perf-loading", "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "downloads",
   "downloads-empty", "controls", "controls-muted", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
   "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error",
 }
@@ -20,16 +20,17 @@ local function art()
   return love.graphics.newImage(d)
 end
 
-local function ring()
+local function ring(base)
+  base = base or 33.3
   local out = {}
   for i = 1, 120 do
-    out[i] = 33.3 + 3 * math.sin(i / 5) + (i % 23 == 0 and 14 or 0) + (i % 7) * 0.4
+    out[i] = base + 3 * math.sin(i / 5) + (i % 23 == 0 and 14 or 0) + (i % 7) * 0.4
   end
   return out
 end
 
 local pages = {
-  status = 1, ["status-discharging"] = 1, playing = 2, idle = 2, perf = 3, ["perf-stall"] = 3, ["perf-loading"] = 3, ["perf-overlay"] = 3,
+  status = 1, ["status-discharging"] = 1, playing = 2, idle = 2, perf = 3, ["perf-stall"] = 3, ["perf-loading"] = 3, ["perf-slow"] = 3, ["perf-charger"] = 3, ["perf-overlay"] = 3,
   ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5, trackpads = 6, ["trackpads-error"] = 6,
 }
 for _, n in ipairs(M.names) do
@@ -90,7 +91,7 @@ function M.apply(S, name)
   S.page = pages[name]
   S.now_wall = 100000
   S.clock, S.date = "12:47 PM", "Friday, 27 November"
-  local discharging = name:find("^perf") or name == "status-discharging" or name:find("^duodeck")
+  local discharging = (name:find("^perf") and name ~= "perf-charger") or name == "status-discharging" or name:find("^duodeck")
   S.battery = {pct = 64, status = discharging and "Discharging" or "Charging", watts = discharging and 5.4 or 3.1, out = discharging and true or nil}
   S.power_hist = {}
   for i = 1, 60 do
@@ -112,6 +113,7 @@ function M.apply(S, name)
   if name == "perf-nodata" then S.gpu, S.temps = nil, {} end
   S.overlay = {available = name ~= "controls-muted", shown = name == "perf-overlay"}
   S.fps = {state = name == "perf-overlay" and "overlay" or "live", fps = 29.8, avg = 33.6, p95 = 41.2, ring = ring()}
+  if name == "perf-slow" then S.fps = {state = "live", fps = 17.1, avg = 58.4, p95 = 67.2, ring = ring(58)} end
   S.fps.shown = S.fps.fps
   if name == "perf-stall" then S.fps.shown, S.fps.wait = 0.2, 4 end
   if name == "perf-loading" then S.fps = {state = "live", ring = {}, shown = 0} end

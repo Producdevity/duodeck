@@ -260,8 +260,12 @@ local function fps_card(S)
     end
     ui.text(note, 344, 150, 16, c.dim)
     local x, y, w, h, top = 344, 184, 220, 200, 50
+    -- A game below 20 fps would run off the top of the graph: its scale grows in steps.
+    for _, t in ipairs({100, 200, 500, 1000, 2000}) do
+      if (f.p95 or 0) > top then top = t end
+    end
     ui.shape(x, y, w, h, 2, c.bg)
-    for _, ms in ipairs({16.7, 33.3}) do
+    for _, ms in ipairs({top / 3, top * 2 / 3}) do
       ui.set(c.line)
       lg.line(x, y + h - h * ms / top, x + w, y + h - h * ms / top)
       ui.text(string.format("%.0f ms", ms), x + w + 6, y + h - h * ms / top - 8, 13, c.dim)
@@ -321,11 +325,11 @@ local function perf(S)
     if p.id == S.dd.active then profile = p.name end
   end
   if profile then ui.text(profile, 92, 372, 13, c.dim) end
-  if b and b.watts then
-    local charging = b.status == "Charging"
-    local text = string.format("%.1f W", b.watts)
-    ui.text(text, 32, 365, 20, charging and c.green or c.text, "right", 268, true)
-    if charging then ui.text("Charging", 32, 369, 14, c.dim, "right", 268 - ui.font(20, true):getWidth(text) - 10) end
+  if b and b.watts and b.out then
+    ui.text(string.format("%.1f W", b.watts), 32, 365, 20, c.text, "right", 268, true)
+  elseif b and b.watts then
+    -- On a charger the gauge shows what the battery takes in, not what the device uses.
+    ui.text("on charger", 32, 368, 16, c.dim, "right", 268)
   else
     ui.text("n/a", 32, 368, 16, c.dim, "right", 268)
   end
