@@ -58,15 +58,19 @@ cd "$root" || exit 1
 # plays a file of the same name from config/uioverrides instead.
 # A file there that DuoDeck did not put there is kept; .duodeck-movie holds the checksum of the one it did.
 movie=$root/config/uioverrides/movies/steam_os_startup.webm stamp=$root/config/uioverrides/movies/.duodeck-movie
-black=/usr/share/duodeck/steam-startup-black.webm duo=/usr/share/duodeck/steam-startup-duodeck.webm
+share=/usr/share/duodeck black=$share/steam-startup-black.webm duo=$share/steam-startup-duodeck.webm
+orbit=$share/steam-startup-duodeck-orbit.webm turn=$share/steam-startup-duodeck-turn.webm
 # session.conf from before STARTUP_MOVIE: BLACK_STARTUP_MOVIE=0 asked for Steam's own movie.
 [ -z "$STARTUP_MOVIE" ] && [ "$BLACK_STARTUP_MOVIE" = 0 ] && STARTUP_MOVIE=steam
 case ${STARTUP_MOVIE:-duodeck} in
   black) src=$black ;;
   steam) src= ;;
+  duodeck-orbit) src=$orbit ;;
+  duodeck-turn) src=$turn ;;
   *) src=$duo ;;
 esac
-if [ ! -e "$movie" ] || cmp -s "$movie" "$black" || cmp -s "$movie" "$duo" ||
+if [ ! -e "$movie" ] || cmp -s "$movie" "$black" || cmp -s "$movie" "$duo" || cmp -s "$movie" "$orbit" ||
+   cmp -s "$movie" "$turn" ||
    [ "$(cat "$stamp" 2>/dev/null)" = "$(cksum <"$movie")" ]; then
   if [ -z "$src" ]; then
     rm -f "$movie" "$stamp"
