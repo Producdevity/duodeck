@@ -27,6 +27,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       sdl2_ttf sdl2_image sdl2_mixer squashfuse python-pillow jre25-openjdk-headless glew \
       retroarch libretro-core-info libretro-nestopia libretro-snes9x libretro-gambatte libretro-mgba ppsspp librsvg \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
+      labwc waybar squeekboard foot fuzzel pcmanfm-qt wlr-randr grim \
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
 # performance overlay, Mesa with Panfrost's buffer fix and without software rasterisers (packages/mesa), Mesa without
 # LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom screen's trackpads
