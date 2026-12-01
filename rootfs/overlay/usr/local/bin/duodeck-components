@@ -912,9 +912,11 @@ def write_tools():
     changed = False
     for name, (proton, preset, display, manifest_text) in wanted.items():
         changed |= write_tool(name, proton, preset, display, manifest_text)
+    for name, spec in LINUX_TOOLS.items():
+        changed |= write_linux_tool(name, spec)
     for name in os.listdir(TOOLS_DIR):
         path = os.path.join(TOOLS_DIR, name)
-        if not (name == TOOL_PREFIX or name.startswith(TOOL_PREFIX + "-")) or name in wanted:
+        if not (name == TOOL_PREFIX or name.startswith(TOOL_PREFIX + "-")) or name in wanted or name in LINUX_TOOLS:
             continue
         if not os.path.isfile(os.path.join(path, "duodeck-tool.json")):
             continue
@@ -1315,9 +1317,130 @@ def proton_profile_hook(real, argv):
     if argv and argv[0] in ("waitforexitandrun", "run") and log.get("profile", {}).get("layers"):
         try:
             profiles().record_launch(appid, log)
-        except OSError:
+        except Exception:  # noqa: BLE001 - a launch record never stops a game
             pass
     return (target, new) if (plan is not None and (target or new != list(argv))) else None
+
+
+# Compatibility tools for Linux games (x86 under FEX). Steam runs such a tool alone, with none of the layers it adds
+# around its own tools, so the tool builds Valve's chain itself: the FEX tool, then the container runtime, then the
+# game's own runtime, each one the command line its toolmanifest.vdf names (docs/profiles.md).
+LINUX_TOOLS = {
+    "duodeck-linux-scout": {"runtime": "scout", "display_name": "DuoDeck: Steam Linux Runtime 1.0 (scout) with game profile",
+                            "layers": ("FEX-Emu", "SteamLinuxRuntime_soldier", "SteamLinuxRuntime")},
+}
+
+LINUX_LAUNCHER = """#!/bin/sh
+# DuoDeck tool for Linux games: hands over to duodeck-components, which applies the game's profile and starts Valve's
+# FEX and container runtime chain.
+case " $* " in *d3ddriverquery*) exit 1 ;; esac
+for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
+  [ -f "$c" ] && exec python3 "$c" launch-linux --tool "${0%/*}" -- "$@"
+done
+echo "duodeck-components is missing" >&2
+exit 1
+"""
+
+
+def write_linux_tool(name, spec):
+    path = os.path.join(TOOLS_DIR, name)
+    info = {"schema": SCHEMA, "kind": "linux-runtime", "runtime": spec["runtime"], "layers": list(spec["layers"]),
+            "display_name": spec["display_name"]}
+    vdf = ('"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "%s"\n    {\n      "install_path" "."\n'
+           '      "display_name" "%s"\n      "from_oslist" "linux"\n      "to_oslist" "linux"\n    }\n  }\n}\n'
+           % (name, spec["display_name"].replace('"', "'")))
+    manifest = '"manifest"\n{\n  "version" "2"\n  "commandline" "/run %verb% --"\n  "use_tool_subprocess_reaper" "1"\n}\n'
+    files = {"compatibilitytool.vdf": (vdf, 0o644), "toolmanifest.vdf": (manifest, 0o644), "run": (LINUX_LAUNCHER, 0o755),
+             "duodeck-tool.json": (json.dumps(info, indent=1, sort_keys=True) + "\n", 0o644)}
+    changed = not os.path.isdir(path)
+    os.makedirs(path, exist_ok=True)
+    for fname, (text, mode) in files.items():
+        target = os.path.join(path, fname)
+        try:
+            with open(target, encoding="utf-8") as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same:
+            write_text(target, text, mode)
+            if fname in ("compatibilitytool.vdf", "toolmanifest.vdf"):
+                changed = True
+    return changed
+
+
+def steam_tool_dir(name):
+    libraries = [p for p in os.environ.get("STEAM_COMPAT_LIBRARY_PATHS", "").split(":") if p]
+    libraries.append(os.path.join(STEAM, "steamapps"))
+    for lib in libraries:
+        path = os.path.join(lib, "common", name)
+        if os.path.isfile(os.path.join(path, "toolmanifest.vdf")):
+            return path
+    return None
+
+
+def manifest_command(tool_dir, verb):
+    with open(os.path.join(tool_dir, "toolmanifest.vdf"), encoding="utf-8", errors="replace") as f:
+        m = re.search(r'"commandline"\s+"([^"]*)"', f.read())
+    if not m:
+        raise Failure("manifest", "%s has no commandline" % tool_dir)
+    words = m.group(1).replace("%verb%", verb).split()
+    return [os.path.join(tool_dir, words[0].lstrip("/"))] + words[1:]
+
+
+def linux_chain(layers, verb, command):
+    """(directories outermost first, the command line) of Valve's layers around `command`."""
+    dirs, argv = [], []
+    for name in layers:
+        folder = steam_tool_dir(name)
+        if not folder:
+            raise Failure("missing_layer", "%s is not installed" % name)
+        dirs.append(folder)
+        argv += manifest_command(folder, verb)
+    return dirs, argv + list(command)
+
+
+def launch_linux(tool_dir, args):
+    """Starts a Linux game through Valve's chain with the game's profile: environment and arguments, FEX settings in an
+    app config file, files. A failure leaves the launch as Steam's chain alone would run it."""
+    info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
+    layers = tuple(info.get("layers") or LINUX_TOOLS["duodeck-linux-scout"]["layers"])
+    verb = args[0] if args else "waitforexitandrun"
+    command = list(args[2:] if args[1:2] == ["--"] else args[1:])
+    appid = launch_appid()
+    log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": appid, "tool": os.path.basename(tool_dir.rstrip("/")),
+           "verb": verb}
+    try:
+        command, plan = apply_profile(appid, "linux-runtime", command, log, "launch-linux")
+        config = plan["app_config"] if plan else None
+        if config:
+            P = profiles()
+            if os.environ.get("STEAM_COMPAT_FEX_CONFIG") or os.environ.get("FEX_APP_CONFIG"):
+                log.setdefault("warnings", []).append(
+                    "a launch option sets the FEX settings; the profile's FEX app config is not used")
+            else:
+                path = P.write_app_config(os.environ.get("STEAM_COMPAT_DATA_PATH") or
+                                          os.path.join(STEAM, "steamapps/compatdata", appid), config)
+                os.environ["FEX_APP_CONFIG"] = path
+                log["fex_app_config"] = {"path": path, "content": config}
+    except Exception as e:  # noqa: BLE001 - the game must still start
+        log["error"] = "%s: %s" % (type(e).__name__, e)
+        print("duodeck-components: %s; starting without the profile" % log["error"], file=sys.stderr)
+    try:
+        dirs, argv = linux_chain(layers, verb, command)
+    except (Failure, OSError) as e:
+        print("duodeck-components: cannot build the runtime chain: %s" % getattr(e, "message", e), file=sys.stderr)
+        return 1
+    # Steam names the tool folders of the chain it builds itself; pressure-vessel mounts them from these
+    paths = ":".join(reversed(dirs))
+    os.environ["STEAM_COMPAT_TOOL_PATHS"] = paths
+    os.environ["STEAM_COMPAT_MOUNTS"] = paths
+    log["chain"] = argv[:len(argv) - len(command)]
+    if verb in ("waitforexitandrun", "run"):
+        try:
+            profiles().record_launch(appid, log)
+        except Exception:  # noqa: BLE001 - a launch record never stops a game
+            pass
+    os.execv(argv[0], argv)
 
 
 def launch(tool_dir, args):
@@ -1361,7 +1484,7 @@ def launch(tool_dir, args):
     if args and args[0] in ("waitforexitandrun", "run"):
         try:
             profiles().record_launch(appid, log)
-        except OSError:
+        except Exception:  # noqa: BLE001 - a launch record never stops a game
             pass
     if not target or not os.path.exists(target):
         print("duodeck-components: no Proton found for %s" % tool_dir, file=sys.stderr)
@@ -1991,9 +2114,8 @@ def profile_pending():
             node = vdf_spans(text)
             if vdf_child(node, "InstallConfigStore") is None:
                 raise Failure("vdf", "config.vdf has no InstallConfigStore")
-            text = vdf_set(text, base + ["name"], tool)
-            for key, value in (("config", ""), ("priority", "250")):
-                text = vdf_set(text, base + [key], value) if key == "priority" else text
+            for key, value in (("name", tool), ("config", ""), ("priority", "250")):
+                text = vdf_set(text, base + [key], value)
             done.append("compat tool of %s: %s" % (appid, tool))
         write_text(cfg, text)
     for account, apps in (queue.get("launch_options") or {}).items():
@@ -2221,6 +2343,12 @@ def main(argv):
         if rest[:1] == ["--"]:
             rest = rest[1:]
         return launch(tool, rest)
+    if argv[:1] == ["launch-linux"]:
+        rest = argv[1:]
+        tool = take(rest, "--tool", True)
+        if rest[:1] == ["--"]:
+            rest = rest[1:]
+        return launch_linux(tool, rest)
     as_steam_user()
     argv = list(argv)
     JSON_OUT = bool(take(argv, "--json"))

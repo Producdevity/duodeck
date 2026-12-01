@@ -273,5 +273,54 @@ check(by["370360"]["profile"]["components"] == {"dxvk": "sarek-1.14.1"}, "migrat
 check(by["9"]["unknown"] and not by["9"].get("clear"), "migrate: unknown options stay and are reported")
 check(not os.path.exists(os.path.join(user, "400.json")), "migrate without --apply writes nothing")
 
+# ---- the Linux tool's chain and its launch
+common = os.path.join(steam, "steamapps/common")
+for name, line in (("FEX-Emu", "/fex-compat-tool %verb% --"), ("SteamLinuxRuntime_soldier", "/_v2-entry-point --verb=%verb% --"),
+                   ("SteamLinuxRuntime", "/scout-on-soldier-entry-point-v2 --")):
+    os.makedirs(os.path.join(common, name))
+    with open(os.path.join(common, name, "toolmanifest.vdf"), "w") as f:
+        f.write('"manifest"\n{\n\t"commandline" "%s"\n}\n' % line)
+loader = importlib.machinery.SourceFileLoader("dcmod", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"))
+dcmod = importlib.util.module_from_spec(importlib.util.spec_from_loader("dcmod", loader))
+loader.exec_module(dcmod)
+dirs, argv = dcmod.linux_chain(dcmod.LINUX_TOOLS["duodeck-linux-scout"]["layers"], "waitforexitandrun", ["/g/hl.sh", "-steam"])
+check(argv == [common + "/FEX-Emu/fex-compat-tool", "waitforexitandrun", "--", common + "/SteamLinuxRuntime_soldier/_v2-entry-point",
+               "--verb=waitforexitandrun", "--", common + "/SteamLinuxRuntime/scout-on-soldier-entry-point-v2", "--",
+               "/g/hl.sh", "-steam"], "linux chain: FEX tool, soldier, scout, then the game")
+check(dirs == [common + "/FEX-Emu", common + "/SteamLinuxRuntime_soldier", common + "/SteamLinuxRuntime"],
+      "linux chain: directories outermost first")
+tools_dir = os.path.join(tmp, "tools")
+dcmod.TOOLS_DIR = tools_dir
+os.makedirs(tools_dir)
+check(dcmod.write_linux_tool("duodeck-linux-scout", dcmod.LINUX_TOOLS["duodeck-linux-scout"]) and
+      not dcmod.write_linux_tool("duodeck-linux-scout", dcmod.LINUX_TOOLS["duodeck-linux-scout"]) and
+      os.access(os.path.join(tools_dir, "duodeck-linux-scout", "run"), os.X_OK), "linux tool is written once and executable")
+check('"from_oslist" "linux"' in open(os.path.join(tools_dir, "duodeck-linux-scout/compatibilitytool.vdf")).read(),
+      "linux tool maps linux to linux")
+
+fake = os.path.join(common, "FEX-Emu", "fex-compat-tool")
+with open(fake, "w") as f:
+    f.write('#!/bin/sh\necho "ARGV: $*"\necho "APPCFG: $FEX_APP_CONFIG"\necho "THUNK: $FEX_THUNKHOSTLIBS $FEX_TSOENABLED $mesa_glthread"\n'
+            'echo "TOOLS: $STEAM_COMPAT_TOOL_PATHS"\ncat "$FEX_APP_CONFIG" 2>/dev/null\n')
+os.chmod(fake, 0o755)
+compat = os.path.join(tmp, "compat400")
+env = dict(os.environ, DUODECK_PYTHON_DIR=os.path.join(OVERLAY, "usr/lib/duodeck/python"), SteamAppId="400", STEAM_COMPAT_DATA_PATH=compat, STEAM_COMPAT_LIBRARY_PATHS=os.path.join(steam, "steamapps"))
+env.pop("STEAM_COMPAT_FEX_CONFIG", None)
+res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
+                      os.path.join(tools_dir, "duodeck-linux-scout"), "--", "waitforexitandrun", "--", "/g/hl2.sh", "/g/hl2_linux", "-game", "portal"],
+                     env=env, capture_output=True, text=True)
+check("-novid +exec duodeck.cfg -game portal" in res.stdout and "/g/hl2_linux -novid" in res.stdout,
+      "launch-linux: the profile's arguments follow the game's executable")
+check("APPCFG: %s" % os.path.join(compat, "fex-emu/duodeck-app-config.json") in res.stdout and '"Multiblock": "1"' in res.stdout and
+      '"GL": "1"' in res.stdout, "launch-linux: FEX app config written in the compat data folder")
+check("THUNK: /usr/lib/duodeck/fex/HostThunks 0 true" in res.stdout, "launch-linux: thunk libraries, TSO off, glthread")
+check("TOOLS: %s/SteamLinuxRuntime:%s/SteamLinuxRuntime_soldier:%s/FEX-Emu" % (common, common, common) in res.stdout,
+      "launch-linux: tool paths as Steam names them")
+env2 = dict(env, STEAM_COMPAT_FEX_CONFIG="Multiblock:0", DUODECK_PROFILE="0")
+res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
+                      os.path.join(tools_dir, "duodeck-linux-scout"), "--", "waitforexitandrun", "--", "/g/hl2_linux"],
+                     env=env2, capture_output=True, text=True)
+check("-novid" not in res.stdout and "APPCFG: \n" in res.stdout, "launch-linux: DUODECK_PROFILE=0 leaves the launch as it was")
+
 print("\n%d failed" % len(failures) if failures else "\nall passed")
 sys.exit(1 if failures else 0)
