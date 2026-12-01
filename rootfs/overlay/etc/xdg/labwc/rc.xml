@@ -1,0 +1,49 @@
+<?xml version="1.0"?>
+<!-- DuoDeck desktop (docs/desktop.md). Output names: DSI-2 is the top screen, DSI-1 the bottom one. -->
+<labwc_config>
+  <placement>
+    <policy>center</policy>
+  </placement>
+  <theme>
+    <font place="ActiveWindow"><name>DejaVu Sans</name><size>11</size></font>
+    <font place="InactiveWindow"><name>DejaVu Sans</name><size>11</size></font>
+    <font place="MenuItem"><name>DejaVu Sans</name><size>14</size></font>
+  </theme>
+  <!-- duodeck-desktop-touch.service gives each Goodix panel a name of its own; labwc maps touch by name. -->
+  <touch deviceName="DuoDeck Touch DSI-2" mapToOutput="DSI-2" mouseEmulation="yes" />
+  <touch deviceName="DuoDeck Touch DSI-1" mapToOutput="DSI-1" mouseEmulation="yes" />
+  <windowRules>
+    <!-- DSI-2, the top screen, is the main one: every window opens there, whichever screen the tap came from -->
+    <windowRule identifier="*">
+      <action name="MoveToOutput" output="DSI-2" />
+      <action name="Maximize" />
+    </windowRule>
+  </windowRules>
+  <keyboard>
+    <default />
+    <!-- The pad's Guide and Start buttons send F12 (/usr/share/inputplumber/profiles/duodeck-desktop.yaml) -->
+    <keybind key="F12">
+      <action name="Execute" command="fuzzel" />
+    </keybind>
+    <!-- The RG DS's volume keys, through PipeWire -->
+    <keybind key="XF86_AudioRaiseVolume">
+      <action name="Execute" command="wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" />
+    </keybind>
+    <keybind key="XF86_AudioLowerVolume">
+      <action name="Execute" command="wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-" />
+    </keybind>
+    <keybind key="XF86_AudioMute">
+      <action name="Execute" command="wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" />
+    </keybind>
+    <!-- Move the window to the other screen; menu.xml has the same two entries in the window menu -->
+    <keybind key="W-Down">
+      <action name="MoveToOutput" output="DSI-1" />
+    </keybind>
+    <keybind key="W-Up">
+      <action name="MoveToOutput" output="DSI-2" />
+    </keybind>
+    <keybind key="W-Return">
+      <action name="Execute" command="foot" />
+    </keybind>
+  </keyboard>
+</labwc_config>

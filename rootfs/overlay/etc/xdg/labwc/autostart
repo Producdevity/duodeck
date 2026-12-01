@@ -1,0 +1,5 @@
+# The top screen is DSI-2, the bottom one DSI-1; the layout is one 640x960 area.
+wlr-randr --output DSI-2 --pos 0,0 --output DSI-1 --pos 0,480 >/dev/null 2>&1
+waybar >/dev/null 2>&1 &
+/usr/lib/duodeck/desktop/osk-policy >/dev/null 2>&1 &
+squeekboard >/dev/null 2>&1 &

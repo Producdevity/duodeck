@@ -1,0 +1,9 @@
+* { font-family: "DejaVu Sans", sans-serif; font-size: 16px; min-height: 0; }
+window#waybar { background: #1b1f27; color: #e6e9ef; }
+#custom-apps, #custom-files, #custom-term, #custom-keys, #custom-gaming, #battery, #clock, #taskbar button {
+  padding: 0 12px; margin: 4px 3px; background: #343c4c; border-radius: 6px; border: none;
+}
+#taskbar button.active { background: #4a5ca8; }
+#custom-gaming { background: #1a73e8; color: #fff; }
+#battery.warning { background: #b8860b; }
+#battery.critical { background: #b3261e; }

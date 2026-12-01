@@ -1,0 +1,42 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Keeps squeekboard's automatic display in step with the keyboards: it shows for a focused text field only when no
+# external keyboard is connected. squeekboard counts the seat's keyboard capability, and the RG DS always has one (its
+# buttons, InputPlumber's virtual keyboard), so it is told through the a11y setting screen-keyboard-enabled: true shows
+# the keyboard on focus, false leaves it to the hardware keyboard. An external keyboard is an input device on the USB or
+# Bluetooth bus that has the letter keys; the device's own buttons and InputPlumber's and DuoDeck's virtual devices
+# have none or sit on another bus. Started by labwc's autostart; polls every 2 s, so a plugged or paired keyboard is
+# seen without a restart.
+import re, subprocess, time
+
+KEY, SCHEMA = "screen-keyboard-enabled", "org.gnome.desktop.a11y.applications"
+LETTERS = range(16, 26)  # KEY_Q .. KEY_P
+
+def external_keyboard():
+    with open("/proc/bus/input/devices") as f:
+        blocks = f.read().split("\n\n")
+    for b in blocks:
+        m = re.search(r"Bus=(\w+)", b)
+        k = re.search(r"B: KEY=(.*)", b)
+        h = re.search(r"Handlers=(.*)", b)
+        if not (m and k and h) or "kbd" not in h.group(1) or m.group(1) not in ("0003", "0005"):
+            continue
+        words = [int(w, 16) for w in k.group(1).split()]
+        bits = set()
+        for i, w in enumerate(reversed(words)):
+            bits.update(i * 64 + n for n in range(64) if w >> n & 1)
+        if all(c in bits for c in LETTERS) and not re.search(r"Name=\"[^\"]*(InputPlumber|DuoDeck|Steam)", b):
+            return True
+    return False
+
+def set_key(on):
+    subprocess.run(["gsettings", "set", SCHEMA, KEY, "true" if on else "false"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+last = None
+while True:
+    want = not external_keyboard()
+    if want != last:
+        set_key(want)
+        last = want
+    time.sleep(2)

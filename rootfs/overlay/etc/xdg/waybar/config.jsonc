@@ -1,0 +1,33 @@
+// The desktop's bars (docs/desktop.md): the top screen is DSI-2 and the bottom one DSI-1. Each has a launcher button and
+// the windows on its own screen; the bottom bar also has the Return to Gaming button.
+[
+  {
+    "name": "top",
+    "output": "DSI-2",
+    "layer": "top",
+    "position": "top",
+    "height": 40,
+    "modules-left": ["custom/apps", "wlr/taskbar"],
+    "modules-right": ["battery", "clock"],
+    "custom/apps": { "format": "Apps", "on-click": "pkill -x fuzzel || fuzzel", "tooltip": false },
+    "wlr/taskbar": { "format": "{title:.12}", "on-click": "activate", "on-click-middle": "close", "tooltip": false },
+    "battery": { "format": "{capacity}%", "states": { "warning": 20, "critical": 10 }, "tooltip": false },
+    "clock": { "format": "{:%H:%M}", "tooltip": false }
+  },
+  {
+    "name": "bottom",
+    "output": "DSI-1",
+    "layer": "top",
+    "position": "bottom",
+    "height": 40,
+    "modules-left": ["custom/apps", "custom/files", "custom/term", "custom/keys"],
+    "modules-center": ["wlr/taskbar"],
+    "modules-right": ["custom/gaming"],
+    "custom/apps": { "format": "Apps", "on-click": "pkill -x fuzzel || fuzzel", "tooltip": false },
+    "custom/files": { "format": "Files", "on-click": "pcmanfm-qt /home/steam", "tooltip": false },
+    "custom/term": { "format": "Term", "on-click": "foot", "tooltip": false },
+    "custom/keys": { "format": "Keys", "on-click": "/usr/lib/duodeck/desktop/osk-toggle", "tooltip": false },
+    "custom/gaming": { "format": "Gaming", "on-click": "/usr/lib/duodeck/steam-shims/steamos-session-select gamescope", "tooltip": false },
+    "wlr/taskbar": { "format": "{title:.10}", "on-click": "activate", "on-click-middle": "close", "tooltip": false }
+  }
+]

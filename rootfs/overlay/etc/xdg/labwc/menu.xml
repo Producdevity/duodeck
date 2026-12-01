@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<openbox_menu>
+  <menu id="root-menu">
+    <item label="Applications"><action name="Execute" command="fuzzel" /></item>
+    <item label="Files"><action name="Execute" command="pcmanfm-qt /home/steam" /></item>
+    <item label="Terminal"><action name="Execute" command="foot" /></item>
+    <item label="Keyboard"><action name="Execute" command="/usr/lib/duodeck/desktop/osk-toggle" /></item>
+    <separator />
+    <item label="Return to Gaming"><action name="Execute" command="/usr/lib/duodeck/steam-shims/steamos-session-select gamescope" /></item>
+    <item label="Reboot"><action name="Execute" command="systemctl reboot" /></item>
+    <item label="Power off"><action name="Execute" command="systemctl poweroff" /></item>
+  </menu>
+  <menu id="client-menu">
+    <item label="To top screen"><action name="MoveToOutput" output="DSI-2" /></item>
+    <item label="To bottom screen"><action name="MoveToOutput" output="DSI-1" /></item>
+    <item label="Maximize"><action name="ToggleMaximize" /></item>
+    <item label="Minimize"><action name="Iconify" /></item>
+    <item label="Close"><action name="Close" /></item>
+  </menu>
+</openbox_menu>
