@@ -68,8 +68,15 @@ written a minute after boot, shows why.
 
 ## Credits
 
-DuoDeck builds on [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (GPL-3.0) by xXJSONDeruloXx.
-Files taken from it keep their original notices. `duodeck-steam-ui-scale` is adapted from
+* [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (now MicroDeck) by
+  [xXJSONDeruloXx](https://github.com/xXJSONDeruloXx) (GPL-3.0), whose work showed that Valve's arm64 Steam client runs
+  on a cheap handheld and which DuoDeck starts from: the Steam session and installer (`duodeck-steam`, after
+  `run-steam.sh`; `duodeck-steam-install`, after `steam-install.sh`), the SteamOS helper stubs Steam's client mode
+  calls (`steam-shims`, `steamos-polkit-helpers`), the web helper launch changes (`steam-shims/taskset`), the virtual
+  Deck controller driver (`duodeck-pad`, after `sxx`) and the Wi-Fi reconnect retry (`duodeck-wifi-retry`, after
+  `mdeck-wifi-retry`). Each file taken from it names its origin in its header.
+
+`duodeck-steam-ui-scale` is adapted from
 [DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0). The kernel configuration, patches, device tree, panel driver
 and bootloader come from [ROCKNIX](https://github.com/ROCKNIX/distribution).
 Steam's performance overlay is drawn by [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT), built in
