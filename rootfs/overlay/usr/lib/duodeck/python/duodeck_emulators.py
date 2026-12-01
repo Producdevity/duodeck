@@ -1081,7 +1081,7 @@ def overview(refresh=False):
                 "installed": [public(b) for b in builds(emu)], "current": cur and cur["version"],
                 "current_version": cur and cur["upstream_version"], "previous": st["previous"].get(emu),
                 "builtin": public(builtin_build(emu)), "auto_update": bool(conf["auto_update"].get(emu)),
-                "experimental": bool(spec.get("experimental")), "updatable": bool(spec.get("sources")),
+                "updatable": bool(spec.get("sources")),
                 "optional": bool(spec.get("optional")), "has_settings": os.path.isdir(os.path.join(TEMPLATES, emu)),
                 "builds_from_source": any(s.get("format") in ("source", "source-git") or s["type"] == "git-tag"
                                           for s in spec.get("sources", [])),

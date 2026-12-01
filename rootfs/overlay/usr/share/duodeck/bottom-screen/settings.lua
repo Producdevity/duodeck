@@ -194,8 +194,6 @@ local function draw_emulator(S, r, y0)
   ui.card(r.x, y, r.w, r.h)
   local nf = ui.font(20, true)
   ui.text(ui.fit(nf, e.name, 300), r.x + 16, y + 10, 20, c.text, nil, nil, true)
-  local tagx = r.x + 16 + math.min(300, nf:getWidth(e.name)) + 10
-  if e.experimental then ui.text("Experimental", tagx, y + 15, 14, c.amber) end
   if not e.updatable then
     ui.text("In use  " .. in_use(e), r.x + 16, y + 44, 14, c.dim)
     ui.text("Updated with DuoDeck", r.x + r.w - 316, y + 44, 14, c.dim, "right", 300)

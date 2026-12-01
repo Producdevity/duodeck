@@ -151,7 +151,7 @@ def steam_state():
     with open(CFG + "/localconfig.vdf", "rb") as f:
         local = ps.local_collections(f.read())
     with open(CFG + "/cloudstorage/cloud-storage-namespace-1.json") as f:
-        names = {json.loads(e["value"])["id"]: json.loads(e["value"])["name"] for _, e in json.load(f)}
+        names = {json.loads(e["value"])["id"]: json.loads(e["value"])["name"] for _, e in json.load(f) if e.get("value")}
     collections = {names[cid]: c["added"] for cid, c in local.items()}
     return shortcuts, collections
 
@@ -261,6 +261,44 @@ def main():
     sh("/usr/local/bin/duodeck-emu", "play", ROMS + "/gba/Blind Jump.gba", user="steam",
        env={"DUODECK_GPU_CLOCK_DIR": clock})
     check(len(os.listdir(clock)) == 1, "melonDS asks for the highest GPU clock, RetroArch does not")
+
+    # Dolphin, once installed, is "Dolphin" and "Nintendo GameCube"; collections made under its old
+    # "(Experimental)" names are renamed, or removed when no games are in them
+    cloud = CFG + "/cloudstorage/cloud-storage-namespace-1.json"
+    with open(cloud) as f:
+        entries = json.load(f)
+    for cid, name in (("uc-oldgc", "Nintendo GameCube (Experimental)"), ("uc-oldwii", "Nintendo Wii (Experimental)")):
+        entries.append(["user-collections." + cid, {"key": "user-collections." + cid, "timestamp": 1,
+                                                    "value": json.dumps({"id": cid, "name": name, "added": [], "removed": []}),
+                                                    "version": "7"}])
+    with open(cloud, "w") as f:
+        json.dump(entries, f)
+    build = HOME + "/.local/share/duodeck/emulators/dolphin/2609b"
+    os.makedirs(build + "/app/bin", exist_ok=True)
+    with open(build + "/app/bin/dolphin-emu", "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(build + "/app/bin/dolphin-emu", 0o755)
+    with open(build + "/build.json", "w") as f:
+        json.dump({"version": "2609b", "upstream_version": "2609b", "name": "Dolphin 2609b"}, f)
+    write_rom("gc/Disc.iso", b"\0" * 512)
+    sh("chown", "-R", "steam:steam", HOME)
+    rc, out = sh("/usr/local/bin/duodeck-ports-sync", "--dry-run", user="steam")
+    check("rename collection Nintendo GameCube (Experimental)" in out and
+          "remove collection Nintendo Wii (Experimental)" in out, "old Dolphin collections are renamed or removed")
+    sh("/usr/local/bin/duodeck-ports-sync", user="steam")
+    shortcuts, collections = steam_state()
+    check("Dolphin" in shortcuts and "Dolphin (Experimental)" not in shortcuts, "Dolphin's shortcut has no suffix")
+    check("Nintendo GameCube" in collections and len(collections["Nintendo GameCube"]) == 1 and
+          not [n for n in collections if "Experimental" in n], "GameCube collection renamed, none left with the old name")
+    with open(cloud) as f:
+        stored = {k: e for k, e in json.load(f)}
+    check(stored["user-collections.uc-oldwii"].get("is_deleted") and stored["user-collections.uc-oldwii"].get("version") == "7",
+          "the empty old Wii collection is deleted")
+    with open(CFG + "/cloudstorage/cloud-storage-namespace-1.modified.json") as f:
+        check({"user-collections.uc-oldgc", "user-collections.uc-oldwii"} <= set(json.load(f)),
+              "the changes are marked as modified for Steam to upload")
+    rc, _ = sh("/usr/local/bin/duodeck-ports-sync", "--check", user="steam", ok=(0, 1))
+    check(rc == 0, "nothing left to sync after the rename")
 
     if os.path.isdir("/art"):
         for name, s in shortcuts.items():

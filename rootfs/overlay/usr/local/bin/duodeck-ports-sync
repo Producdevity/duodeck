@@ -31,6 +31,9 @@ PM_EXE = "/usr/local/bin/duodeck-portmaster"
 EMU_EXE = "/usr/local/bin/duodeck-emu"
 OWNED = (PORT_EXE, PM_EXE, EMU_EXE)
 PORTS_COLLECTION, EMULATORS_COLLECTION = "PortMaster", "Emulators"
+# Collections DuoDeck made under a name it no longer uses: renamed, or removed when the new name exists
+RENAMED_COLLECTIONS = {"Nintendo GameCube (Experimental)": "Nintendo GameCube",
+                       "Nintendo Wii (Experimental)": "Nintendo Wii"}
 LIB = "/usr/lib/duodeck/python"
 STEAM = Path.home() / ".local/share/Steam"
 DATA = Path.home() / ".local/share/duodeck"
@@ -142,8 +145,7 @@ def emulation_entries(E, create, with_covers):
         icon = spec.get("icon")
         if icon and not os.path.isabs(icon) and build.get("path"):
             icon = os.path.join(build["path"], icon)
-        title = spec["name"] + (" (Experimental)" if spec.get("experimental") else "")
-        out.append({"name": title, "exe": EMU_EXE, "args": "open " + emu, "start": str(Path.home()),
+        out.append({"name": spec["name"], "exe": EMU_EXE, "args": "open " + emu, "start": str(Path.home()),
                     "collection": EMULATORS_COLLECTION, "needs_art": True,
                     "fingerprint": "%d:%s" % (ART_VERSION, stamp(icon, E.CATALOG)),
                     "make_art": lambda spec=spec, icon=icon: art_module().emulator_art(
@@ -170,8 +172,7 @@ def emulation_entries(E, create, with_covers):
         cov = found.get(path) or {}
         cov_key = ",".join([cov.get("name") or ""] + [k for k in ("boxart", "title", "snap") if cov.get(k)])
         out.append({"name": name, "exe": EMU_EXE, "args": "play " + quote(path), "start": os.path.dirname(path),
-                    "collection": spec["full"] + (" (Experimental)" if catalog["emulators"][
-                        E.system_emulator(game["system"])].get("experimental") else ""),
+                    "collection": spec["full"],
                     "needs_art": True,
                     "fingerprint": "%d:%s:%s:%s" % (ART_VERSION, spec["color"], stamp(path), cov_key),
                     "make_art": lambda name=name, spec=spec, path=path, cov=cov: art_module().cover_art(
@@ -470,6 +471,35 @@ def create_cloud_collection(cfg, name, write):
     return cid
 
 
+def edit_cloud_collection(cfg, cid, write, name=None):
+    """Renames a collection in Steam's copy of its cloud storage, or with no name deletes it, as Steam's client does
+    while offline: the entry changes (a deleted one keeps only its key, time and server version) and its key is
+    listed in the namespace's modified keys, which Steam merges with the server's copy and uploads."""
+    storage = cfg / "cloudstorage"
+    path, modified = storage / "cloud-storage-namespace-1.json", storage / "cloud-storage-namespace-1.modified.json"
+    entries = json.loads(path.read_text())
+    key = "user-collections." + cid
+    stamp = max([int(time.time())] + [e.get("timestamp", 0) for _, e in entries])
+    for i, (k, entry) in enumerate(entries):
+        if k != key:
+            continue
+        if name is None:
+            entries[i][1] = {"key": key, "timestamp": stamp, "is_deleted": True, "version": entry.get("version")}
+        else:
+            entry["value"] = json.dumps(dict(json.loads(entry["value"]), name=name), separators=(",", ":"),
+                                        ensure_ascii=False)
+            entry["timestamp"] = stamp
+        break
+    else:
+        return
+    try:
+        keys = json.loads(modified.read_text())
+    except FileNotFoundError:
+        keys = []
+    write(path, json.dumps(entries, separators=(",", ":"), ensure_ascii=False).encode())
+    write(modified, json.dumps(keys + ([key] if key not in keys else []), separators=(",", ":")).encode())
+
+
 def writer(cfg):
     done = set()
 
@@ -559,6 +589,14 @@ def main():
     if local is None or None in cids.values():
         print("duodeck-ports-sync: Steam has not synced its collections here yet, leaving the collections for later")
         cids = {}
+    stale = {}
+    for old, new in RENAMED_COLLECTIONS.items():
+        old_id = cloud_collection(cfg, old) if cids else None
+        if old_id:
+            stale[old_id] = new if cids.get(new) == "" else None
+            if stale[old_id]:
+                cids[new] = old_id
+            changes.append("%s collection %s" % ("rename" if stale[old_id] else "remove", old))
     for name, cid in cids.items():
         if cid == "":
             changes.append("create collection %s with %d shortcuts" % (name, len(keep[name])))
@@ -592,6 +630,10 @@ def main():
     if data != raw:
         write(path, data)
     changed = False
+    for old_id, new in stale.items():
+        edit_cloud_collection(cfg, old_id, write, new)
+        if not new and collections.pop(old_id, None) is not None:
+            changed = True
     for name, cid in cids.items():
         if cid == "":
             cid = create_cloud_collection(cfg, name, write)

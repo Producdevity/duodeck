@@ -163,13 +163,12 @@
   },
   "dolphin": {
    "name": "Dolphin",
-   "tagline": "GameCube · Wii · Experimental",
-   "description": "Experimental: GameCube and Wii. Not installed by default; installing builds it from Dolphin's source on the device. Most 3D games run well below full speed on this GPU.",
+   "tagline": "GameCube · Wii",
+   "description": "GameCube and Wii. Optional: not installed by default; installing builds it from Dolphin's source on the device.",
    "icon": "share/icons/hicolor/256x256/apps/dolphin-emu.png",
    "color": "#1d3f6e",
    "exe": "bin/dolphin-emu",
    "process": ["dolphin-emu"],
-   "experimental": true,
    "optional": true,
    "smoke": {"libraries": ["bin/dolphin-emu"], "args": ["--version"]},
    "build": {

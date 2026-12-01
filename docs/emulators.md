@@ -1,7 +1,7 @@
 # Emulators
 
 DuoDeck ships RetroArch, DraStic, melonDS, PPSSPP and Azahar. GBA DS (Game Boy Advance on both screens) is an optional
-install, Dolphin (GameCube, Wii) an optional, experimental one.
+install, Dolphin (GameCube, Wii) an optional one.
 Each emulator and each game is an entry in Steam's library. Steam's controller layout works as it is; no emulator
 needs setup before the first game.
 
@@ -48,8 +48,6 @@ one; for the PlayStation it is optional. The readme of those folders names the f
 - Games the database does not know (most homebrew), and all games while offline, get artwork made on the device: the
   icon and title inside the game file where the format has them (DS, 3DS, PSP), otherwise a card with the title in
   the system's colour. Custom artwork set in Steam is kept.
-- Dolphin's entry is "Dolphin (Experimental)" and its game collections are "Nintendo GameCube (Experimental)" and
-  "Nintendo Wii (Experimental)".
 - Removing a game file removes its entry at the next Steam start.
 
 ## Dual screen
