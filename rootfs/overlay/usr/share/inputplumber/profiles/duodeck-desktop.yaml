@@ -1,0 +1,112 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
+# The RG DS's pad as a mouse and keyboard, for the desktop session (docs/desktop.md). Loaded by
+# /usr/lib/duodeck/desktop/controller together with the mouse and keyboard target devices.
+version: 1
+kind: DeviceProfile
+name: DuoDeck desktop
+description: Left stick moves the pointer, D-pad is the arrow keys, A is Enter, B is Escape, R2 and L2 click, R1 and L1 scroll
+
+mapping:
+  - name: Pointer
+    source_event:
+      gamepad:
+        axis:
+          name: LeftStick
+    target_events:
+      - mouse:
+          motion:
+            speed_pps: 600
+  - name: Left click
+    source_event:
+      gamepad:
+        trigger:
+          name: RightTrigger
+          deadzone: 0.2
+    target_events:
+      - mouse:
+          button: Left
+  - name: Right click
+    source_event:
+      gamepad:
+        trigger:
+          name: LeftTrigger
+          deadzone: 0.2
+    target_events:
+      - mouse:
+          button: Right
+  - name: Scroll up
+    source_event:
+      gamepad:
+        button: RightBumper
+    target_events:
+      - mouse:
+          wheel:
+            direction: up
+  - name: Scroll down
+    source_event:
+      gamepad:
+        button: LeftBumper
+    target_events:
+      - mouse:
+          wheel:
+            direction: down
+  - name: Up
+    source_event:
+      gamepad:
+        button: DPadUp
+    target_events:
+      - keyboard: KeyUp
+  - name: Down
+    source_event:
+      gamepad:
+        button: DPadDown
+    target_events:
+      - keyboard: KeyDown
+  - name: Left
+    source_event:
+      gamepad:
+        button: DPadLeft
+    target_events:
+      - keyboard: KeyLeft
+  - name: Right
+    source_event:
+      gamepad:
+        button: DPadRight
+    target_events:
+      - keyboard: KeyRight
+  - name: Enter
+    source_event:
+      gamepad:
+        button: South
+    target_events:
+      - keyboard: KeyEnter
+  - name: Escape
+    source_event:
+      gamepad:
+        button: East
+    target_events:
+      - keyboard: KeyEsc
+  - name: Backspace
+    source_event:
+      gamepad:
+        button: North
+    target_events:
+      - keyboard: KeyBackspace
+  - name: Tab
+    source_event:
+      gamepad:
+        button: West
+    target_events:
+      - keyboard: KeyTab
+  - name: Launcher
+    source_event:
+      gamepad:
+        button: Guide
+    target_events:
+      - keyboard: KeyF12
+  - name: Launcher (Start)
+    source_event:
+      gamepad:
+        button: Start
+    target_events:
+      - keyboard: KeyF12
