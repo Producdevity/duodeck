@@ -28,6 +28,12 @@ with Valve's Proton. With a DuoDeck tool it steps aside and the components decid
 The first start through a new tool takes longer: Proton links the game's prefix to the copy's files once. TIS-100
 showed its window after 115-120 s the first time and after 45 s the next time (105 s with Valve's Proton).
 
+A game's component choices are part of its [profile](profiles.md): `set <appid> <kind> <version>` writes them there, and
+for a game that has a profile they now also apply when Steam runs the game with Valve's Proton, not only with a
+DuoDeck tool (the hook in `user_settings.py` starts Proton again from a copy of its folder, as for the Direct3D split).
+The global choice still applies only through DuoDeck's tools. The tool list also holds `duodeck-linux-scout` for
+Linux games on Steam's runtime; it has no components, only the profile.
+
 Steam reads its tool list when it starts. After an install that adds a tool, `steam_restart_needed` is `true` and
 the new tool shows up after Steam restarts. Per-game choices made with `set` need no restart.
 
@@ -42,7 +48,8 @@ duodeck-components config auto_update.dxvk on     # a daily timer installs new r
 ```
 
 The command runs as `steam` (root is switched to `steam`). A game's last start through a DuoDeck tool is recorded in
-`launches/<appid>.json`: which components it got, the Proton folder, and the environment that was set.
+`launches/<appid>.json`: which components it got, the Proton folder, and the environment that was set, each value with
+where it came from (the profile layers are in [Game profiles](profiles.md#the-launch-record)).
 
 ## What is offered on the RG DS
 

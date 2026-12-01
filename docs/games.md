@@ -279,7 +279,7 @@ Games from the library that had never been played, installed and started. "Slowe
 | Into the Breach | Linux x86-64 (OpenGL), FEX through DuoDeck's x86 handler | Menu 59.1-59.3 fps (draws at 1280x720, its smallest size); GPU 37 % | As installed |
 | TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Play needs the on-screen keyboard (Steam + X). 3.6-4.1 fps with WineD3D (its command thread at 72-83 % of a core), 54.0-58.3 fps with Sarek | `duodeck-sarek %command%` |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Gamepad works. 44.3-45.7 fps at the title, 36.4 fps in the first area; main thread 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title |
-| Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The launch option there |
+| Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The shipped profile, no launch options |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | The gamepad does not move the main menu, touch does. Menu 41.2 fps; 11.4 fps on the opening tram ride before pass-through | Pass-through, on by default: menu 49.2 against 43.9 fps |
 | Portal | Linux 32-bit (Source 2007), FEX | Slow where portals are open. [Portal](#portal-source) | The launch option there |
 | Mindustry | Linux (Java 25) on arm64 Java | Gamepad works. 55.2-59.3 fps in Ground Zero | `duodeck-java %command%` |
@@ -318,6 +318,24 @@ STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/du
 With the launch option the worker thread (`hl_linux:gl0`) uses 41-47 % of a core and the main thread 52-58 %. Without it
 the game draws through its own 32-bit x86 Mesa under FEX, so the GPU driver runs as translated code and the GPU (32-43 %
 busy) is not the limit.
+
+The same settings now ship as a profile ([Game profiles](profiles.md), `profiles/70.json`), so the game needs no launch
+options. Its Steam tool is `duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own and sets
+the variables, plus a FEX app config with `Multiblock` and the pass-through, for the game. Checked on 2026-12-01 with
+the tram ride, alternating A (profile, launch options only `%command% -game hlbench`) and B (the launch option above on
+Steam's tool), the first window being the loading pause:
+
+| Run | fps in the three windows | Slowest 5 % |
+|---|---|---|
+| A | 33.3, 40.6, 40.5 | 47, 34, 32 ms |
+| B | 44.0, 36.2, 43.8 | 44, 45, 31 ms |
+| B | 28.8, 38.2, 43.3 | 56, 38, 29 ms |
+| A | 34.5, 45.6, 47.7 | 49, 33, 27 ms |
+
+Both routes are inside the 36.6-42.9 fps above (A averages 40.4, B 39.1 over the six windows). With A the FEX processes
+had `FEX_APP_CONFIG` (the file with `Multiblock` and the pass-through), `FEX_THUNKHOSTLIBS`, `FEX_TSOENABLED=0` and
+`mesa_glthread=true`, and every file in `valve/SAVE` and the
+`valve/*.cfg` files had the same checksums and times afterwards.
 
 Not worth trying: the Windows version under Proton 11.0 ARM64 (14.3 fps in the first window; Steam's install script after
 each switch of tool took 3 to 20+ minutes); `FEX_X87REDUCEDPRECISION=1` (no change); the game's software renderer `-soft`
@@ -389,6 +407,34 @@ fps).
 In the game the first Start press after the map loads does nothing and the next opens the game menu; the D-pad and A work
 in it and in the main menu. Touch starts a new game. Save and Load work (a save is `half-life-NNN.sav`; the console prints
 `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"`, which does not stop the load). Audio plays.
+
+As a profile. The same recipe ships as `profiles/400.json` (the FEX settings, the arguments after `hl2.sh`, and
+`duodeck.cfg` placed in `portal/cfg`), on `duodeck-linux-scout`; the launch options then hold nothing but what a test
+needs. Checked on 2026-12-01 in the opening cell, A (profile, launch options `pwrap.sh %command% -condebug +map
+testchmb_a_00`) and B (the launch option above) alternating, the windows being cell closed and portals open twice:
+
+| Run | fps in the three windows | Slowest 5 % |
+|---|---|---|
+| A | 45.2, 12.7, 12.5 | 33, 110, 107 ms |
+| B | 39.6, 11.1, 11.5 | 35, 136, 117 ms |
+| B | 41.8, 11.3, 11.2 | 34, 114, 126 ms |
+| A | 36.6, 11.5, 11.4 | 46, 128, 122 ms |
+
+The two routes are the same to within the run-to-run spread (about 2 fps cell closed, about 1 fps open). The
+`duodeck.cfg` the profile found was identical to the one already there and was left as it was (`unchanged`), the
+console log shows `DUODECK_CFG_APPLIED`, the game's command line carried the cvars ("ignoring `mat_forceaniso` due to
+command line override"), and `portal/save` (24 files in the guard) and the cloud copy of `config.cfg` were identical
+afterwards.
+
+Menus, gamepad, saves (2026-12-01, the shipped route, run from `portalbench/` so the account's `portal/save` was not
+written). Touch on "New game" and "Start new game" starts `testchmb_a_00`. The D-pad and A move and press in the
+main menu. In the game the first Start press after the map loads did nothing and the next one opened the game menu
+(Resume, Save, Load, New game, ...); D-pad and A moved through it. Save Game, with the new-save row tapped and then
+Save, wrote `half-life-011.sav` and its thumbnail (Portal's saves are named `half-life-NNN`; the number follows the
+files already in `portal/save`), and Load Game with that row brought the map back at the saved view in 25 s. The
+console printed `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"` after the save, which did
+not stop the load. Audio: a `Portal` stream plays to the speaker sink, not corked, at 100 %. The `gl` worker
+thread is present and Mesa 26.3.1-3.2 is the library mapped. The portal view in this session: 12.8 fps.
 
 Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
 `portal/gameinfo.txt` with `game+game_write portal` changed to `game portal`, so the game reads `portal/` and writes saves,
