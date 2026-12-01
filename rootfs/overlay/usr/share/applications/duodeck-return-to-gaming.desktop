@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Return to Gaming
+Comment=Close the desktop and start Steam
+Exec=/usr/lib/duodeck/steam-shims/steamos-session-select gamescope
+Icon=system-log-out
+Terminal=false
+Categories=System;

@@ -1,0 +1,18 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The desktop session: labwc on both screens. Run by duodeck-desktop@labwc.service as the steam user.
+# Configuration is in /etc/xdg/labwc and /etc/xdg/waybar; a file of the same name in ~/.config/labwc wins.
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+export XDG_SESSION_DESKTOP=labwc XDG_CURRENT_DESKTOP=labwc:wlroots
+# Steam's own environment must not leak in when the desktop was started from Steam's shim.
+unset LD_LIBRARY_PATH LD_PRELOAD
+stopping=
+# PAM puts this script and labwc in the session's scope, so systemd signals only this script.
+trap 'stopping=1; kill -TERM "$pid" 2>/dev/null' TERM INT
+labwc &
+pid=$!
+wait "$pid"
+wait "$pid"
+# labwc ended by itself (a crash or Exit in its menu) rather than because the unit was stopped: go back to Steam.
+[ -n "$stopping" ] || systemctl --no-block start steam-session.service
+exit 0

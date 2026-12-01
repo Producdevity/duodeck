@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ExecCondition of steam-session.service (root). The boot always goes to Steam, as on SteamOS, unless BOOT_SESSION=desktop
+# in /etc/duodeck/session.conf. Only the first start since boot is looked at: Steam restarting itself, or the desktop's
+# "Return to Gaming", is not a boot.
+marker=/run/duodeck-boot-session
+[ -e "$marker" ] && exit 0
+: >"$marker"
+BOOT_SESSION=
+. /etc/duodeck/session.conf
+[ "$BOOT_SESSION" = desktop ] || exit 0
+# Exit status 1 skips Steam's start without failing it. The desktop starts a moment later: starting it now would stop
+# steam-session.service, which is still in this check, and leave it failed.
+systemd-run --quiet --no-block --on-active=3 systemctl start duodeck-desktop@labwc.service
+exit 1

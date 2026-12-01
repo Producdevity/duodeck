@@ -2,5 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Adapted from SteamOSXX overlay/usr/local/bin/steamos-session-select by xXJSONDeruloXx.
 # Interface from ChimeraOS gamescope-session-steam (MIT).
-# There is only the Steam session, so switching sessions restarts it: Steam exits and systemd starts the session again.
-"$HOME/.local/share/Steam/steamrtarm64/steam" -shutdown >/dev/null 2>&1 || true
+# Steam's "Switch to Desktop" calls this with plasma (or plasma-persistent, desktop), the desktop's "Return to Gaming"
+# with gamescope. There are two sessions, each a system unit that conflicts with the other, so starting one stops the
+# other (docs/desktop.md). The steam user may start these two units through /etc/polkit-1/rules.d/50-duodeck-session.rules.
+start() { env -u LD_LIBRARY_PATH -u LD_PRELOAD systemctl --no-block start "$1"; }
+logger -t steamos-session-select -- "${1:-gamescope}" 2>/dev/null
+case ${1:-gamescope} in
+  gamescope*)
+    if systemctl is-active --quiet duodeck-desktop@labwc.service; then
+      start steam-session.service
+      exit
+    fi
+    # Steam is running: Steam exits and systemd starts the session again.
+    "$HOME/.local/share/Steam/steamrtarm64/steam" -shutdown >/dev/null 2>&1 || true
+    ;;
+  *)
+    start duodeck-desktop@labwc.service
+    ;;
+esac

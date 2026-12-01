@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# controller desktop|gaming  (root, run by duodeck-desktop@.service)
+# InputPlumber presents the RG DS's buttons and sticks to Steam as a Steam Deck controller (mouse, keyboard and hidraw,
+# no evdev gamepad). Without Steam nothing reads that, so while the desktop runs the pad is a mouse and a keyboard
+# (/usr/share/inputplumber/profiles/duodeck-desktop.yaml); gaming mode gets the Steam Deck controller back. A failure
+# here is logged and never stops the session.
+ip=org.shadowblip.InputPlumber
+state=/run/duodeck-desktop-controller
+dev=$(busctl --system tree --list "$ip" 2>/dev/null | grep -m1 '^/org/shadowblip/InputPlumber/CompositeDevice[0-9]*$')
+call() { busctl --system call "$ip" "$dev" org.shadowblip.Input.CompositeDevice "$@" >/dev/null; }
+case $1 in
+  desktop)
+    [ -n "$dev" ] || { echo "controller: InputPlumber has no composite device" >&2; exit 0; }
+    call SetTargetDevices as 2 mouse keyboard &&
+      call LoadProfilePath s /usr/share/inputplumber/profiles/duodeck-desktop.yaml &&
+      : >"$state" || echo "controller: could not switch the pad to mouse and keyboard" >&2
+    ;;
+  gaming)
+    [ -e "$state" ] || exit 0
+    rm -f "$state"
+    # Restarting InputPlumber brings back exactly the state it has at boot: the Steam Deck target and the default profile.
+    # The desktop unit is After= inputplumber, so a blocking restart from its own ExecStopPost waits for the stop to finish.
+    systemctl --no-block restart inputplumber.service || echo "controller: InputPlumber did not restart" >&2
+    ;;
+esac
+exit 0

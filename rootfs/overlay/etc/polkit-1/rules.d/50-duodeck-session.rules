@@ -1,0 +1,9 @@
+// The steam user switches between the Steam session and the desktop (docs/desktop.md): Steam's "Switch to Desktop"
+// and the desktop's "Return to Gaming" start one of these two units, and systemd stops the other.
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "steam" &&
+      action.lookup("verb") == "start" &&
+      (action.lookup("unit") == "duodeck-desktop@labwc.service" || action.lookup("unit") == "steam-session.service")) {
+    return polkit.Result.YES;
+  }
+});
