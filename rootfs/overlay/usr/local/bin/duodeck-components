@@ -1243,7 +1243,7 @@ def apply_profile(appid, route, argv, log, hook):
     """Applies the game's profile to this launch: environment (a launch option's value stays), arguments, files.
     Returns (arguments to start with, the resolved plan or None). Everything it did goes into log."""
     P = profiles()
-    record = {"disabled": False, "layers": []}
+    record = {"disabled": False, "device": P.device_identity()["device"], "layers": []}
     log.update(hook=hook, route=route, ids=ids_of_launch(), profile=record)
     if os.environ.get("DUODECK_PROFILE_APPLIED"):
         record["skipped"] = "already applied by an earlier hook of this launch"
@@ -1682,7 +1682,7 @@ def set_game_component(appid, kind, version):
         comps = user.setdefault("components", {})
         if version in ("default", ""):
             comps.pop(kind, None)
-            shipped = (P.file_layer(P.shipped_path(appid), "shipped") or {}).get("data") or {}
+            shipped = P.shipped_data(appid)
             if kind in (shipped.get("components") or {}):
                 comps[kind] = None
         else:
@@ -1726,8 +1726,7 @@ def user_edit(appid, change):
     with select_lock():
         user = json.loads(json.dumps(P.user_layer(appid)))
         change(user)
-        shipped = (P.file_layer(P.shipped_path(appid), "shipped") or {}).get("data") or {"schema": P.SCHEMA}
-        merged = P.merge(shipped, user)
+        merged = P.merge(P.shipped_data(appid), user)
         merged.update(schema=P.SCHEMA, appid=int(appid))
         errors, warnings = P.check(merged)
         if errors:

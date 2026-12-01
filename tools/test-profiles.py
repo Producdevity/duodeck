@@ -356,5 +356,51 @@ check(rec["route"] == "proton" and rec["hook"] == "user_settings" and any("gl_th
 for k in ("SteamAppId", "STEAM_COMPAT_DATA_PATH", "FEX_TSOENABLED", "DUODECK_TEST_VAR", "DUODECK_PROFILE_APPLIED"):
     os.environ.pop(k, None)
 
+os.environ.update(DUODECK_DEVICE="fake-device", DUODECK_SOC="fake-soc")
+env.update(DUODECK_DEVICE="fake-device", DUODECK_SOC="fake-soc")
+for scope in ("", "fake-soc", "fake-device"):
+    os.makedirs(os.path.join(shipped, scope, "files", "600"))
+write(os.path.join(shipped, "600.json"), {"schema": 1, "appid": 600, "name": "L", "revision": 1,
+                                          "route": {"kind": "proton"}, "fex": {"tso": False, "multiblock": True},
+                                          "args": {"exe": "g.exe", "add": ["-a", "-b"]},
+                                          "files": [{"path": "cfg/x.cfg", "source": "600/x.cfg"}]})
+write(os.path.join(shipped, "fake-soc", "600.json"), {"fex": {"tso": True, "glthread": True}, "env": {"V": "soc"}})
+write(os.path.join(shipped, "fake-device", "600.json"), {"revision": 2, "fex": {"glthread": None}, "env": {"V": "device"},
+                                                         "args": {"add": ["-c"]}})
+write(os.path.join(shipped, "fake-soc", "700.json"), {"schema": 1, "appid": 700, "route": {"kind": "proton"}})
+for scope, text in (("", b"common"), ("fake-soc", b"soc")):
+    with open(os.path.join(shipped, scope, "files/600/x.cfg"), "wb") as f:
+        f.write(text)
+loaded = P.load(600)
+prof = loaded["profile"]
+check([(l["from"], l.get("scope")) for l in loaded["layers"]] ==
+      [("shipped", "common"), ("shipped", "soc"), ("shipped", "device")], "layers: common, soc, device, all from shipped")
+check(prof["fex"] == {"tso": True, "multiblock": True} and prof["env"]["V"] == "device" and prof["revision"] == 2,
+      "layers: each one overrides the one below, null removes a key")
+check(prof["args"] == {"exe": "g.exe", "add": ["-c"]}, "layers: a list is replaced, not appended")
+check(P.profiled_appids() == ["400", "500", "600", "700"], "profiled app IDs take the union of the layer folders")
+with open(P.source_file("600/x.cfg"), "rb") as f:
+    check(f.read() == b"soc", "file source: the soc folder wins over common")
+with open(os.path.join(shipped, "fake-device/files/600/x.cfg"), "wb") as f:
+    f.write(b"device")
+with open(P.source_file("600/x.cfg"), "rb") as f:
+    check(f.read() == b"device", "file source: the device folder wins over soc")
+check(P.shipped_data(600)["fex"] == prof["fex"] and P.shipped_data(999) == {}, "shipped_data is the merged shipped layers")
+rc, out = dc("profile", "set", "600", "fex.tso", "off")
+saved = json.load(open(os.path.join(user, "600.json")))
+check(rc == 0 and saved["base_revision"] == 2 and saved["fex"] == {"tso": False} and "env" not in saved,
+      "profile set keeps only the difference from the merged shipped data")
+rc, out = dc("profile", "unset", "600", "fex.tso")
+check(not os.path.exists(os.path.join(user, "600.json")), "profile unset of the last override leaves no user file")
+rc, out = dc("profile", "show", "600")
+check(out["effective"]["env.V"] == {"value": "device", "from": "shipped"}, "profile show: a device value counts as shipped")
+P.render(600)
+check(open(os.path.join(user, ".rendered/600.env")).read().startswith("device fake-device\n"),
+      "the rendered file records the device")
+for k in ("DUODECK_DEVICE", "DUODECK_SOC"):
+    os.environ.pop(k, None)
+    env.pop(k, None)
+check(P.load(600)["profile"]["fex"] == {"tso": False, "multiblock": True}, "no device identity: the common layer only")
+
 print("\n%d failed" % len(failures) if failures else "\nall passed")
 sys.exit(1 if failures else 0)

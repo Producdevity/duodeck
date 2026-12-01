@@ -10,7 +10,7 @@ A profile never touches saves, and Steam's launch options still win over it.
 
 | What | Path |
 |---|---|
-| Shipped by DuoDeck (replaced by image updates) | `/usr/share/duodeck/profiles/<appid>.json`, files in `profiles/files/` |
+| Shipped by DuoDeck (replaced by image updates) | `/usr/share/duodeck/profiles/<appid>.json`, files in `profiles/files/`; refinements for a SoC or a device in `profiles/<soc>/` and `profiles/<device>/`, same layout |
 | Yours (kept across updates) | `~/.local/share/duodeck/profiles/<appid>.json`; it holds only the keys you changed, `null` removes a shipped key |
 | Last launch of each game | `~/.local/share/duodeck/components/launches/<appid>.json`; the last 20 are in `<appid>.history.jsonl` |
 
@@ -38,7 +38,12 @@ the end of the command when absent), so the game's own and Steam's arguments com
 
 ## Which value wins
 
-Lowest first: `session.conf`, the shipped profile, your override, Steam's launch options. A profile variable goes in
+Lowest first: `session.conf`, the shipped profile (common, then the SoC's, then the device's; a missing one is
+skipped), your override, Steam's launch options. The SoC and device come from `/etc/duodeck/device` (`DEVICE=`,
+`SOC=`, written by the image build from `devices/<name>/device.conf`); `DUODECK_DEVICE` and `DUODECK_SOC` override it
+in tests. Layers merge key by key, `null` removes a key, and a list is replaced: a device file that changes `args.add`
+or `files` must restate the whole list. A device's `files` sources are looked up in its own folder, then the SoC's,
+then the common one. A profile variable goes in
 when the variable is unset or still holds the `session.conf` value. Otherwise a launch option set it, its value
 stays and the launch record says so (`"from": "launch_options"`, with the profile's value). A launch option that sets
 the FEX settings (`STEAM_COMPAT_FEX_CONFIG`, `FEX_APP_CONFIG`) keeps FEX's side of the profile out of the way.
@@ -109,7 +114,7 @@ reported.
 
 ## The launch record
 
-`launches/<appid>.json`: time, hook, route, the IDs Steam gave the launch, the profile layers (with their sha256),
+`launches/<appid>.json`: time, hook, route, the IDs Steam gave the launch, the device, the profile layers (with their scope and sha256),
 each variable with where it came from, the arguments added, the files, the FEX app config, warnings and errors. The
 native hook writes `launches/<appid>.native.log` instead. `status` shows the last launch and flags a game whose
 Steam tool is not the profile's.

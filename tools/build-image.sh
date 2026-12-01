@@ -58,6 +58,8 @@ printf '[Partition]\nType=root-arm64\nSizeMaxBytes=%sG\n' $ROOT_GIB > $work/root
 printf '[Partition]\nType=home\nLabel=duodeck-home\nFormat=ext4\nSizeMinBytes=1G\n' > $work/root/etc/repart.d/60-home.conf
 echo 'd /home/steam 0700 steam steam -' > $work/root/usr/lib/tmpfiles.d/duodeck-home.conf
 echo "$DUODECK_VERSION" > $work/root/etc/duodeck-release
+install -d $work/root/etc/duodeck
+printf 'DEVICE=%s\nSOC=%s\n' "$DEVICE" "$SOC" > $work/root/etc/duodeck/device
 install -d -m 700 $work/root/root/.ssh
 if [ -n "$SSH_PUBKEY" ]; then
   printf '%s\n' "$SSH_PUBKEY" > $work/root/root/.ssh/authorized_keys

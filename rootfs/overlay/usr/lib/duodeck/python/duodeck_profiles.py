@@ -4,7 +4,8 @@
 """Per-game profiles for DuoDeck: load, merge, check and render them, and place a profile's files.
 
 A profile is a JSON file per Steam app: shipped in /usr/share/duodeck/profiles/<appid>.json, with the user's changes
-in ~/.local/share/duodeck/profiles/<appid>.json (only the keys the user changed; null removes a shipped key).
+in ~/.local/share/duodeck/profiles/<appid>.json (only the keys the user changed; null removes a shipped key). Shipped
+profiles can be refined per SoC and per device: <shipped>/<soc>/<appid>.json and <shipped>/<device>/<appid>.json.
 duodeck-components (the profile commands) and the three launch hooks (Proton's user_settings.py, fex-binfmt and
 `duodeck-components launch-linux`) use this module. docs/profiles.md."""
 import fnmatch
@@ -20,6 +21,7 @@ SHIPPED_DIR = os.environ.get("DUODECK_PROFILES_SHIPPED", "/usr/share/duodeck/pro
 USER_DIR = os.environ.get("DUODECK_PROFILES_DIR", os.path.join(HOME, ".local/share/duodeck/profiles"))
 LAUNCH_DIR = os.environ.get("DUODECK_LAUNCHES_DIR", os.path.join(HOME, ".local/share/duodeck/components/launches"))
 SESSION_CONF = os.environ.get("DUODECK_SESSION_CONF", "/etc/duodeck/session.conf")
+DEVICE_FILE = os.environ.get("DUODECK_DEVICE_FILE", "/etc/duodeck/device")
 STEAM = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(HOME, ".local/share/Steam")
 HISTORY = 20
 KINDS = ("proton", "linux-runtime", "native")
@@ -117,6 +119,25 @@ def session_conf(path=None):
 
 # ---------------------------------------------------------------- layers
 
+def device_identity():
+    """{"device", "soc"} of this image (/etc/duodeck/device); DUODECK_DEVICE and DUODECK_SOC override it."""
+    found = session_conf(DEVICE_FILE)
+    return {"device": os.environ.get("DUODECK_DEVICE") or found.get("DEVICE", ""),
+            "soc": os.environ.get("DUODECK_SOC") or found.get("SOC", "")}
+
+
+def layer_dirs(shipped_dir=None):
+    """[(scope, folder)] of the shipped layers, lowest first. A name that is not a plain folder name is skipped."""
+    base = host_path(shipped_dir or SHIPPED_DIR)
+    ident = device_identity()
+    out = [("common", base)]
+    for scope in ("soc", "device"):
+        name = ident[scope]
+        if name and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) and name != "files":
+            out.append((scope, os.path.join(base, name)))
+    return out
+
+
 def shipped_path(appid, shipped_dir=None):
     return os.path.join(host_path(shipped_dir or SHIPPED_DIR), "%s.json" % appid)
 
@@ -156,20 +177,38 @@ def file_layer(path, kind):
     return {"from": kind, "revision": data.get("revision"), "sha256": sha256_bytes(raw), "data": data}
 
 
+def shipped_layers(appid, shipped_dir=None):
+    """The shipped files of an app that exist, lowest first, each with "scope" common, soc or device."""
+    out = []
+    for scope, folder in layer_dirs(shipped_dir):
+        layer = file_layer(os.path.join(folder, "%s.json" % appid), "shipped")
+        if layer is not None:
+            out.append(dict(layer, scope=scope))
+    return out
+
+
+def shipped_data(appid, shipped_dir=None):
+    """The merged data of the shipped layers; {} when there is none."""
+    merged = {}
+    for layer in shipped_layers(appid, shipped_dir):
+        if layer["data"] is not None:
+            merged = merge(merged, layer["data"])
+    return merged
+
+
 def load(appid, shipped_dir=None, user_dir=None):
     """The profile of an app: {"appid", "layers", "profile" (merged), "disabled", "errors"}.
-    profile is None when neither layer exists."""
+    profile is None when no layer exists."""
     appid = str(appid)
     if not valid_appid(appid):
         raise ProfileError("bad_appid", "%r is not a Steam app ID" % appid)
-    layers, errors = [], []
-    for kind, path in (("shipped", shipped_path(appid, shipped_dir)), ("user", user_path(appid, user_dir))):
-        layer = file_layer(path, kind)
-        if layer is None:
-            continue
+    layers, errors = shipped_layers(appid, shipped_dir), []
+    user = file_layer(user_path(appid, user_dir), "user")
+    if user is not None:
+        layers.append(user)
+    for layer in layers:
         if layer["data"] is None:
-            errors.append("%s profile %s" % (kind, layer["error"]))
-        layers.append(layer)
+            errors.append("%s profile %s" % (" ".join(filter(None, (layer["from"], layer.get("scope")))), layer["error"]))
     usable = [layer for layer in layers if layer["data"] is not None]
     if not usable:
         return {"appid": appid, "layers": layers, "profile": None, "disabled": False, "errors": errors}
@@ -186,6 +225,8 @@ def layer_summary(layers):
     out = []
     for layer in layers:
         item = {"from": layer["from"], "sha256": layer["sha256"]}
+        if layer.get("scope"):
+            item["scope"] = layer["scope"]
         if layer.get("revision") is not None:
             item["revision"] = layer["revision"]
         out.append(item)
@@ -198,7 +239,7 @@ def user_layer(appid, user_dir=None):
 
 def profiled_appids(shipped_dir=None, user_dir=None):
     ids = set()
-    for folder in (host_path(shipped_dir or SHIPPED_DIR), user_dir or USER_DIR):
+    for folder in [f for _, f in layer_dirs(shipped_dir)] + [user_dir or USER_DIR]:
         try:
             names = os.listdir(folder)
         except OSError:
@@ -242,7 +283,7 @@ def save_user(appid, data, shipped_dir=None, user_dir=None):
         except OSError:
             pass
         return None
-    shipped = (file_layer(shipped_path(appid, shipped_dir), "shipped") or {}).get("data") or {}
+    shipped = shipped_data(appid, shipped_dir)
     head = {"schema": SCHEMA, "appid": int(appid)}
     if shipped.get("revision") is not None:
         head["base_revision"] = shipped["revision"]
@@ -529,8 +570,10 @@ def save_placed_db(db):
 
 
 def source_file(source):
-    """A profile file's contents: the user's profiles/files first, then the shipped ones."""
-    for base in (os.path.join(USER_DIR, "files"), os.path.join(host_path(SHIPPED_DIR), "files")):
+    """A profile file's contents: the user's profiles/files first, then the shipped ones, device before SoC."""
+    bases = [os.path.join(USER_DIR, "files")]
+    bases += [os.path.join(folder, "files") for _, folder in reversed(layer_dirs())]
+    for base in bases:
         path = os.path.join(base, source)
         if os.path.isfile(path) and not os.path.islink(path):
             return path
@@ -653,7 +696,8 @@ def render(appid, environ=None, shipped_dir=None, user_dir=None):
         return None
     session = session_conf()
     plan = resolve(profile, "native", environ or {}, session, user_layer(appid, user_dir))
-    lines = []
+    ident = device_identity()
+    lines = ["device %s" % ident["device"]] if ident["device"] else []
     for name, item in plan["env"].items():
         if name in session:
             lines.append("session %s %s" % (name, session[name]))
@@ -668,7 +712,7 @@ def render(appid, environ=None, shipped_dir=None, user_dir=None):
     with open(base + ".env.tmp", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + ("\n" if lines else ""))
     os.replace(base + ".env.tmp", base + ".env")
-    write_json(base + ".json", {"profile": profile, "layers": layer_summary(loaded["layers"])})
+    write_json(base + ".json", {"profile": profile, "device": ident["device"], "layers": layer_summary(loaded["layers"])})
     return base + ".env"
 
 

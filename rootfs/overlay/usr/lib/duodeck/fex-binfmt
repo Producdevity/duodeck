@@ -42,10 +42,9 @@ if [ -d "$scout" ]; then
   [ -d "$legacy" ] && export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$legacy/x86_64:$legacy/i386"
 fi
 
-# The game's profile (docs/profiles.md), rendered by duodeck-components into one small file per app: lines of
-# "set NAME VALUE" (preceded by "session NAME VALUE" when session.conf sets it too), "resolution WxH", "exe NAME" and
-# "arg WORD". A
-# variable set by a launch option wins; one that only holds session.conf's value gives way to the profile.
+# The game's profile (docs/profiles.md), rendered per app into lines "set NAME VALUE" (after "session NAME VALUE" when
+# session.conf sets it too), "resolution WxH", "exe NAME", "arg WORD" and "device NAME". A variable set by a launch
+# option wins; one that only holds session.conf's value gives way to the profile.
 # DUODECK_PROFILE=0 as a launch option and DUODECK_PROFILES=0 in session.conf switch it off.
 resolution=
 appid=${SteamAppId:-${STEAM_COMPAT_APP_ID:-${SteamGameId:-}}}
@@ -72,6 +71,7 @@ if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:
         pn= pv=
         ;;
       exe) exe=$name ;;
+      device) echo "device $name" >>"$note" 2>/dev/null ;;
       resolution) resolution=$name ;;
       arg) [ -n "$extra" ] && printf '%s\n' "${name}${value:+ $value}" >>"$extra" ;;
     esac
