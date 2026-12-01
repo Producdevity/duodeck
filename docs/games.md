@@ -167,6 +167,30 @@ Limits of the handler:
   named so that FEX does not hand them to the kernel.
 - Forcing Steam Linux Runtime 1.0 under Compatibility is still an option for a game that fails this way.
 
+The handler also turns on FEX's OpenGL pass-through: the game's OpenGL calls go to the handheld's own Mesa, which
+runs natively, instead of the game's x86 Mesa, which runs as translated code. With the driver native, Mesa's GL
+worker thread (`mesa_glthread`) can take the driver's work off the game's thread, and the handler turns that on too
+(DuoDeck's Mesa needs a patch for it, `packages/mesa`). `DUODECK_FEX_GL=0 %command%` turns both off,
+`DUODECK_FEX_GLTHREAD=0 %command%` only the worker thread. The files are in `/usr/lib/duodeck/fex/`:
+
+- `ThunksDB.json`: Steam's FEX tool names the x86 GL library only in `/usr/lib`, where the x86 system keeps the 64-bit
+  one; 32-bit games load it from `/usr/lib32` and never matched. This one names both.
+- `HostThunks/libGL-host.so` (`rootfs/src/fex-gl-host.c`) sits in front of the FEX tool's own host library. A game
+  that first asks for a GL version the GPU lacks (Half-Life asks for 4.2, Panfrost has 3.1) gets `GLXBadFBConfig`
+  on the host's X connection, which the game's own error handler never sees, so Xlib ended the game. The wrapper
+  catches that error and returns no context, as the game's own driver does, and the game asks for a lower version.
+
+Measured with this (TSO off in all, 640x480):
+
+| Game | Without | Pass-through | Pass-through and GL worker thread |
+|---|---|---|---|
+| Half-Life, opening tram ride | 29.8 fps | 33.9 fps | 38.4 fps; the game's main thread 12-15 ms per frame instead of 24-35 |
+| Half-Life: Blue Shift, main menu | 43.9 fps | 49.2 fps | not measured |
+| Into the Breach (64-bit), main menu | 58.7 fps, game 50 % of a core | 58.6 fps, 37 % | not measured (60 Hz cap) |
+
+Half-Life: 2-3 runs per setting for the first two columns; the worker thread 4 runs against pass-through alone in
+alternating order, two of them on the installed Mesa package.
+
 Hotline Miami's Linux version reaches its main menu this way, but its controller does not work, so use
 Proton 11.0 (ARM64) for it. At the main menu:
 
@@ -213,13 +237,13 @@ a quarter of it in the kernel (memory mapping, unmapping and page faults 14 %, G
 
 | Change | Result |
 |---|---|
-| Mesa's GL worker thread (`mesa_glthread=true %command%`), 2 runs against 3 | 57.2 and 58.5 fps against 58.1-59.2. Panfrost does not start the thread in Mesa 26.3.1: no `gl` thread in the game, and glmark2 scored the same with and without it (1035-1052). |
+| Mesa's GL worker thread (`mesa_glthread=true %command%`), 2 runs against 3 | 57.2 and 58.5 fps against 58.1-59.2. Panfrost did not start the thread in Mesa 26.3.1: no `gl` thread in the game, and glmark2 scored the same with and without it (1035-1052). DuoDeck's Mesa starts it since `packages/mesa` 0003; not measured again here. |
 | Xalia paused (`SIGSTOP`) while the game runs, 3 pairs of 30 s | 59.5-60.1 fps paused, 59.3-60.5 running. Xalia uses about a tenth of a core for as long as the game runs; pausing it lowered the use of all four cores from 81-83 % to 77-78 %. |
 | FEX's x86 memory ordering off (`FEX_TSOENABLED=0`) | No gain (earlier test). |
 
-FEX can also pass OpenGL calls to the handheld's native driver. Launch option
-`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns that on. In this menu it gained 1-3 fps, so DuoDeck leaves
-it off.
+FEX can also pass OpenGL calls to the handheld's native driver. For a game in a runtime container, like this one,
+launch option `STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns that on. In this menu it gained 1-3 fps, so
+it is not set for this game. Games that DuoDeck's x86 handler runs get it by default (above).
 
 ## FEX's code cache
 
@@ -396,16 +420,16 @@ time. One run per row unless a range is given.
 | Into the Breach | Linux x86-64 (OpenGL), FEX through DuoDeck's x86 handler (Steam's "native" setting) | Runs with no tool selected; before the handler it exited at once | 59.1-59.3 fps, slowest 5 % 18 ms (3 runs; draws at 1280x720, its smallest size) | Not tested | GPU 37 % | As installed |
 | TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Runs; play needs the on-screen keyboard (Steam + X) | 3.6-4.1 fps with WineD3D; 54.0-58.3 fps, 32-33 ms with `duodeck-sarek` (4 runs; 57-60 fps reach the screen) | 59.6 fps with `duodeck-sarek`, a program running | WineD3D's command thread (72-83 % of a core) | Proton 11.0 (ARM64) and `duodeck-sarek %command%` (set) |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Runs; gamepad works | 44.3-45.7 fps, 25-29 ms (3 runs) | 36.4 fps, 36 ms in the first area | Game's main thread, 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title (2 runs); not checked in the game |
-| Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | None found |
-| Half-Life | Linux 32-bit (GoldSrc, OpenGL), FEX | Runs; touch moves the main menu; sound plays | 11.4-11.7 fps with the Load Game window open, slowest 5 % 97-109 ms | Opening tram ride: 13.7-21.5 fps; with `FEX_TSOENABLED=0` 23.9-33.1 fps (see [Half-Life](#half-life-goldsrc)) | Game's main thread, 85-90 % of a core, all of it x86 code under FEX including the game's own x86 Mesa | `FEX_TSOENABLED=0 %command%` (set) |
+| Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | OpenGL pass-through, on by default through DuoDeck's x86 handler: main menu 49.2 fps against 43.9 (above) |
+| Half-Life | Linux 32-bit (GoldSrc, OpenGL), FEX | Runs; touch moves the main menu; sound plays | 11.4-11.7 fps with the Load Game window open, slowest 5 % 97-109 ms | Opening tram ride: 13.7-21.5 fps; with `FEX_TSOENABLED=0` 23.9-33.1 fps; with OpenGL pass-through and Mesa's GL worker thread 36.6-42.9 fps (see [Half-Life](#half-life-goldsrc)) | Game's main thread, 85-90 % of a core, all of it x86 code under FEX including the game's own x86 Mesa; with pass-through 52-58 % | The pass-through launch option in [Half-Life](#half-life-goldsrc) (set) |
 | Portal | Linux 32-bit (Source 2007; Direct3D 9 translated to OpenGL by the game), FEX. Steam's first install fetches only the Windows files and picks Proton; with the Steam Linux Runtime setting it adds the Linux files (38 MB) | Runs; the main menu takes about 3 minutes to appear (shader compiling in translated code) | Not measured | Opening cell: 14.5-17.1 fps in the first window, then 4.6-5.8 fps; with `FEX_TSOENABLED=0` 17.1, 5.5, 5.8 against 14.5, 4.7, 4.6 (see [Portal](#portal-source)) | GPU fragment unit 59-76 % busy at 745-798 MHz and the game's render thread 81-91 % of a core; the game picks its top settings (4x MSAA, 16x anisotropic, full HDR, motion blur) | `FEX_TSOENABLED=0 %command%` (set); lower video settings not measured |
 | Mindustry | Linux (Java 25); its jar on DuoDeck's arm64 Java (`duodeck-java %command%`). Its own x86 Java under FEX crashes while loading (5 of 5) | Runs; gamepad works | 58.0-60.0 fps, slowest 5 % 17 ms (3 runs) | 55.2-59.3 fps, 20-23 ms in Ground Zero (3 runs) | Game's main thread, 77-83 % of a core | `duodeck-java %command%` (set) |
 
 What did not work:
 
-- Half-Life: Blue Shift with FEX's OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%`) exited
-  after 46 s without a window. The Windows version under Proton 11.0 ARM64 stops with "Failed to create SDL Window,
-  unsupported video mode".
+- Half-Life: Blue Shift with FEX's own OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%`)
+  exited after 46 s without a window (`GLXBadFBConfig`, fixed by DuoDeck's wrapper, above). The Windows version
+  under Proton 11.0 ARM64 stops with "Failed to create SDL Window, unsupported video mode".
 - Mindustry on its bundled x86 Java, with each of these, crashed the same way or did not load:
   `-XX:-UseCompactObjectHeaders`, `-XX:TieredStopAtLevel=1`, `FEX_MULTIBLOCK=0` (crashed); `FEX_SMCCHECKS=full` and
   `-Xint` (no crash, but too slow to finish loading in 5 and 7 minutes); Steam Linux Runtime 1.0 forced (crashed). It
@@ -448,8 +472,32 @@ What was tried besides these, in earlier runs on the opening scene (same machine
 - `FEX_X87REDUCEDPRECISION=1` changed nothing (14.9 and 33.8 fps against 10.9-19.1 and 33.5-37.4 without), and added
   nothing to `FEX_TSOENABLED=0` (26.8 and 46.0 against 21.5-35.3 and 37.6-50.2).
 - The game's software renderer (`-soft`) ran at 5.0 and 5.9 fps.
-- FEX's OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1`) fails at start: the game's 32-bit OpenGL
-  context request ends in `X Error ... GLXBadFBConfig`, and the game exits within a minute. Same as Blue Shift's.
+- FEX's own OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1`) failed at start: the game's 32-bit
+  OpenGL context request ended in `X Error ... GLXBadFBConfig`, and the game exited within a minute. DuoDeck's
+  wrapper fixes that ([Linux games](#linux-games-x86)); the pass-through results are below.
+
+OpenGL pass-through. Steam starts Half-Life through its FEX tool and the Steam Linux Runtime container (soldier,
+with scout's libraries), not through DuoDeck's x86 handler, so the handler's defaults ([Linux games](#linux-games-x86))
+do not reach it. The launch option sets the same things:
+
+```
+STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks FEX_TSOENABLED=0 mesa_glthread=true %command%
+```
+
+`ThunksDB_GL:1` turns on FEX's GL pass-through. The FEX tool turns FEX's multiblock off when
+`STEAM_COMPAT_FEX_CONFIG` does not name it, which cost 4-8 fps here, so `Multiblock:1` keeps it on.
+`FEX_THUNKHOSTLIBS` names DuoDeck's wrapper of the host GL library, which the game needs to start (the
+`GLXBadFBConfig` fault above); the container's `/usr` is the handheld's own, so the path is the same inside.
+`mesa_glthread=true` starts Mesa's GL worker thread. On the tram ride, this route, in alternating runs on 2026-12-01:
+
+| Launch option | fps in the three windows | Slowest 5 % | Game's main thread per frame |
+|---|---|---|---|
+| `FEX_TSOENABLED=0 %command%` (before; four runs) | 23.3-27.8 | 53-87 ms | 32-37 ms |
+| pass-through and worker thread, multiblock off | 30.5, 33.1, 34.9 | 41-58 ms | 16-20 ms |
+| the launch option above (two runs) | 36.8, 39.5, 42.9 and 36.6, 41.7, 42.5 | 32-51 ms | 12-16 ms |
+
+With the launch option, the worker thread (`hl_linux:gl0`) uses 41-47 % of a core and the game's main thread 52-58 %
+instead of 85-90 %.
 
 Save files. At the first change of map (about 40 s into a new game, and at every one after it) the game writes
 its transition saves into `valve/SAVE`, a folder Steam Cloud syncs; if it cannot, the ride stops at that point (the
