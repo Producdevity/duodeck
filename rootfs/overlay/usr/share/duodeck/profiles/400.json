@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "appid": 400,
+  "name": "Portal",
+  "revision": 1,
+  "route": {
+    "steam_tool": "duodeck-linux-scout",
+    "kind": "linux-runtime"
+  },
+  "components": {},
+  "fex": {
+    "tso": false,
+    "gl_thunks": true,
+    "glthread": true,
+    "multiblock": true
+  },
+  "env": {},
+  "args": {
+    "exe": "hl2.sh",
+    "add": [
+      "-novid",
+      "+exec",
+      "duodeck.cfg",
+      "+mat_antialias",
+      "0",
+      "+mat_forceaniso",
+      "1",
+      "+mat_hdr_level",
+      "0",
+      "+mat_picmip",
+      "2",
+      "+r_rootlod",
+      "2",
+      "+mat_reducefillrate",
+      "1",
+      "+mat_specular",
+      "0"
+    ]
+  },
+  "files": [
+    {
+      "path": "portal/cfg/duodeck.cfg",
+      "source": "400/duodeck.cfg"
+    }
+  ],
+  "resolution": null,
+  "notes": "Linux game (Source 2007) through Steam's FEX tool and the scout container, the recipe measured in docs/games.md. The cvars that change how materials load go on the command line (the engine reads them at load); the others are in duodeck.cfg, which the profile places in portal/cfg (not part of Steam Cloud). A Source game stops at 512 characters of command line. r_portal_stencil_depth 0 draws noise and is not used.",
+  "evidence": [
+    "docs/games.md#portal-source",
+    "docs/profiles.md"
+  ],
+  "verified": {
+    "date": "2026-12-01",
+    "on": "RG DS",
+    "game_buildid": null
+  }
+}
