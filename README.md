@@ -72,8 +72,8 @@ written a minute after boot, shows why.
   [xXJSONDeruloXx](https://github.com/xXJSONDeruloXx) (GPL-3.0), whose work showed that Valve's arm64 Steam client runs
   on a cheap handheld and which DuoDeck starts from: the Steam session and installer (`duodeck-steam`, after
   `run-steam.sh`; `duodeck-steam-install`, after `steam-install.sh`), the SteamOS helper stubs Steam's client mode
-  calls (`steam-shims`, `steamos-polkit-helpers`), the web helper launch changes (`steam-shims/taskset`), the virtual
-  Deck controller driver (`duodeck-pad`, after `sxx`) and the Wi-Fi reconnect retry (`duodeck-wifi-retry`, after
+  calls (`steam-shims`, `steamos-polkit-helpers`), the web helper launch changes (`steam-shims/taskset`), the button-press
+  syntax of the `duodeck-pad` test tool (after `sxx pad`) and the Wi-Fi reconnect retry (`duodeck-wifi-retry`, after
   `mdeck-wifi-retry`). Each file taken from it names its origin in its header.
 
 `duodeck-steam-ui-scale` is adapted from
