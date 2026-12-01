@@ -380,6 +380,7 @@ time. One run per row unless a range is given.
 | TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Runs; play needs the on-screen keyboard (Steam + X) | 3.6-4.1 fps with WineD3D; 54.0-58.3 fps, 32-33 ms with `duodeck-sarek` (4 runs; 57-60 fps reach the screen) | 59.6 fps with `duodeck-sarek`, a program running | WineD3D's command thread (72-83 % of a core) | Proton 11.0 (ARM64) and `duodeck-sarek %command%` (set) |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Runs; gamepad works | 44.3-45.7 fps, 25-29 ms (3 runs) | 36.4 fps, 36 ms in the first area | Game's main thread, 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title (2 runs); not checked in the game |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Runs; the gamepad does not move the main menu, touch does | 41.2 fps, 30 ms | 11.4 fps, 194 ms on the opening tram ride | Game's main thread, 92 % of a core; 78 % of its samples are translated x86 code and none are in the native GL driver, so the game's 32-bit x86 Mesa runs under FEX | None found |
+| Half-Life | Linux 32-bit (GoldSrc, OpenGL), FEX | Runs; touch moves the main menu; sound plays | 11.4-11.7 fps with the Load Game window open, slowest 5 % 97-109 ms | Opening tram ride: 13.7-21.5 fps; with `FEX_TSOENABLED=0` 23.9-33.1 fps (see [Half-Life](#half-life-goldsrc)) | Game's main thread, 85-90 % of a core, all of it x86 code under FEX including the game's own x86 Mesa | `FEX_TSOENABLED=0 %command%` (set) |
 | Mindustry | Linux (Java 25); its jar on DuoDeck's arm64 Java (`duodeck-java %command%`). Its own x86 Java under FEX crashes while loading (5 of 5) | Runs; gamepad works | 58.0-60.0 fps, slowest 5 % 17 ms (3 runs) | 55.2-59.3 fps, 20-23 ms in Ground Zero (3 runs) | Game's main thread, 77-83 % of a core | `duodeck-java %command%` (set) |
 
 What did not work:
@@ -397,6 +398,60 @@ The first start of some games shows a Steam notice first (On-Screen Keyboard, Ma
 
 FEX's x86 memory ordering (`FEX_TSOENABLED=0` turns it off) keeps multithreaded x86 code correct; without it a game
 can crash or misbehave, so it stays a per-game choice. DuoDeck leaves it on.
+
+## Half-Life (GoldSrc)
+
+Half-Life (app 70) on 2026-12-01, 640x480, from the main menu through New game to the opening tram ride. The ride
+takes no input and runs the same way every time, so three 20 s windows, 15, 55 and 95 s after the first picture
+of the game, make the fixed spot (tunnel with the caption, the loading pause between maps, the rock tunnel). Frame
+rates are the game's own, from MangoHud frame times; two runs per setting, windows in order:
+
+| Setting | fps in the three windows | Slowest 5 % | GPU |
+|---|---|---|---|
+| Linux program under FEX, Steam's "native" setting, no options | 13.7, 20.4, 21.5 and 19.8, 19.3, 20.1 | 74-128 ms | fragment unit 32-42 % busy, 394-418 MHz |
+| `FEX_TSOENABLED=0 %command%` | 33.1, 23.9, 29.7 and 33.0, 29.9, 30.3 | 50-81 ms | fragment unit 38-43 % busy, 500-526 MHz |
+| Windows program under Proton 11.0 ARM64, no options (first two windows; this run was in `valve`, where the ride stops at 40 s) | 14.3, 12.9 | 147-150 ms | not counted |
+
+The game's main thread is the limit in both Linux rows (85-90 % of a core) and the GPU is not: the game draws through its own 32-bit x86 Mesa (Panfrost) under FEX, so the driver runs as
+translated code. FEX's x86 memory ordering costs about 45 % of the frame rate here. Nine runs with it off, each
+through the menu and the ride, ended without a crash or a visible fault (the picture is right and the game's sound
+stream is playing; the volume was 0).
+
+Proton gave no gain: 14.3 fps in the first window against 13.7-19.8 for the Linux program without options, with the
+machine's four cores 89 % busy (the game's threads 60 % and 10 %, three Wine sound-mixing threads 21 % each). The
+second window (12.9 fps) came from a scene frozen by the blocked save (below) and does not compare. Moving a game to
+Proton also makes Steam run its install script before the next start: 3 minutes the first time, 4 minutes on a later
+switch, and then one that had not finished after 20 minutes and was stopped by hand. Three of the four Proton starts
+after the first showed no game window within 3.5 to 8 minutes, with that script running. Steam took the Windows files out again
+when the setting went back to its default.
+
+What was tried besides these, in earlier runs on the opening scene (same machine, 640x480):
+
+- `FEX_X87REDUCEDPRECISION=1` changed nothing (14.9 and 33.8 fps against 10.9-19.1 and 33.5-37.4 without), and added
+  nothing to `FEX_TSOENABLED=0` (26.8 and 46.0 against 21.5-35.3 and 37.6-50.2).
+- The game's software renderer (`-soft`) ran at 5.0 and 5.9 fps.
+- FEX's OpenGL pass-through (`STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1`) fails at start: the game's 32-bit OpenGL
+  context request ends in `X Error ... GLXBadFBConfig`, and the game exits within a minute. Same as Blue Shift's.
+
+Save files. At the first change of map (about 40 s into a new game, and at every one after it) the game writes
+its transition saves into `valve/SAVE`, a folder Steam Cloud syncs; if it cannot, the ride stops at that point (the
+tram is not created in the next map, the picture stays still). Steam Cloud uploads the changed files in that folder when the game exits.
+So a test that starts a new game must not run in `valve`. A game folder of its own does the same job and leaves
+`valve/SAVE` and the cloud alone:
+
+```
+Half-Life/hlbench/liblist.gam   game "Half-Life", startmap "c0a0", gamedll_linux "dlls/hl.so",
+                                gamedll "dlls\hl.dll", fallback_dir "valve", type "singleplayer_only"
+Half-Life/hlbench/dlls, cl_dlls copies of valve/dlls and valve/cl_dlls
+```
+
+and the launch option `-game hlbench` (after `%command%`). Its maps, models and sounds come from `valve`; its saves
+and `config.cfg` are its own. The numbers above were measured this way, with every file in `valve/SAVE` and the
+`valve/*.cfg` files checked afterwards (same checksums and times).
+
+Watts were not measured: the device was on the charger with a full battery (battery current 6 mA).
+Gamepad input in the game was not tested, the ride takes none; the main menu answers touch.
+Blue Shift runs on the same engine and was not tested with `FEX_TSOENABLED=0`.
 
 ## GPU clock, memory clock and composition
 
