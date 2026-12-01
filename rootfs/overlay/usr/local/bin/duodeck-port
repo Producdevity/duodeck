@@ -22,7 +22,7 @@ export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib:/usr/lib32
 export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
 DUODECK_PORT_MOUNTS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.XXXXXX") || exit 1
 export DUODECK_PORT_MOUNTS
-# Ports that drive a second screen (Super Mario Galaxy, BioShock, melonDS-style ports) look for it as a second display
+# Ports that drive a second screen (BioShock, melonDS-style ports) look for it as a second display
 # of their X server and in PortMaster's DEVICE_HAS_DUAL_SCREEN, as on ROCKNIX's two-output sway. gamescope adds a
 # second monitor to this X server while GAMESCOPE_SECOND_MONITOR is set on the root window, and shows a window placed
 # on it on the second screen.
