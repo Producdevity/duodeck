@@ -34,7 +34,7 @@ pkgname=(
 )
 pkgver=26.3.1
 _pkgver=${pkgver/[a-z]/-&}
-pkgrel=3.1
+pkgrel=3.2
 epoch=1
 pkgdesc="Open-source OpenGL drivers"
 url="https://www.mesa3d.org/"
@@ -113,6 +113,7 @@ source=(
   # Fix panfrost-virtio
   0001-panfrost-Fix-types-of-panfrost_vdrm-functions.patch
   0002-panfrost-keep-the-CPU-mapping-of-cached-BOs.patch
+  0003-panfrost-let-glthread-map-buffers-from-the-app-thread.patch
 )
 validpgpkeys=(
   946D09B5E4C9845E63075FF1D961C596A7203456 # Andres Gomez <tanty@igalia.com>
@@ -177,6 +178,7 @@ b2sums=('4b8fa26777cefa159696ebd4522c6faed0ec663326fbf2f8e5e79a5d4de481e15b7d51c
         'SKIP'
         '01f04dcb94b27fcbbb595fe9a2358fbb93bf97a527fcf8b16d8ff2819220556f831711e0658ac1c18ca0f56cac20cef6e18e554b2ffe8a9cb0c5e71cbb40f2e8'
         '0ba7fa3041b0acbaa874b55d82d0d85e401d12f8fe975ba31b1a023a1526710de203b8cbb26660c541d7ce8d5ac97fb4bd68133d36e006fb82eba3ce6f3f47ae'
+        '8ad11cbf3b0656bdb14fd19febab9492d37115391915fe9ec2b3f5104ea531daa5d60a44c3c7eab3b8640348ffb268a954e4ac78bd82f78b8d666e8ff225d631'
         '5fed0ea98fea7b72e9d015bddbc5337d936eb3a07f358e29421d081e76bf927bc270be5ef98e38b969b0a59a362c5b330554b446f81627821f52b2fbea0bb12c'
         '431439d31632d177aeb15f910b4f546efa76d54fc74fc8e140399dc5e54eca33fd606f11dbfb48fa83067c8474ee512e62751895d5948367b65ab08b984284e5'
         'a6d47c903be6094423d89b8ec3ca899d0a84df6dbd6e76632bb6c9b9f40ad9c216f8fa400310753d392f85072756b43ac3892e0a2c4d55f87ab6463002554823'
@@ -214,6 +216,7 @@ sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
             'SKIP'
             'c637763ede739aaedd7527e2cc224243d661156fde7983e6ed52a30a7db8961d'
             '2316bd8b198109efe2b71786feb98e6bfc2fee0436732e2d4ec241e9fa9afa66'
+            '1c84d650eefb0622e94f0694252610c0d35d9d4369e3b8e24daf4b07fe0207ee'
             'b8aa498d22c9bbaf482329839bc5620c46be275a19a812e9a22a2b07529a642a'
             '67914ab451f3bfd2e69e5e9d2ef3858484e7074d63f204fd166ec391b54de21d'
             'ed646292ffc8188ef8ea4d1e0e0150fb15a5c2e12ad9b8fc191ae7a8a7f3c4b9'

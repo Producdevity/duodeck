@@ -1,0 +1,54 @@
+Subject: [PATCH] panfrost: let glthread map buffers from the application thread
+
+glthread creates its upload buffers in the application thread and maps
+them there (PIPE_MAP_WRITE | PIPE_MAP_UNSYNCHRONIZED |
+PIPE_MAP_THREAD_SAFE) while the driver thread uses the same context.
+_mesa_glthread_init() only starts the GL worker thread when the screen
+reports map_unsynchronized_thread_safe, which Panfrost never set, so
+mesa_glthread=true had no effect.
+
+For an unsynchronized buffer map, panfrost_ptr_map() touches no shared
+context state except the ralloc parent of the transfer: the discard and
+synchronisation paths are skipped, and the mapping, valid range and
+index cache belong to the new buffer. Allocate thread-safe transfers
+without a ralloc parent (ralloc_free in panfrost_ptr_unmap still frees
+them) and report the cap.
+
+glthread stays off unless enabled (driconf or mesa_glthread=true): with
+fewer than five big cores Mesa's default leaves it off.
+---
+ src/gallium/drivers/panfrost/pan_resource.c | 7 ++++++-
+ src/gallium/drivers/panfrost/pan_screen.c   | 4 ++++
+ 2 files changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -1565,7 +1565,12 @@
+        rsrc->modifier != DRM_FORMAT_MOD_LINEAR)
+       return NULL;
+ 
+-   struct panfrost_transfer *transfer = rzalloc(pctx, struct panfrost_transfer);
++   /* Thread-safe maps come from glthread's application thread while the
++    * driver thread uses the context, and ralloc on the context is not
++    * thread-safe.
++    */
++   struct panfrost_transfer *transfer = rzalloc(
++      usage & PIPE_MAP_THREAD_SAFE ? NULL : pctx, struct panfrost_transfer);
+    transfer->base.level = level;
+    transfer->base.usage = usage;
+    transfer->base.box = *box;
+diff --git a/src/gallium/drivers/panfrost/pan_screen.c b/src/gallium/drivers/panfrost/pan_screen.c
+--- a/src/gallium/drivers/panfrost/pan_screen.c
++++ b/src/gallium/drivers/panfrost/pan_screen.c
+@@ -695,6 +695,10 @@
+    caps->depth_clip_disable = true;
+    caps->mixed_framebuffer_sizes = true;
+    caps->frontend_noop = true;
++   /* panfrost_ptr_map() keeps unsynchronized buffer maps off the context, so
++    * glthread can map its upload buffers from the application thread.
++    */
++   caps->map_unsynchronized_thread_safe = true;
+    caps->texture_query_lod = dev->arch >= 9;
+    caps->sample_shading = dev->arch >= 6;
+    caps->fragment_shader_derivatives = true;
