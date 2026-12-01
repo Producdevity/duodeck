@@ -207,6 +207,30 @@
      "commits": {"2609b": "3a5b3743b18da3e8f04cbc44f20dc50fbd3a9ef3"}
     }
    ]
+  },
+  "eden": {
+   "name": "Eden",
+   "tagline": "Nintendo Switch",
+   "description": "Nintendo Switch. Optional: not installed by default; installing downloads Eden's own Linux arm64 release. Needs the keys and firmware of your own console.",
+   "icon": "dev.eden_emu.eden.svg",
+   "color": "#2a4a7f",
+   "exe": "AppRun",
+   "process": ["eden"],
+   "optional": true,
+   "smoke": {"args": ["eden-cli", "--version"]},
+   "sources": [
+    {
+     "id": "eden",
+     "name": "Eden",
+     "type": "forgejo",
+     "host": "git.eden-emu.dev",
+     "repo": "eden-emu/eden",
+     "asset": "^Eden-Linux-v([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)-aarch64-clang-pgo\\.AppImage$",
+     "format": "appimage",
+     "min": "0.2.1",
+     "sha256": {"0.2.1": "b64f926cbf74fd870a39b144971084323d895d51919b91e906328e7f81bea087"}
+    }
+   ]
   }
  },
  "systems": {
@@ -235,6 +259,9 @@
          "color": "#4a3f8f"},
   "wii": {"name": "Wii", "full": "Nintendo Wii", "libretro": "Nintendo - Wii", "db": "redump", "emulator": "dolphin",
           "ext": [".iso", ".rvz", ".wbfs", ".ciso", ".gcz", ".wad", ".dol", ".elf"], "color": "#5d6b78"},
+  "switch": {"name": "Switch", "full": "Nintendo Switch", "emulator": "eden",
+             "ext": [".nsp", ".xci", ".nca", ".nro", ".nso", ".nsz", ".xcz"], "color": "#2a4a7f",
+             "bios": "Needed: prod.keys, and the firmware from the same console, in Eden's own folders (~/.local/share/eden/keys and nand). DuoDeck does not include or download them."},
   "psp": {"name": "PSP", "full": "PlayStation Portable", "libretro": "Sony - PlayStation Portable", "db": "no-intro",
           "emulator": "ppsspp", "ext": [".iso", ".cso", ".chd", ".pbp", ".elf"], "color": "#123a63"},
   "psx": {"name": "PlayStation", "full": "PlayStation", "libretro": "Sony - PlayStation", "db": "redump",

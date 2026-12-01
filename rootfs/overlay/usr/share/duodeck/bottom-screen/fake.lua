@@ -58,6 +58,7 @@ local function emulators()
     e("azahar", "Azahar", "builtin", "2127.0.1", nil, true, {version = "2127.1", newer = true, size = 43188852}, {builds_from_source = true}),
     e("gbads", "GBA DS", "1.6.5", "1.6.5", nil, true, {version = "1.7", newer = true, size = 7273891}),
     e("dolphin", "Dolphin", nil, nil, nil, true, {version = "2609b", newer = true, size = 0}, {builds_from_source = true}),
+    e("eden", "Eden", nil, nil, nil, true, {version = "0.2.1", newer = true, size = 0}),
   }
 end
 

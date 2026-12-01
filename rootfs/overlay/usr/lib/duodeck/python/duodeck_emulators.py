@@ -264,14 +264,16 @@ def http_get(url, accept=None, timeout=30):
     return r
 
 
-def github_releases(repo, refresh=False):
-    cache = os.path.join(ROOT, "cache", "github-%s.json" % repo.replace("/", "_"))
+def github_releases(repo, refresh=False, host=None):
+    """Releases of a GitHub repository, or of a Forgejo one (same fields) on the project's own host."""
+    cache = os.path.join(ROOT, "cache", "%s-%s.json" % ("forgejo-" + host if host else "github", repo.replace("/", "_")))
     data = read_json(cache)
     if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
         return data["releases"]
+    url = "https://%s/api/v1/repos/%s/releases?limit=20" % (host, repo) if host else \
+        "https://api.github.com/repos/%s/releases?per_page=20" % repo
     try:
-        with http_get("https://api.github.com/repos/%s/releases?per_page=20" % repo,
-                      "application/vnd.github+json") as r:
+        with http_get(url, "application/json" if host else "application/vnd.github+json") as r:
             releases = json.load(r)
     except (urllib.error.URLError, OSError, ValueError) as e:
         if data:
@@ -316,10 +318,10 @@ def available(emu=None, refresh=False):
             if src["type"] == "git-tag":
                 out += tag_entries(e, src, have, builtin, refresh)
                 continue
-            if src["type"] != "github":
+            if src["type"] not in ("github", "forgejo"):
                 continue
             pattern = re.compile(src["asset"])
-            for rel in github_releases(src["repo"], refresh):
+            for rel in github_releases(src["repo"], refresh, src.get("host")):
                 if rel["prerelease"]:
                     continue
                 for asset in rel["assets"]:
@@ -1163,7 +1165,7 @@ def system_of(path):
 
 def ensure_folders():
     """~/Emulation/roms/<system> for every system, each with a note on the files it takes. Systems of an optional
-    emulator (Dolphin) get their folders once it is installed."""
+    emulator (Dolphin, Eden) get their folders once it is installed."""
     made = []
     for name, spec in systems().items():
         emu = system_emulator(name)
@@ -1423,6 +1425,11 @@ def command(emu, game=None):
     elif emu == "dolphin":
         # -b quits Dolphin when the game stops, so Steam's "exit game" ends at the library
         argv = [exe] + (["-b", "-e", game["path"]] if game else [])
+        env["QT_QPA_PLATFORM"] = "xcb"
+        env["PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"] = "1"
+    elif emu == "eden":
+        # -f: without it Eden leaves fullscreen when it is started with a game
+        argv = [exe] + (["-f", "-g", game["path"]] if game else [])
         env["QT_QPA_PLATFORM"] = "xcb"
         env["PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"] = "1"
     else:
