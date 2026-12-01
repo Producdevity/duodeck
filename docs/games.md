@@ -530,17 +530,71 @@ as translated x86 code.
 
 Spot: the opening cell of `testchmb_a_00`. Nothing moves the player, so three 20 s windows, 15, 55 and 95 s after the
 first picture, are the same scene every time. The game started on that map with `+map testchmb_a_00`, which is what
-New game runs. Tapping "Start new game" in the menu's dialog did not register (four taps of 0.12 to 0.5 s, one with
-movement before the release, and A); the dialog before it, opened by tapping "New game", did.
+New game runs. The first window is the cell before the portals open (the intro shows a timer); between 35 and 55 s
+after the first picture the portals open, and from then on the frame time is about 3.7 times higher: about 30 ms
+before, 110-150 ms after. The two numbers below are those two situations. Tapping "Start new game" in the menu's
+dialog did not register until the touch patch for gamescope (0014, the click waits for the app to draw) was in; the
+dialog before it, opened by tapping "New game", did register.
 
-| Setting | fps in the three windows | Slowest 5 % | GPU |
-|---|---|---|---|
-| Linux program under FEX, no options | 14.5, 4.7, 4.6 | 95, 264, 247 ms | fragment unit 66, 60, 59 % busy, 745-790 MHz |
-| `FEX_TSOENABLED=0 %command%` | 17.1, 5.5, 5.8 | 75, 254, 214 ms | fragment unit 77, 69, 72 % busy, 760-798 MHz |
+| Setting | fps, cell closed / portals open (two windows) | Slowest 5 % |
+|---|---|---|
+| Linux program under FEX, no options, the game's automatic (highest) settings | 14.5 / 4.7, 4.6 | 95, 264, 247 ms |
+| `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 | 75, 254, 214 ms |
+| `FEX_TSOENABLED=0` and the low settings below | 27.7 / 7.3, 7.3 | |
+| the same through `+exec duodeck.cfg`, no pass-through | 26.0 / 7.0, 6.8 | 52, 175, 191 ms |
+| with FEX's OpenGL pass-through (game-perf's files, own Mesa not yet) | 33.9 / 9.2, 9.0 | |
+| pass-through, Mesa's GL worker thread on the game-perf Mesa (`mesa_glthread=true`) | 38.8 / 11.4, 10.9 | |
+| **pass-through, `Multiblock:1` and the worker thread on the installed Mesa 26.3.1-3.2 (the launch option below)** | **40.5 / 11.1, 11.2** | 35, 121, 115 ms |
+| the same started without Steam's FEX tool (`fexdirect`, which leaves FEX's multiblock at its default) | 41.6 / 12.5, 11.7 | |
 
-One run each. The game's render thread (`MatQueue0`) is 81-91 % busy and the fragment unit 59-77 %, so neither is
-free. The game's automatic setup chose its highest quality (4x MSAA, 16x anisotropic
-filtering, full HDR, motion blur, shadow depth textures, vertical sync on). Lower settings, FEX's OpenGL pass-through and Proton were not measured.
+One run each, except the low-settings pair (several runs agree within 1 fps). Runs of the same recipe differ by
+about 2 fps (23.8 / 6.5 for the cfg file with the load-time cvars missing, `mat_reducefillrate` and `mat_specular`,
+which are why they stay on the command line).
+
+The settings that matter. The game's automatic setup chose 4x MSAA, 16x anisotropic filtering, full HDR, motion
+blur, shadow depth textures and vertical sync. What helped, in order: `mat_antialias 0`, `mat_hdr_level 0`,
+`mat_forceaniso 1`, `mat_picmip 2`, `r_rootlod 2`, shadows and flashlight depth textures off, `mat_specular 0`,
+`mat_vsync 0`, `r_decals 0`, `r_drawdetailprops 0`, `cl_detaildist 0`. `r_portal_stencil_depth 1` keeps the portal
+view correct; `0` is faster in the portal view (21 fps) but draws noise, so it is not used. Cvars that change
+how materials load (`mat_antialias`, `mat_hdr_level`, `mat_picmip`, `mat_forceaniso`, `mat_reducefillrate`,
+`mat_specular`) go on the command line; the rest are in a file.
+
+Where the time goes. In the portal view the render thread (`MatQueue0`) is 87-91 % busy and the main thread
+50-70 %, the CPU is at its highest clock (1992 MHz, the whole run), and the fragment unit is 33-38 % busy, so the game is
+bound by the CPU. A perf profile of the portal view: 63 % in translated x86 code (the game and ToGL, the layer that turns
+Direct3D 9 into OpenGL), 20 % in Mesa's `libgallium`, 10 % in the kernel, 2 % in `panfrost`. What did not help (the
+cell-open / portal-view fps, against the same recipe):
+
+| Tried | Result |
+|---|---|
+| `FEX_SMCCHECKS=none`, `FEX_MULTIBLOCK=1`, `FEX_X87REDUCEDPRECISION=1` | 33.3 / 8.7 and 32.8 / 8.6, the same as without |
+| fewer draws: `r_lod 1`, `r_rootlod 1`, `r_propsmaxdist 400`, `r_drawmodeldecals 0`, `r_staticprop_lod 2` | 28.3 / 7.7, worse |
+| `mat_queue_mode 0` (draw on the main thread) | 17.6 / 5.4, worse |
+| `-dxlevel 90` | stays on the main menu |
+| `-vulkan` | the game aborts at start |
+| Proton 11 ARM64 with `PROTON_USE_WINED3D=1` (Windows files) | 3.7 / 5.8 |
+| the same with the CSMT command stream off in `user.reg` | 2.9 / 3.7, 3.3 |
+| CPU clock | already at the maximum |
+
+Not one of these moves the portal view; the work the game and ToGL do per frame has to shrink for that.
+FEX's OpenGL pass-through (the guest `libGL` forwarded to the host's Mesa) is the one measured gain, +10-16 %, and
+Mesa's `glthread` on top of it gives +14 % cell closed and +20-25 % in the portal view (a `hl2_linux:gl0` thread
+appears, the render thread falls from 87 % to 66 %). Together with the installed Mesa 3.2 that is the shipped route:
+the portal view is still 11 fps, so the game is playable in the open cells and slow where portals are open.
+
+Launch option and files. Portal uses the Steam Linux Runtime (`steamlinuxruntime`), with
+
+```
+STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks FEX_TSOENABLED=0 mesa_glthread=true %command% -novid +exec duodeck.cfg +mat_antialias 0 +mat_forceaniso 1 +mat_hdr_level 0 +mat_picmip 2 +r_rootlod 2 +mat_reducefillrate 1 +mat_specular 0
+```
+
+The command line of a Source game is limited to 512 characters ("command line too long, 512 max"), so the other cvars
+are in `Portal/portal/cfg/duodeck.cfg`, which the engine runs (`echo DUODECK_CFG_APPLIED` shows in the console
+log). The file is not part of Steam Cloud (the rules cover `portal/save/*.sav` and `bonus_maps_data.bmd`) and the game
+does not write it. Steam's tool choice and depot follow the launch: changing the compatibility tool alone leaves
+the old files ("Update delayed"), the next start of the game fetches the other depots (Linux 38 MB; Windows
+`hl2.exe` 51.8 MB). New game reads its chapter list from the mod folder, so a game folder of its own needs the
+`cfg/chapter*.cfg` files of `portal/cfg` copied in.
 
 Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
 `portal/gameinfo.txt` with `game+game_write portal` changed to `game portal`, so the game reads `portal/` and writes
