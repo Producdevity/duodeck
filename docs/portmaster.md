@@ -87,48 +87,28 @@ Each edited file is copied to `~/.local/share/duodeck/ports-sync-backup/` first,
 
 ## Ports checked
 
-Checked on 2026-11-27 with PortMaster 2026.11.17-0700, each started from its Steam shortcut in the Steam session:
+Each started from its Steam shortcut in the Steam session (PortMaster 2026.11.17-0700):
 
 | Port | Result |
 |---|---|
-| PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it restarts Steam when ports changed. |
-| GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request`. |
-| The Swapper | Its first-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes; see below. |
-| DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied. |
+| PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it restarts Steam when ports changed |
+| 2048 | Installed from Ready to Run Ports; Steam came back with a **2048** shortcut in the **PortMaster** collection (artwork job 1.4 s). The libretro core runs with the system RetroArch, draws its title screen and takes Start and the D-pad |
+| OpenBlok | Draws its main menu |
+| GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request` |
+| The Swapper | First-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes (see Limits) |
+| DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied |
 
-Checked again on 2026-11-29 with the same PortMaster, through its own screens: Ready to Run Ports > 2048 > Install
-reported success; quitting PortMaster restarted Steam, which came back with a **2048** shortcut in the **PortMaster**
-collection (its artwork job took 1.4 s). From that shortcut 2048 (a libretro core that the port runs with the system
-RetroArch) drew its title screen and took Start and the D-pad. OpenBlok, started from its shortcut, drew its main
-menu. Stopping each from Steam left no port process behind.
+Stopping a port from Steam ends it, Steam shows it as no longer running, and no `squashfuse` mount or port process is left.
+A test port that loads Valve's `libsteam_api.so` (the x86-64 build, through FEX) found Steam and `steamclient.so` with the
+session's `HOME`; through `duodeck-port` it found neither and `SteamAPI_Init` returned false.
 
-Stopping GreenOvercast and The Swapper from Steam ended them, and Steam showed them as no longer running, with no
-`squashfuse` mount left. GreenOvercast was checked again with the Mesa without LLVM, started directly instead of from
-Steam: it draws its service menu.
-
-Checked on 2026-11-29, with Steam running: a test port that loads Valve's `libsteam_api.so` (the x86-64 build from an
-installed Steam game, run through FEX) and calls `SteamAPI_IsSteamRunning`. With the session's `HOME` it found Steam
-and `steamclient.so`; through `duodeck-port` it found neither, `SteamAPI_Init` returned false and no `steamclient.so`
-was loaded. 2048, OpenBlok and The Swapper, started from their shortcuts, drew as before.
-
-### Sound
-
-Checked on 2026-11-27 on the internal speaker (`alsa_output.platform-sound.HiFi__Speaker__sink`, volume 50 %), each
-port started from its Steam shortcut. The level is the RMS and peak (of 32767) of the default sink's monitor, which
-comes before the sink volume.
-
-| Port | Audio stream | Level | Result |
-|---|---|---|---|
-| PortMaster | `python3.14` (pugwash through SDL2_mixer), SDL's PipeWire driver, not corked | RMS 720-820, peak 9300-9900 (menu music, steady) | Plays |
-| The Swapper | `mono-sgen` (SDL's PipeWire driver), not corked | RMS 1900-3400, peak 7000-11000 (menu music) | Plays; the stream shows up after about 40 s, once the game is at its menu |
-| GreenOvercast | `webrtc_stream.aarch64` (SDL), not corked | RMS 0, peak 0, also while moving through the menu | Stream opens and is silent: it has no menu sounds and is not signed in |
-
-Every port's stream goes through Steam's per-game audio group (`pw-audio-namespace`) into the speaker sink, with no
-errors in the port logs. None of the launch scripts sets `SDL_AUDIODRIVER`; SDL (sdl2-compat over SDL3) picks PipeWire.
-A tone played as `steam` through ALSA's `default` and `pipewire` devices, `paplay`, and SDL with the `pipewire`,
-`pulseaudio` and `alsa` drivers reached the sink every time, so ports that bring their own audio setup are covered. The
-sink counted four underruns since boot and none while The Swapper played for 30 s. Whether the speaker itself is
-audible was not checked by ear.
+Sound, on the internal speaker: PortMaster (menu music through SDL's PipeWire driver) and The Swapper (stream appears about
+40 s in, at its menu) play; GreenOvercast opens a stream and is silent (no menu sounds, not signed in). Every port's stream
+goes through Steam's per-game audio group (`pw-audio-namespace`) into the speaker sink, with no errors in the port logs.
+None of the launch scripts sets `SDL_AUDIODRIVER`; SDL (sdl2-compat over SDL3) picks PipeWire. A tone played as `steam`
+through ALSA's `default` and `pipewire` devices, `paplay`, and SDL with the `pipewire`, `pulseaudio` and `alsa` drivers
+reached the sink every time, so ports that bring their own audio setup are covered. Whether the speaker itself is audible
+was not checked by ear.
 
 ## 32-bit (armhf) ports
 
@@ -153,8 +133,7 @@ expects for its `PORT_32BIT=Y` ports (gmloader, so-loader ports such as BioShock
 
 ### 32-bit ports checked
 
-Checked in the Steam session on the RG DS, each started from its Steam shortcut. The four
-gmloader ports are Android GameMaker games, flattened from the user's handheld; they run as armhf programs.
+Each started from its Steam shortcut. The four gmloader ports are Android GameMaker games, run as armhf programs.
 
 | Port | Draws | Sound | Input |
 |---|---|---|---|
@@ -165,56 +144,38 @@ gmloader ports are Android GameMaker games, flattened from the user's handheld; 
 
 Whether the silent menus are the games' own (they have no menu sound) was not checked.
 
-BioShock (a so-loader port of the iOS release, 32-bit) first stopped at `Objective-C runtime: MissingEGLDisplay`.
-SDL on X11 takes a GLX context for OpenGL ES when Mesa offers one, and the port reads its display from the current
-EGL context, which a GLX context does not have. `mod_DuoDeck.txt` now sets `SDL_VIDEO_FORCE_EGL=1` (and the SDL 2 name)
-for `PORT_32BIT=Y` ports; with it BioShock starts from its Steam shortcut, draws its main menu and uses the
-`duodeck-armhf` Mesa and Panfrost. Only the menu was reached: no new game, no sound check, no gameplay. The
-re-check of Lineoff after the change drew as before.
+BioShock (a so-loader port of the iOS release, 32-bit) first stopped at `Objective-C runtime: MissingEGLDisplay`. SDL on X11
+takes a GLX context for OpenGL ES when Mesa offers one, and the port reads its display from the current EGL context, which a
+GLX context does not have. `mod_DuoDeck.txt` therefore sets `SDL_VIDEO_FORCE_EGL=1` (and the SDL 2 name) for `PORT_32BIT=Y`
+ports. With it BioShock starts from its Steam shortcut, draws its main menu and uses the `duodeck-armhf` Mesa and Panfrost.
+Only the menu was reached: no new game, no sound check, no gameplay.
 
 ### Dual-screen ports
 
-A port that drives a second screen looks for it as a second display of its X server (SDL's display list) and, for
-some, in `DEVICE_HAS_DUAL_SCREEN`. ROCKNIX gives it that with two sway outputs. `duodeck-port` does the same here: it
-sets `DEVICE_HAS_DUAL_SCREEN=Y` and, when gamescope has `--secondary-output`, writes `GAMESCOPE_SECOND_MONITOR` (the
-panel's width and height) on the game server's root window. gamescope 1.13 then adds a second RandR monitor to the
-right of the main one (`packages/gamescope/README.md`, "Second monitor"), and a window placed there is shown on the
-second panel and gets its touches. The bottom-screen app gives the panel up while the window exists and takes it back
-when it goes. No port is changed. The property is removed when the port exits.
+A port that drives a second screen looks for it as a second display of its X server (SDL's display list) and, for some, in
+`DEVICE_HAS_DUAL_SCREEN`. ROCKNIX gives it that with two sway outputs. `duodeck-port` does the same here: it sets
+`DEVICE_HAS_DUAL_SCREEN=Y` and, when gamescope has `--secondary-output`, writes `GAMESCOPE_SECOND_MONITOR` (the panel's width
+and height) on the game server's root window. gamescope 1.13 then adds a second RandR monitor to the right of the main one
+(`packages/gamescope/README.md`, "Second monitor"), and a window placed there is shown on the second panel and gets its
+touches. The bottom-screen app gives the panel up while the window exists and takes it back when it goes. No port is
+changed. The property is removed when the port exits.
 
-Checked on 2026-12-01 with an aarch64 dual-screen port (640x480 per screen) from its Steam shortcut, package
-3.17.0-1.13:
-
-| Check | Result |
-|---|---|
-| Monitors | `xrandr --listmonitors` on the game's server: `gamescope 640x480+0+0` and `gamescope-2 640x480+640+0`; the game logged `Second screen: 640x480` |
-| Both screens | `video_port1` (main) scanned out the title screen; `video_port0` (second) the starfield with the game's FPS counter, 30 fps |
-| Touch | A tap on the second panel (`fe5e0000.i2c`) reached the game's X server as XI2 touch events at x = 1119.98 (inside the second monitor); a tap on the main panel as pointer motion and button events. The port's own log has no touch line either way |
-| Hand back | After quitting: the property was gone, one monitor, and the bottom-screen app was on the second panel again |
-| Single-screen port | Lineoff started with the same environment (it sees two monitors) and drew on the main screen; the second panel stayed on the bottom-screen app |
-
-BioShock (32-bit, 640x480 per screen, same package) from its Steam shortcut: two monitors on the game's server;
-`video_port1` scanned out the main menu and `video_port0` the port's own second-screen art (a leather panel with the
-BioShock title and an empty frame). A tap on the second panel arrived as XI2 touch events at x = 1119.98, as with
-the aarch64 port; the panel is static in the menu, so there was no visible reaction. After quitting the monitor count went back
-to one.
-
-Not checked: a touch that either game acts on (both were left at their title or menu), gameplay on the second screen,
-and dual-screen ports other than these two.
+Checked with an aarch64 dual-screen port (640x480 per screen) and with BioShock (32-bit), package 3.17.0-1.13:
+`xrandr --listmonitors` on the game's server shows `gamescope 640x480+0+0` and `gamescope-2 640x480+640+0`; the main panel
+scans out the main screen and the second panel the port's own second-screen art; a tap on the second panel reaches the game's
+X server as XI2 touch events at x = 1119.98 (inside the second monitor), a tap on the main panel as pointer events; after
+quitting there is one monitor again and the bottom-screen app is back on the second panel. A single-screen port started with
+the same environment (it sees two monitors) drew on the main screen and left the second panel to the bottom-screen app. Not
+checked: a touch that either game acts on (both were left at their title or menu), gameplay on the second screen, and other
+dual-screen ports.
 
 ### Frame rate, RG DS and H700
 
-BioShock's main menu, 20 s, from its Steam shortcut (RG DS, 1992 MHz, `duodeck-armhf` Mesa): 59.9 fps app frame rate
-with a 1 % low of 39.2 and a 95th percentile frame time of 18.4 ms. With `vblank_mode=0` the app rate was the same
-(59.9, 1 % low 43.0): the port paces itself at 60 fps, which is the on-screen overlay's 59.2. On the RG40XX-H
-(KNULLI) the same menu measured 59.1 fps. The menu is not a gameplay load and the port warns that busy scenes can
-drop below 30 fps; none was measured.
-
-The aarch64 port's title screen, 20 s windows from its Steam shortcut (RG DS) and from EmulationStation (RG40XX-H on
-KNULLI): 55.5 fps on the RG DS and 54.9 on the H700. With `vblank_mode=0` the RG DS reached 60.6. Its menus
-run at 30 fps on the RG DS, the game's own rate there. The title scene is the same on both; no
-slowdown of the RG DS against the H700 was found, but gameplay was not reached for either game, so busy scenes are
-not compared.
+BioShock's main menu: 59.9 fps on the RG DS (1992 MHz, `duodeck-armhf` Mesa; 1 % low 39.2, p95 frame time 18.4 ms) and 59.1
+fps on the RG40XX-H (KNULLI). The port paces itself at 60 fps (`vblank_mode=0` made no difference), and warns that busy
+scenes can drop below 30 fps; none was measured. The aarch64 dual-screen port's title screen: 55.5 fps on the RG DS and 54.9
+on the H700 (60.6 on the RG DS with `vblank_mode=0`); its menus run at its own 30 fps on the RG DS. No slowdown of the RG DS
+against the H700 was found, but gameplay was not reached for either game.
 
 ## Limits
 

@@ -144,10 +144,10 @@ its home screen. From now on, DuoDeck starts straight into Steam.
 - **Buttons.** The RG DS works as a Steam Deck controller. The buttons work by position, as on an Xbox controller:
   the bottom face button is **A**, the right one **B**, the left one **X** and the top one **Y**. The key at the bottom
   left of the controls is Steam's **Steam** button (main menu); the one at the bottom right opens **Quick Access**.
-- **Bottom screen.** While Steam runs, the bottom screen shows six pages, chosen by tapping the tabs along its bottom
+- **Bottom screen.** While Steam runs, the bottom screen shows seven pages, chosen by tapping the tabs along its bottom
   edge: Status (clock, battery, Wi-Fi), Playing (the current game), Perf (CPU, GPU and frame rate), Downloads,
-  Controls (brightness, volume, screenshot, performance overlay) and Trackpads, which turns the bottom screen into the
-  Steam Deck's two trackpads.
+  Controls (brightness, volume, screenshot, performance overlay), Trackpads, which turns the bottom screen into the
+  Steam Deck's two trackpads, and DuoDeck (power profile and emulator updates). See [bottom-screen.md](bottom-screen.md).
 - **Wi-Fi later.** Steam's own Settings > Internet lists and joins networks.
 - **Switching off.** Press the **Steam** button, then Power > Shut Down.
 - **Games.** Steam runs Windows games through Proton and x86 Linux games through Valve's FEX. The RG DS is a small

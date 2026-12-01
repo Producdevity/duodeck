@@ -3,24 +3,21 @@
 Steam's "Switch to Desktop" opens a [labwc](https://labwc.github.io) desktop on both screens, and "Return to Gaming"
 goes back to Steam. The desktop is for files, a terminal and other Linux programs; games stay in Steam.
 
-## Status
+## Timings and footprint
 
-Checked on the RG DS on 2026-12-01 (labwc 0.20.3, wlroots 0.20.2). Touch and keyboards were driven with uinput
-devices and the pad by writing events to its own input devices, and screenshots of both screens were taken and checked.
+Measured on the RG DS (labwc 0.20.3, wlroots 0.20.2), with touch and keyboards driven through uinput devices and the pad
+through events written to its own input devices.
 
-| | |
-|---|---|
-| Switch to the desktop | The steam user runs `steamos-session-select desktop` (what Steam's menu runs). Steam stops in 0.2 to 0.4 s, labwc is up after 6 to 10 s, the bars after 7 to 11 s, and the CPU is quiet (three seconds under 25 %) after 11 to 15 s. The spread follows what other jobs were running on the device. |
-| Return to Gaming | The shim as the steam user. The desktop stops in 0.2 s without a forced stop, and Steam reaches its home screen in 34 to 45 s (its own start is 29 to 33 s of that). |
-| Boot into the desktop | `BOOT_SESSION=desktop`: a boot start of `steam-session` ends in the desktop after 5.8 s, with `steam-session` inactive and no failed unit. |
-| Both screens | Bars on both screens, a window maximised under the top bar, the on-screen keyboard over the bottom screen without changing the layout. |
-| Windows | A program started from the bottom bar opens on the top screen. A window moves to the other screen from the window menu ("To bottom screen") and with `Super+Down` and `Super+Up`. |
-| Touch | A tap on each screen reaches that screen (two uinput replicas of the panels through `touch-proxy`). |
-| On-screen keyboard | Opens by itself for foot, for the path bar of pcmanfm-qt and for fuzzel; stays away while a USB keyboard is plugged in; comes back within 2 s of unplugging it. The Keys button shows and hides it by hand. |
-| Pad | Every mapping in the table under Pad produced the expected event on InputPlumber's mouse and keyboard devices. The Deck gamepad is back after Return to Gaming. |
-| Programs | foot, fuzzel, pcmanfm-qt (the file list of `/home/steam`), waybar and squeekboard start and draw. |
-| Memory | MemAvailable 1.4 to 1.6 GB with Steam, 2.1 to 2.3 GB on the desktop. labwc uses 81 MB resident, waybar 63 MB and squeekboard 47 MB. |
-| Image size | 42 packages: 16.6 MiB to download, about 82 MiB installed (109 MiB more used on the device's root). |
+- Switch to the desktop (`steamos-session-select desktop`, what Steam's menu runs as the steam user): Steam stops in 0.2 to
+  0.4 s, labwc is up after 6 to 10 s, the bars after 7 to 11 s, and the CPU is quiet (three seconds under 25 %) after 11 to
+  15 s.
+- Return to Gaming: the desktop stops in 0.2 s without a forced stop, and Steam reaches its home screen in 34 to 45 s (its
+  own start is 29 to 33 s of that). The Deck gamepad is back afterwards.
+- Boot into the desktop (`BOOT_SESSION=desktop`): a boot start of `steam-session` ends in the desktop after 5.8 s, with
+  `steam-session` inactive and no failed unit.
+- Memory: MemAvailable 1.4 to 1.6 GB with Steam, 2.1 to 2.3 GB on the desktop. labwc uses 81 MB resident, waybar 63 MB and
+  squeekboard 47 MB.
+- Image size: 42 packages, 16.6 MiB to download, about 82 MiB installed.
 
 ## What is in it
 
@@ -124,10 +121,9 @@ is not running; the bottom screen is a second desktop screen with its own bar.
   pressed on the device.
 - A keyboard attached over Bluetooth was not tried; the check is the same as for USB (bus `0005`), and USB was tested
   with a uinput keyboard.
-- Programs that scale by DPI draw twice as large on these panels (see above); `fuzzel.ini` and the foot and waybar
-  configurations are set for it, other programs are not.
-- The bottom-screen companion app is not running in the desktop; the desktop owns both screens.
-- The desktop is checked from boot only by simulation (`BOOT_SESSION=desktop` with `steam-session` started by hand), not
+- `fuzzel.ini` and the foot and waybar configurations are set for the panels' 200 dpi; other programs that scale by DPI
+  draw twice as large.
+- Booting into the desktop was checked by simulation (`BOOT_SESSION=desktop` with `steam-session` started by hand), not
   with a reboot.
 
 ## Not in the image

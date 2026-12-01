@@ -48,5 +48,4 @@ that has never run that card. Publish only when every step behaves as the guide 
 3. Upload the files marked "yes" above.
 4. Download the `.img.xz` from the release page and check it against `SHA256SUMS`.
 
-`/etc/duodeck-release` on the card holds the version, and development builds say `dev`. DuoDeck has no OS updater
-yet; this file and the separate `/home` partition are what a future one builds on.
+`/etc/duodeck-release` on the card holds the version, and development builds say `dev`. DuoDeck has no OS updater yet.
