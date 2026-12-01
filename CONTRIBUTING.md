@@ -24,6 +24,9 @@ request and ask; that is a good way to start.
 
 - Build the image with `tools/build-image.sh` and boot it on the device, or say what you couldn't
   test.
+- `tests/run.sh` runs the tests that need no device, network or container: every script and unit in the image
+  parses, and the scripts that read the hardware are checked against stand-ins for it. Add a `tests/<name>-test.sh`
+  or `tests/<name>-test.py` that exits 0 when it passes.
 - `tools/test-emulators.sh` checks the emulator and Steam library tools in a container.
 - `lua tools/test-setup.lua` checks the first-start setup screen's parsers without LÖVE.
 
