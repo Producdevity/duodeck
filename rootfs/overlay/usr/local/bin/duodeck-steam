@@ -150,6 +150,10 @@ while :; do
   # Steam's shortcuts and collections are only edited while it is not running
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-ports-sync >>"$log" 2>&1
   proton_settings
+  # Game profiles: Steam tool and launch option changes queued by `duodeck-components profile apply`, and the per-app
+  # files the x86 handler reads
+  env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile pending >>"$log" 2>&1
+  env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile render >>"$log" 2>&1
   echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words
   # shellcheck disable=SC2086
