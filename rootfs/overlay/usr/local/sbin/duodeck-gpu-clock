@@ -1,9 +1,8 @@
 #!/bin/sh
-# Holds the GPU's lowest clock at its highest allowed clock while a program that asked for it runs. The request is a
-# file named after the program's process ID in /run/duodeck-gpu-clock (duodeck-emu leaves one for melonDS, whose
-# emulation thread waits for each 3D frame the GPU draws). The highest allowed clock is max_freq, which a power profile
-# (duodeck-power) may have lowered; it is read again every round. When none of those processes is left, the lowest
-# clock goes back to the GPU's lowest and this exits; duodeck-gpu-clock.path starts it again with the next request.
+# Holds the GPU's lowest clock at its highest allowed clock (max_freq, which a power profile (duodeck-power) may have lowered;
+# read again every round) while a program that asked for it runs. A request is a file named after the program's process ID in
+# /run/duodeck-gpu-clock (duodeck-emu leaves one for melonDS, whose emulation thread waits for each 3D frame the GPU draws).
+# Exits when none is left; duodeck-gpu-clock.path starts it again with the next request.
 dir=/run/duodeck-gpu-clock
 gpu=$(ls -d /sys/class/devfreq/*.gpu 2>/dev/null | head -n 1)
 [ -n "$gpu" ] || exit 0

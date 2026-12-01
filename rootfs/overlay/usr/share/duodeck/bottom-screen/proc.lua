@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Runs a shell command and reads its output with read(2). io.popen would not do: a thread blocked in fgets on a
--- popen stream keeps that stream locked, and glibc's fflush-everything (taken by another thread's popen) then waits
--- for that lock while holding the lock every fopen needs, which froze the whole app.
+-- Reads a command's output with read(2); io.popen froze the whole app: a thread blocked in fgets keeps its stream locked, and
+-- glibc's fflush-everything (taken by another thread's popen) then waits for that lock while holding the lock every fopen needs.
 local ffi = require("ffi")
 ffi.cdef([[
 int pipe2(int fds[2], int flags);
@@ -59,7 +58,6 @@ local function start(cmd)
   return fds[0], pid[0]
 end
 
--- Calls on_chunk(string) for every piece of output until the command closes its output; returns when it has exited.
 function M.stream(cmd, on_chunk)
   local fd, pid = start(cmd)
   if not fd then return false end

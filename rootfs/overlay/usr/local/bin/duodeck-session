@@ -11,7 +11,6 @@ if [ "$SECOND_SCREEN" = 1 ] && [ -f /etc/duodeck/touch-panels ]; then
     # gamescope's own title rule plus melonDS, which titles its second window "[w2] <game>"
     screens=(--secondary-output "$output" --secondary-touch "${path#platform-}"
       --secondary-title '(^|[^a-z])(secondary|sub|bottom|screen 2)([^a-z]|$)|^\[w2\] ')
-    # duodeck-steam starts the bottom-screen app only when there is a second screen for it
     export DUODECK_SECOND_OUTPUT=$output
     break
   done </etc/duodeck/touch-panels

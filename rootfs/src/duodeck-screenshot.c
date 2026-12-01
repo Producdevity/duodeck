@@ -38,7 +38,7 @@ static void chunk(FILE *f, const char *type, const uint8_t *data, size_t n) {
   fwrite(word, 1, 4, f);
 }
 
-// rows: h lines of one filter byte plus w RGB pixels, stored uncompressed so zlib is not needed
+// Rows are stored uncompressed so zlib is not needed.
 static int write_png(const char *path, const uint8_t *rows, uint32_t w, uint32_t h) {
   size_t raw = (size_t)h * (1 + 3 * (size_t)w);
   uint8_t *z = malloc(raw + raw / 65535 * 5 + 16), *o = z;

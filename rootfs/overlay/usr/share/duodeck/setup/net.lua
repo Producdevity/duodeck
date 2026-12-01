@@ -17,7 +17,6 @@ end
 M.scan_cmd = "nmcli radio wifi on 2>/dev/null; "
   .. "nmcli -t -e yes -f IN-USE,SSID,SIGNAL,SECURITY device wifi list --rescan yes 2>&1; echo rc=$?"
 
--- Splits one line of `nmcli -t -e yes` output on the colons it did not escape.
 local function fields(line)
   local out, cur, i = {}, {}, 1
   while i <= #line do
@@ -38,7 +37,6 @@ local function fields(line)
   return out
 end
 
--- Networks with a name, strongest first and the connected one on top; one row per name.
 function M.parse_scan(out)
   local by_name, list = {}, {}
   for line in (out or ""):gmatch("[^\n]+") do
@@ -79,7 +77,6 @@ function M.connect_cmd(ssid, password, hidden)
   return cmd .. " 2>&1; echo rc=$?"
 end
 
--- nil when connected, else a sentence for the screen.
 function M.connect_error(out)
   out = out or ""
   if out:match("rc=0%s*$") then return nil end
@@ -93,8 +90,7 @@ function M.connect_error(out)
   return msg and ("Could not connect: " .. msg) or "Could not connect."
 end
 
--- The parts duodeck-steam-install downloads (blocks ending in _all or _linuxarm64_linuxarm64) and their sizes, read
--- from the manifest it saved.
+-- The manifest's parts end in _all or _linuxarm64_linuxarm64.
 function M.parse_manifest(text)
   local parts, block, total = {}, nil, 0
   local cur = {}

@@ -61,10 +61,8 @@ rm -f libc.so libgcc_s.so libgcc_s_asneeded.so
 cd /
 find $root/usr/lib -type d -empty -delete
 
-# Package list for the licence and source notice
 pacman --dbpath $root/var/lib/pacman -Qi 2>/dev/null | awk -F': ' '/^Name/ {n=$2} /^Version/ {v=$2} /^Licenses/ {l=$2} /^$/ { if (n) print n "\t" v "\t" l; n="" }' | sort >/out/armhf.packages.txt
 
-# The file tree of the package: libraries in /usr/lib32, the loader also where PT_INTERP names it
 stage=/out/stage
 mkdir -p $stage/usr/lib $stage/usr/share/licenses/duodeck-armhf
 cp -a $root/usr/lib $stage/usr/lib32

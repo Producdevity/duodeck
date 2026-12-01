@@ -10,7 +10,6 @@ root=$(cd "$here/../.." && pwd)
 cd "$root"
 REF=${1:-main}
 
-# The Arch Linux ARM base image, checked against its signing key (packages/duodeck-mesa-nollvm/build.sh)
 docker image inspect duodeck-alarm-base >/dev/null 2>&1 || { echo "run packages/duodeck-mesa-nollvm/build.sh first"; exit 1; }
 
 src=cache/mesa/src

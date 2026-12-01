@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- On-screen keyboard: layers, focus movement and hit testing. Rows are 10 units wide; every printable ASCII character
--- is on one of the layers. Plain Lua, no LÖVE.
+-- On-screen keyboard. Plain Lua, no LÖVE.
 local M = {}
 
 local function chars(s, upper)
@@ -71,7 +70,6 @@ local function nearest(row, x)
   return best
 end
 
--- Moves the focus; returns "top" when it leaves the keyboard upwards, "bottom" when it leaves it downwards.
 function K:move(dir)
   if self.on_top then
     if dir == "down" then self.on_top = false end
@@ -101,7 +99,6 @@ function K:set_layer(layer)
   self.col = nearest(self.grid[self.row], x)
 end
 
--- Returns the character to add, "back", or nil for keys that only change the keyboard.
 function K:press(key)
   key = key or self:focused()
   if key.disabled then return nil end
@@ -118,7 +115,6 @@ function K:press(key)
   end
 end
 
--- Rectangles of every key for a keyboard drawn at x, y in w x h.
 function K:layout(x, y, w, h, gap)
   local rows = #self.grid
   local kh = (h - gap * (rows - 1)) / rows

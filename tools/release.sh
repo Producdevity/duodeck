@@ -35,7 +35,6 @@ cp -cR cache "$wt/cache"
 mkdir -p "$wt/out/packages" "$wt/out/$DEVICE_NAME" "$wt/out/d3dtest"
 echo "== $version from $(git log -1 --format='%h %s' "$commit")"
 
-# artefact build-command inputs...: copy out/<artefact> into the worktree, or build it there
 reuse() {
   local artefact=$1 build=$2; shift 2
   local changed
@@ -82,7 +81,6 @@ if [ "$sources" = 1 ]; then
   tools/release-sources.sh --fex-packages "$wt/out/fex-rootfs/fex-mesa.packages.txt" \
     --debian-versions "$wt/out/duodeck-screenshot.debian.tsv" "$version" "$commit" "$rel/$name.packages.txt" "$rel"
 fi
-# Every file in the release, and the uncompressed image to check it after unpacking
 (cd "$rel" && find . -maxdepth 1 -type f ! -name COMMIT ! -name 'SHA256SUMS*' ! -name '.*' | sed 's|^\./||' | sort >.files &&
   xargs shasum -a 256 <.files >SHA256SUMS && rm .files && cat SHA256SUMS)
 # GitHub refuses release assets of 2 GiB or more

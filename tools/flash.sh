@@ -41,8 +41,7 @@ echo "writing $img"
 sudo dd if="$img" of="/dev/r$disk" bs=4m status=progress
 sync
 echo "verifying"
-# macOS mounts the FAT partition (16-272 MiB) as soon as dd closes the disk, which changes it. Everything around
-# it is compared byte for byte; its files are compared by checksum once mounted.
+# macOS mounts the FAT partition (16-272 MiB) as soon as dd closes the disk, which changes it.
 image_mb=$(($(stat -f %z "$img") / 1048576))
 same() { # first-MiB count
   [ "$(sudo dd if="/dev/r$disk" bs=1m skip="$1" count="$2" 2>/dev/null | shasum -a 256)" = \

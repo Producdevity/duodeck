@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Readers for the device's sysfs, procfs and Steam files. Everything here is a plain read; nothing blocks for long.
+-- Readers for the device's sysfs, procfs and Steam files.
 local bit = require("bit")
 local proc = require("proc")
 
@@ -65,8 +65,8 @@ function M.battery(s)
   if not s.battery then return nil end
   local pct = number(s.battery .. "/capacity")
   if not pct then return nil end
-  -- current_avg is in µA, negative while discharging, and voltage_avg in µV. The sign says which way the energy goes;
-  -- watts is its size. While charging it is the charge, not what the device uses.
+  -- current_avg is in µA, negative while discharging, and voltage_avg in µV. While charging, watts is the charge, not what the
+  -- device uses.
   local ua, uv = number(s.battery .. "/current_avg"), number(s.battery .. "/voltage_avg")
   return {
     pct = pct, status = trim(read(s.battery .. "/status")) or "Unknown",
@@ -91,7 +91,6 @@ function M.set_brightness(s, value)
   return true
 end
 
--- Cumulative busy and total jiffies per core; the caller takes differences.
 function M.cpu()
   local cores = {}
   for line in (read("/proc/stat") or ""):gmatch("[^\n]+") do
@@ -148,8 +147,8 @@ function M.wifi()
   return nil
 end
 
--- Reads `nmcli -t -f ACTIVE,SSID dev wifi` (the active network is the "yes:<ssid>" line, ":" and "\\" escaped
--- with a backslash) or, without NetworkManager, `iwctl station <interface> show`, which prints "Connected network".
+-- `nmcli -t -f ACTIVE,SSID dev wifi` marks the active network "yes:<ssid>" and escapes ":" and "\\" with a backslash;
+-- `iwctl station <interface> show` prints "Connected network".
 function M.parse_ssid(text)
   text = text:gsub("\27%[[%d;]*m", "")
   local active = text:match("^yes:([^\n]*)") or text:match("\nyes:([^\n]*)")
@@ -157,7 +156,7 @@ function M.parse_ssid(text)
   return trim(text:match("Connected network%s+([^\n]-)%s*\n"))
 end
 
--- Reads `pactl get-sink-volume` and `pactl get-sink-mute` ("Volume: front-left: 29491 /  45% / ...", "Mute: no").
+-- `pactl get-sink-volume` prints "Volume: front-left: 29491 /  45% / ...", `pactl get-sink-mute` "Mute: no".
 function M.parse_volume(text)
   local v = text:match("Volume:[^\n]-(%d+)%%")
   if not v then return nil end
@@ -176,7 +175,6 @@ function M.steam_root()
   return (os.getenv("HOME") or "") .. "/.local/share/Steam"
 end
 
--- The start of each account's localconfig.vdf, where the settings read here are.
 local config_paths
 local function config_heads(root)
   if not config_paths or #config_paths == 0 then
@@ -196,8 +194,8 @@ local function config_heads(root)
   return heads
 end
 
--- Steam's "Enable UI sounds" (client setting enable_ui_sounds) is stored as System\EnableUISounds in localconfig.vdf
--- only once it has been changed; it is on by default.
+-- Steam stores "Enable UI sounds" (enable_ui_sounds) as System\EnableUISounds in localconfig.vdf only once it has been
+-- changed; it is on by default.
 function M.ui_sounds(root)
   for _, head in ipairs(config_heads(root)) do
     if head:match('"EnableUISounds"%s+"0"') then return false end
@@ -271,8 +269,8 @@ function M.app_name(root, appid)
   return nil
 end
 
--- Steam puts SteamAppId in the environment of a game's processes. The oldest of them started when the launch began.
--- Returns the wall-clock time of that start, or nil. 100 is the kernel's clock tick rate (CLK_TCK) on Linux.
+-- Steam puts SteamAppId in the environment of a game's processes; the oldest of them started when the launch began.
+-- 100 is the kernel's clock tick rate (CLK_TCK).
 function M.game_since(appid)
   local uptime = tonumber((read("/proc/uptime") or ""):match("^([%d.]+)"))
   if not uptime then return nil end
@@ -342,7 +340,6 @@ function M.downloads(root)
   return out
 end
 
--- Power profiles (duodeck-power): /usr/share/duodeck/power-profiles lists "id|name|cpu kHz|gpu Hz|summary|fps".
 local PROFILES = "/usr/share/duodeck/power-profiles"
 local POWER_RUN = "/run/duodeck-power"
 
@@ -357,12 +354,10 @@ function M.power_profiles()
   return out
 end
 
--- The profile duodeck-power applied last; nil before it has run.
 function M.power_active()
   return trim(read(POWER_RUN .. "/active"))
 end
 
--- Asks duodeck-power.path to apply a profile; the request is a file only root acts on.
 function M.power_request(id)
   local f = io.open(POWER_RUN .. "/request", "w")
   if not f then return false end

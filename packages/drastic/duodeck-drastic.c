@@ -10,13 +10,13 @@
 // is where. Its input loop moves the stylus by the relative motion of SDL mouse events and clamps once per frame,
 // so a touch is sent as a move to (0,0), the end of that frame's events, then the move to the touched point.
 //
-// It also evens out DraStic's pacing. DraStic waits for room in its audio buffer by calling SDL_Delay(0) in a loop,
-// and its audio callback asks for 1024 frames (23 ms) at a time, so whenever the buffer is full the frames arrive in
-// bursts and the CPU spins. After a stall at start-up the buffer stays full for good, because DraStic then runs
-// behind its clock and only the audio can let it go on.
+// Pacing: DraStic waits for room in its audio buffer by calling SDL_Delay(0) in a loop, and its audio callback asks
+// for 1024 frames (23 ms) at a time, so whenever the buffer is full the frames arrive in bursts and the CPU spins.
+// After a stall at start-up the buffer stays full for good, because DraStic then runs behind its clock and only the
+// audio can let it go on.
 //
-// DraStic's 3D threads now and then miss a wake-up at start-up and wait for each other for good (white screens),
-// so DraStic's own waits on a condition variable wake up every few milliseconds to check their condition again.
+// 3D threads: they now and then miss a wake-up at start-up and wait for each other for good (white screens), so
+// DraStic's own waits on a condition variable wake up every few milliseconds to check their condition again.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -69,8 +69,6 @@ __attribute__((constructor)) static void init(void) {
     debug = getenv("DUODECK_DRASTIC_DEBUG") != NULL;
 }
 
-// ---------------------------------------------------------------- screens
-
 typedef struct {
     SDL_Texture *tex;
     int w, h;
@@ -87,18 +85,15 @@ static int tex2_w, tex2_h;
 static SDL_Rect dst2 = {0, 0, 640, 480};
 static int win2_w = 640, win2_h = 480;
 
-// the bottom screen's pixels, copied when DraStic unlocks the texture it last drew at the bottom
 static uint32_t *shadow;
 static SDL_Texture *shadow_of;
 static int shadow_w, shadow_h, shadow_new;
 static SDL_Texture *last_bottom;
 
-// this frame's screen draws
 static SDL_Texture *drawn[2];
 static SDL_Rect drawn_dst[2];
 static int ndrawn;
 
-// DraStic's logical size, and whether it is set on the renderer (not while the hook draws a game frame)
 static int logical_w, logical_h, logical_on = 1;
 
 static Screen *screen_of(SDL_Texture *t) {
@@ -327,8 +322,6 @@ void SDL_RenderPresent(SDL_Renderer *r) {
     r_RenderPresent(ren1);
 }
 
-// ---------------------------------------------------------------- input
-
 #define QN 64
 #define EV_BARRIER 0xFFFF0001u
 static SDL_Event queue[QN];
@@ -367,7 +360,6 @@ static void stylus_move(int x, int y, int pressed, int resync) {
     stylus_y = y;
 }
 
-// a touch on the second window; fx, fy from 0 to 1 across the window
 static void touch(int change, int down, float fx, float fy) {
     float px = fx * win2_w, py = fy * win2_h;
     if (change && down) touch_outside = px < dst2.x || px >= dst2.x + dst2.w || py < dst2.y || py >= dst2.y + dst2.h;
@@ -390,7 +382,6 @@ static void touch(int change, int down, float fx, float fy) {
     }
 }
 
-// true when the event is the second window's touch or mouse input, which becomes the stylus
 static int stylus_event(const SDL_Event *e) {
     switch (e->type) {
     case SDL_FINGERDOWN:
@@ -451,7 +442,6 @@ int SDL_PollEvent(SDL_Event *e) {
         case SDL_JOYBUTTONUP:
             e->jaxis.which = 0;
             return 1;
-        // touches and the pointer on the top screen are not the DS's
         case SDL_FINGERDOWN:
         case SDL_FINGERUP:
         case SDL_FINGERMOTION:
@@ -467,8 +457,6 @@ int SDL_PollEvent(SDL_Event *e) {
         return 1;
     }
 }
-
-// ---------------------------------------------------------------- pacing
 
 void SDL_Delay(Uint32 ms) {
     static void (*real)(Uint32);
@@ -493,7 +481,7 @@ static void audio_callback(void *user, Uint8 *stream, int len) {
     Uint32 rd = ring[0], wr = ring[1];
     int level = (wr - rd) & 0xffff, need = len / 2;
     full_callbacks = level >= (int)(ring[4] * 3 / 4) ? full_callbacks + 1 : 0;
-    // full for this long means DraStic is stuck behind its clock: skip audio so it can catch up
+    // A full buffer for this long means DraStic is stuck behind its clock: skip audio so it can catch up.
     if (full_callbacks >= FULL_CALLBACKS && level > need + 1024) {
         ring[0] = (wr - need - 1024) & 0xffff;
         full_callbacks = 0;
@@ -512,8 +500,6 @@ int SDL_OpenAudio(SDL_AudioSpec *desired, SDL_AudioSpec *obtained) {
     }
     return real(desired, obtained);
 }
-
-// ---------------------------------------------------------------- 3D threads
 
 static uintptr_t exe_start, exe_end;
 

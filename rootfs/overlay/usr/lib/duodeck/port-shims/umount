@@ -1,5 +1,4 @@
 #!/bin/bash
-# Counterpart of the mount shim: unmounts a squashfuse mount given its directory or its image.
 target=${!#}
 if [ $# -ge 1 ] && [ -n "$target" ]; then
   path=$(realpath -m "$target")

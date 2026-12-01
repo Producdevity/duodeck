@@ -1,8 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
 # The RG DS's built-in controls presented to Steam as one Steam Deck controller. Adapted from ROCKNIX's
 # 01-rg-ds.yaml. Volume, power, lid and the play key stay ordinary system keys.
-# "DuoDeck Touchpads" exists only while the bottom screen's Trackpads page is open. That page's helper turns
-# touches on the bottom screen into it, and InputPlumber gives them to the Deck's two trackpads.
+# "DuoDeck Touchpads" exists only while the bottom screen's Trackpads page is open.
 version: 1
 kind: CompositeDevice
 name: Anbernic RG DS

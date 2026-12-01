@@ -1,8 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Asks gamescope for a screenshot of the main screen and copies it to ~/Pictures. Prints the file name.
-# The request is the same X property the rest of DuoDeck's screenshot tooling uses; gamescope writes /tmp/gamescope.png
-# and deletes the property when it is done.
 src=/tmp/gamescope.png
 dir=${XDG_PICTURES_DIR:-$HOME/Pictures}
 mkdir -p "$dir" || exit 1

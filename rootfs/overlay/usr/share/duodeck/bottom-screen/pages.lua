@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- The seven pages and their touch targets. draw(S) paints the page S.page; S is main.lua's state.
 local ui = require("ui")
 local geom = require("padgeom")
 local settings = require("settings")
@@ -15,7 +14,6 @@ for i = 1, #M.tabs do
   M.tab_rects[i] = {x = x, y = 416, w = math.floor(i * 640 / #M.tabs) - x, h = 64}
 end
 
--- Buttons with repeat_ = true act when touched and again while held; the others act when the finger lifts on them.
 M.controls = {
   {id = "bright_minus", label = "-", x = 28, y = 58, w = 72, h = 48, repeat_ = true},
   {id = "bright_plus", label = "+", x = 540, y = 58, w = 72, h = 48, repeat_ = true},
@@ -26,13 +24,11 @@ M.controls = {
   {id = "shot", x = 16, y = 316, w = 608, h = 60},
 }
 
--- The two sliders: the drawn track, and the area between the - and + buttons that takes a touch or a drag.
 M.sliders = {
   {id = "bright", x = 116, y = 82, w = 408, hit = {x = 104, y = 40, w = 432, h = 76}},
   {id = "vol", x = 116, y = 194, w = 408, hit = {x = 104, y = 152, w = 432, h = 76}},
 }
 
--- Position along a slider's track, 0 to 1, as ui.slider places the handle.
 function M.slider_frac(s, x)
   return math.max(0, math.min(1, (x - s.x - 12) / (s.w - 24)))
 end
@@ -98,7 +94,6 @@ local function tab_bar(S)
   lg.rectangle("fill", 0, 416, 640, 1)
 end
 
--- Four bars in a box w wide and h high with its top left corner at x, y.
 local function signal_bars(x, y, w, h, dbm)
   local lit = 0
   if dbm then lit = dbm >= -55 and 4 or dbm >= -65 and 3 or dbm >= -75 and 2 or dbm >= -85 and 1 or 0 end
@@ -110,7 +105,6 @@ local function signal_bars(x, y, w, h, dbm)
 end
 
 local fade
--- Strip of 1x64 pixels, opaque at the bottom, used to melt the artwork into the page background.
 local function fade_image()
   if not fade then
     local d = love.image.newImageData(1, 64)
@@ -124,7 +118,6 @@ local function fade_image()
   return fade
 end
 
--- Power draw over the last 5 minutes, one reading every 5 s (main.lua keeps S.power_hist).
 local function power_graph(x, y, w, h, hist, color)
   ui.shape(x, y, w, h, 2, c.bg)
   local n = #hist
@@ -207,7 +200,7 @@ local function playing(S)
   ui.text(ui.duration(S.now_wall - p.since), 16, 344, 44, c.green, nil, nil, true)
 end
 
--- The sensor for "cpu" or "gpu": RK3568 has soc-thermal and gpu-thermal.
+-- RK3568 has soc-thermal and gpu-thermal.
 local function temp(S, kind)
   for _, t in ipairs(S.temps or {}) do
     local n = t.name:lower()
@@ -215,7 +208,6 @@ local function temp(S, kind)
   end
 end
 
--- `text` right-aligned at the card's right edge with the temperature left of it.
 local function head(S, kind, text, color, y)
   ui.text(text, 32, y, 16, color, "right", 268)
   local t = temp(S, kind)
@@ -260,7 +252,6 @@ local function fps_card(S)
     end
     ui.text(note, 344, 150, 16, c.dim)
     local x, y, w, h, top = 344, 184, 220, 200, 50
-    -- A game below 20 fps would run off the top of the graph: its scale grows in steps.
     for _, t in ipairs({100, 200, 500, 1000, 2000}) do
       if (f.p95 or 0) > top then top = t end
     end
@@ -328,7 +319,6 @@ local function perf(S)
   if b and b.watts and b.out then
     ui.text(string.format("%.1f W", b.watts), 32, 365, 20, c.text, "right", 268, true)
   elseif b and b.watts then
-    -- On a charger the gauge shows what the battery takes in, not what the device uses.
     ui.text("on charger", 32, 368, 16, c.dim, "right", 268)
   else
     ui.text("n/a", 32, 368, 16, c.dim, "right", 268)
@@ -435,7 +425,7 @@ end
 
 local pages = {status, playing, perf, downloads, controls, trackpads, settings.draw}
 
--- The caller clears the window to the background colour, which costs a tiled GPU nothing; a full-window fill would.
+-- A full-window fill costs a tiled GPU; the caller clears to the background colour, which costs nothing.
 function M.draw(S)
   pages[S.page](S)
   tab_bar(S)

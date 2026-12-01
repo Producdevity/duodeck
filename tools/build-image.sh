@@ -4,9 +4,9 @@
 # SSH_KEY (default ~/.ssh/id_ed25519.pub) is the public key allowed to log in as root; SSH_KEY= (empty) builds an
 # image without one, where sshd stays off until a key is added (docs/install.md, SSH).
 # DUODECK_VERSION (default dev) is written to /etc/duodeck-release.
-# Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents. On first
-# boot systemd-repart grows root to at most ROOT_GIB and adds p3, an ext4 /home on the rest of the card, so that a
-# later update can replace the root partition without touching Steam, games and saves.
+# Layout: GPT, bootloader at sector 64, p1 FAT32 "DUODECK" at 16 MiB, p2 ext4 root sized to its contents. On first boot
+# systemd-repart grows root to at most ROOT_GIB and adds p3, an ext4 /home, so that an update can replace the root partition
+# without touching Steam, games and saves.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEVICE_NAME=${1:-anbernic-rg-ds}
@@ -56,7 +56,6 @@ FSTAB
 mkdir -p $work/root/etc/repart.d
 printf '[Partition]\nType=root-arm64\nSizeMaxBytes=%sG\n' $ROOT_GIB > $work/root/etc/repart.d/50-root.conf
 printf '[Partition]\nType=home\nLabel=duodeck-home\nFormat=ext4\nSizeMinBytes=1G\n' > $work/root/etc/repart.d/60-home.conf
-# the steam user's home, on the new /home partition
 echo 'd /home/steam 0700 steam steam -' > $work/root/usr/lib/tmpfiles.d/duodeck-home.conf
 echo "$DUODECK_VERSION" > $work/root/etc/duodeck-release
 install -d -m 700 $work/root/root/.ssh
@@ -89,7 +88,6 @@ printf '# Copy to wifi.txt and fill in; it is imported and deleted on the next s
 # keep macOS from adding its index and event logs when it mounts the card
 mkdir $work/boot/.fseventsd
 touch $work/boot/.fseventsd/no_log $work/boot/.metadata_never_index
-# checksums tools/flash.sh verifies the boot files with
 (cd $work/boot && find . -type f | sort | xargs sha256sum) > "out/$DEVICE_NAME/duodeck-$DEVICE_NAME.boot.sha256"
 boot_mb=256
 truncate -s ${boot_mb}M $work/boot.img

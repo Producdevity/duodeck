@@ -24,7 +24,6 @@ int SDL_GetNumVideoDisplays(void)
 	return n == 1 ? 2 : n;
 }
 
-/* SDL_WINDOWPOS_UNDEFINED_DISPLAY(n) or SDL_WINDOWPOS_CENTERED_DISPLAY(n) with n >= 1 */
 static int on_second(int pos)
 {
 	unsigned mask = (unsigned) pos & 0xFFFF0000u;

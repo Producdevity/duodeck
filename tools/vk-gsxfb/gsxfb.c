@@ -127,7 +127,6 @@ static double submit(VkCommandBuffer c) {
     return (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6;
 }
 
-// Render pass, colour target and readback shared by the cases that draw.
 static VkRenderPass rp;
 static VkFramebuffer fb;
 static VkImage img;
@@ -225,7 +224,6 @@ static VkQueryPool xfbquery(void) {
     return qp;
 }
 
-// Results of a transform feedback stream query: primitives written, primitives needed.
 static void readq(VkQueryPool qp, uint32_t i, uint64_t out[2]) {
     out[0] = out[1] = ~0ull;
     VkResult r = vkGetQueryPoolResults(dev, qp, i, 1, 16, out, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);

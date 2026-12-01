@@ -1,12 +1,10 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Keeps squeekboard's automatic display in step with the keyboards: it shows for a focused text field only when no
-# external keyboard is connected. squeekboard counts the seat's keyboard capability, and the RG DS always has one (its
-# buttons, InputPlumber's virtual keyboard), so it is told through the a11y setting screen-keyboard-enabled: true shows
-# the keyboard on focus, false leaves it to the hardware keyboard. An external keyboard is an input device on the USB or
-# Bluetooth bus that has the letter keys; the device's own buttons and InputPlumber's and DuoDeck's virtual devices
-# have none or sit on another bus. Started by labwc's autostart; polls every 2 s, so a plugged or paired keyboard is
-# seen without a restart.
+# Shows squeekboard for a focused text field only when no external keyboard is connected. squeekboard counts the seat's
+# keyboard capability, which the RG DS always has (its buttons, InputPlumber's virtual keyboard), so this sets the a11y setting
+# screen-keyboard-enabled: true shows the keyboard on focus, false leaves it to the hardware keyboard. An external keyboard is a
+# USB or Bluetooth input device that has the letter keys; the device's own buttons and the virtual devices have none or sit on
+# another bus. Started by labwc's autostart.
 import re, subprocess, time
 
 KEY, SCHEMA = "screen-keyboard-enabled", "org.gnome.desktop.a11y.applications"

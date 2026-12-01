@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Shows or hides squeekboard by hand. It also appears by itself when a text field takes the focus.
+# Shows or hides squeekboard by hand.
 bus="busctl --user"
 set -- sm.puri.OSK0 /sm/puri/OSK0 sm.puri.OSK0
 if [ "$($bus get-property "$@" Visible 2>/dev/null | cut -d' ' -f2)" = true ]; then v=false; else v=true; fi

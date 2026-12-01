@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Colours, fonts and the shapes the pages are made of, following the look of Steam's gamepad UI (its Quick Access
--- menu): the values come from steamui/css/sp.css of the installed client. Everything is laid out for 640x480.
+-- Colours, fonts and shapes following the look of Steam's gamepad UI; the values come from steamui/css/sp.css of the
+-- installed client. Laid out for 640x480.
 local lg = love.graphics
 
 local M = {}
@@ -40,8 +40,8 @@ local FAMILIES = {
   {
     regular = {"/usr/share/fonts/liberation/LiberationSans-Regular.ttf"},
     bold = {"/usr/share/fonts/liberation/LiberationSans-Bold.ttf"},
-    -- LÖVE 11 applies no kerning with this font. These are the bold face's pairs among capitals, digits and space,
-    -- from its kern table (version 2.1.5), in units of 1/2048 em; M.label uses them.
+    -- LÖVE 11 applies no kerning with this font: these are the bold face's pairs among capitals, digits and space from its kern
+    -- table (version 2.1.5), in units of 1/2048 em.
     label_kern = {
       [" A"] = -76, [" Y"] = -37, ["11"] = -113, ["A "] = -76, AT = -152, AV = -152, AW = -113, AY = -188, FA = -113,
       ["L "] = -37, LT = -152, LV = -152, LW = -113, LY = -188, ["P "] = -37, PA = -152, RV = -37, RW = -37, RY = -76,
@@ -96,7 +96,6 @@ function M.set(c, a)
   lg.setColor(c[1], c[2], c[3], a or c[4] or 1)
 end
 
--- Shortens text with an ellipsis until it fits.
 function M.fit(font, text, width)
   if font:getWidth(text) <= width then return text end
   local utf8 = require("utf8")
@@ -128,7 +127,6 @@ function M.text(text, x, y, size, color, align, width, bold)
   put_text(font, text, x, y, width, align)
 end
 
--- Time with a smaller AM/PM suffix, left-aligned at x or centred in width.
 function M.clock(text, x, y, size, color, width)
   local time, suffix = text:match("^(%S+)%s+(%a+)$")
   if not time then
@@ -143,8 +141,7 @@ function M.clock(text, x, y, size, color, width)
   M.text(suffix, x + big:getWidth(time) + gap, y + big:getBaseline() - small:getBaseline(), math.floor(size * 0.4), M.color.dim, nil, nil, true)
 end
 
--- Section title as in the Quick Access menu: bold, upper case, spaced out. Steam adds 0.5 px between letters; on this
--- pixel grid that rounds to uneven 1 and 2 px gaps, so this adds a whole pixel.
+-- Steam adds 0.5 px between letters; on this pixel grid that rounds to uneven 1 and 2 px gaps, so this adds a whole pixel.
 function M.label(text, x, y, color, align, width, gap)
   local font = M.font(13, true)
   lg.setFont(font)
@@ -172,8 +169,7 @@ function M.label(text, x, y, color, align, width, gap)
   end
 end
 
--- Filled rounded rectangle; opaque ones get a smooth hairline in the same colour, which anti-aliases the edge (the
--- window has no MSAA).
+-- Opaque shapes get a hairline in their own colour that anti-aliases the edge: the window has no MSAA.
 function M.shape(x, y, w, h, r, color, a)
   M.set(color, a)
   lg.rectangle("fill", x, y, w, h, r, r)
@@ -194,14 +190,12 @@ function M.card(x, y, w, h, color)
   M.shape(x, y, w, h, M.radius, color or M.color.card)
 end
 
--- Meter as the gamepad slider track draws it: 6 px, fully rounded, 15 % white with the value on top.
 function M.bar(x, y, w, h, frac, color)
   frac = math.max(0, math.min(1, frac or 0))
   M.shape(x, y, w, h, h / 2, M.color.track)
   if frac > 0 then M.shape(x, y, math.max(h, w * frac), h, h / 2, color or M.color.accent) end
 end
 
--- The gamepad slider: a 6 px track and a 24 px white handle with a soft shadow.
 function M.slider(x, y, w, frac, color, dimmed)
   frac = math.max(0, math.min(1, frac or 0))
   local cx = x + 12 + (w - 24) * frac
@@ -212,8 +206,7 @@ function M.slider(x, y, w, frac, color, dimmed)
   M.circle(cx, y, 12, dimmed and M.color.dim or M.color.text)
 end
 
--- The gamepad toggle (38x22 in sp.css) at 56x32: a 15 % white rail that is blue when on, and a white knob as tall as
--- the rail with a soft shadow. A disabled toggle has a grey rail and knob and no blue.
+-- The gamepad toggle is 38x22 in sp.css; drawn at 56x32.
 function M.toggle(x, y, on, disabled)
   local rail = disabled and M.color.off or (on and M.color.accent or M.color.track)
   M.shape(x, y, 56, 32, 16, rail)
@@ -223,7 +216,6 @@ function M.toggle(x, y, on, disabled)
   M.circle(cx, y + 16, 16, disabled and M.color.dim or M.color.text)
 end
 
--- style: nil is the grey button, "accent" the blue one for the action a row wants, "off" one that cannot be used.
 function M.button(b, label, pressed, size, style)
   local face = pressed and M.color.text or (style == "accent" and M.color.accent) or (style == "off" and {1, 1, 1, 0.06}) or M.color.button
   M.shape(b.x, b.y, b.w, b.h, M.radius_button, face)

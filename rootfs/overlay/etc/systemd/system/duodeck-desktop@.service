@@ -2,8 +2,7 @@
 Description=DuoDeck desktop session (%i)
 After=systemd-user-sessions.service inputplumber.service getty@tty1.service steam-session.service duodeck-desktop-touch.service
 Wants=inputplumber.service duodeck-desktop-touch.service
-# Starting this unit stops Steam first, and starting steam-session.service stops this one the same way. Nothing enables
-# this unit, so a reboot always starts Steam (docs/desktop.md).
+# Nothing enables this unit, so a reboot always starts Steam (docs/desktop.md).
 Conflicts=getty@tty1.service steam-session.service
 # A desktop that fails must not leave the screens black.
 OnFailure=steam-session.service
@@ -21,7 +20,6 @@ UtmpIdentifier=tty1
 UtmpMode=user
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SEAT=seat0 XDG_VTNR=1
 ExecStartPre=+/usr/bin/chvt 1
-# The pad becomes a mouse and keyboard for the desktop; ExecStopPost gives Steam its Steam Deck controller back.
 ExecStartPre=+/usr/lib/duodeck/desktop/controller desktop
 ExecStart=/usr/lib/duodeck/desktop/session-%i
 ExecStopPost=+/usr/lib/duodeck/desktop/controller gaming

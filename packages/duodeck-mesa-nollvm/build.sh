@@ -1,6 +1,5 @@
 #!/bin/sh
-# Builds Mesa without LLVM (duodeck-mesa-nollvm, docs/portmaster.md) for Arch Linux ARM in Docker on an arm64 host.
-# Output: out/packages/. The base rootfs is cached in cache/alarm.tar.gz.
+# Builds Mesa without LLVM (duodeck-mesa-nollvm, docs/portmaster.md) for Arch Linux ARM in Docker on an arm64 host (output in out/packages/; the base rootfs is cached in cache/alarm.tar.gz).
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

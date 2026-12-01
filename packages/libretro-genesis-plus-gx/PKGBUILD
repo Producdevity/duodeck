@@ -1,5 +1,5 @@
-# Genesis Plus GX for RetroArch, from upstream's master branch. Arch Linux ARM's build is from June 2026, 85 commits
-# behind, before the Mega-CD CPU synchronisation fixes.
+# Genesis Plus GX for RetroArch, from upstream's master branch: Arch Linux ARM's build predates the Mega-CD CPU
+# synchronisation fixes.
 pkgname=libretro-genesis-plus-gx
 _commit=51348f65738b0c75f4b8b4488fbc67645e3769af
 pkgver=20261125.104905.g51348f65738b

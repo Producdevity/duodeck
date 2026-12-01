@@ -1,7 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- The DuoDeck page's behaviour: scrolling, touches and keys on settings.lua's layout, the power profile (through
--- duodeck-power) and the emulators (through duodeck-emulators, which does all the installing). main.lua calls in with
--- its state and helpers; nothing here draws.
+-- The DuoDeck page's behaviour; nothing here draws.
 local sys = require("sys")
 local json = require("json")
 local settings = require("settings")
@@ -14,7 +12,7 @@ local LANE = "dd"
 local CLI = "duodeck-emulators --json "
 local OVERVIEW_GAP, JOBS_GAP, ACTIVE_GAP = 30, 3, 1
 local SLOP = 10
--- Time a fresh profile must have been in force before a reading counts towards its average.
+-- Seconds a newly applied profile runs before its readings count.
 local SETTLE = 20
 local WATTS_FILE = "power-watts"
 
@@ -80,7 +78,6 @@ local function refresh_overview(now, net)
   end, LANE)
 end
 
--- Reads `status` and keeps, for each emulator, its latest install job.
 local function read_jobs(out, now)
   local data = out and json.decode(out)
   if not data or not data.jobs then return end
@@ -145,8 +142,7 @@ local function save_learned(now)
   love.filesystem.write(WATTS_FILE, table.concat(lines, "\n") .. "\n")
 end
 
--- While a game runs on battery, each reading counts towards the average draw of the profile in force; the page
--- shows these next to the profiles. Readings while charging say nothing about what the device uses.
+-- Readings while charging say nothing about what the device uses.
 local profile_since, profile_seen = 0, nil
 function D.sample_power(now)
   local d = S.dd
@@ -271,7 +267,6 @@ function D.tick(now)
       end
     end
   end
-  -- Coasting after a flick.
   if not d.t and d.vel ~= 0 then
     local dt = math.min(0.05, now - (d.fling_at or now))
     d.fling_at = now
@@ -339,7 +334,6 @@ function D.release(touch)
   dirty()
 end
 
--- Returns true when the key was used. Left and right at the end of a row are left to main.lua, which changes page.
 function D.key(key, now)
   local d = S.dd
   local dirs = {up = "up", down = "down", left = "left", right = "right"}

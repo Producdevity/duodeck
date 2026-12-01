@@ -41,7 +41,6 @@ chroot "$root" /usr/bin/ldconfig
 } >/out/fex-mesa.packages.txt
 
 du -sm "$root" | awk '{ print "installed: " $1 " MB" }'
-# the package database and its sync copies are only needed while building
 rm -rf "$root/var/lib/pacman" "$root/var/cache/pacman"
 # both embed build times, which would make every build differ; nothing here runs Java
 rm -f "$root/var/cache/ldconfig/aux-cache" "$root/etc/ca-certificates/extracted/java-cacerts.jks"

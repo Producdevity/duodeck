@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- The first-start screen: shown by duodeck-steam while Steam is not installed. It gets the handheld online (Wi-Fi
--- through NetworkManager, with an on-screen keyboard for touch and controller), then runs duodeck-steam-install and
--- shows its progress. It quits when Steam is installed; duodeck-steam then starts Steam.
+-- The first-start screen, shown by duodeck-steam while Steam is not installed: gets the handheld online (Wi-Fi through
+-- NetworkManager), then runs duodeck-steam-install. Quits when Steam is installed.
 local ui = require("ui")
 local net = require("net")
 local keyboard = require("keyboard")
@@ -39,7 +38,6 @@ local function log(...)
   print("duodeck-setup: " .. table.concat({...}, " "))
 end
 
--- Commands run in two threads: one for nmcli and curl, one for the Steam download.
 local jobs, pending = {}, {}
 local function thread(name)
   local req, res = love.thread.newChannel(), love.thread.newChannel()
@@ -54,8 +52,6 @@ local function run(name, id, cmd, stream)
   jobs[name].req:push({id = id, cmd = cmd, stream = stream})
 end
 A.run = run
-
--- Pages --------------------------------------------------------------------------------------------------------------
 
 local function go(page)
   A.page = page
@@ -144,8 +140,6 @@ local function back()
   end
 end
 
--- Results ------------------------------------------------------------------------------------------------------------
-
 local install_tail = {}
 local function on_result(r)
   if r.id == "online" then
@@ -203,7 +197,6 @@ local function on_result(r)
   end
 end
 
--- Download progress in bytes: finished parts plus the one being written, against the manifest's sizes.
 local manifest, manifest_total
 local function poll_progress()
   if not manifest then
@@ -229,8 +222,6 @@ local function poll_progress()
   end
   A.progress.done, A.progress.total = done, manifest_total
 end
-
--- Input --------------------------------------------------------------------------------------------------------------
 
 local function list_move(d)
   local n = #rows()
@@ -284,7 +275,6 @@ function A.action(a)
   end
 end
 
--- D-pad and stick repeat while held.
 local held, held_t = nil, 0
 local function press_dir(d)
   held, held_t = d, -0.35
@@ -339,7 +329,7 @@ function love.textinput(t)
   if A.page == "text" then type_char(t) end
 end
 
--- Touch arrives as mouse events (SDL's touch-to-mouse); a drag on the list scrolls it instead of choosing a row.
+-- Touch arrives as mouse events (SDL's touch-to-mouse).
 local hits = {}
 local drag
 local function hit(x, y)
@@ -389,8 +379,6 @@ function love.mousereleased(x, y)
   end
 end
 
--- Drawing ------------------------------------------------------------------------------------------------------------
-
 local function add_hit(t)
   hits[#hits + 1] = t
 end
@@ -406,7 +394,6 @@ local function badge(letter, x, y)
   ui.text(letter, x, y + 1, 13, C.bg, "center", 20, true)
 end
 
--- The footer of Steam's gamepad UI: button hints on the right. Each hint can also be tapped.
 local function footer(hints)
   ui.shape(0, FOOT, W, H - FOOT, 0, {0.035, 0.051, 0.071})
   local x = W - M_X
@@ -480,7 +467,6 @@ local function draw_row(n, y, focused)
   ui.text(ui.fit(ui.font(18, true), n.ssid, name_w), M_X + 20, y + 15, 18, C.text, nil, nil, true)
 end
 
--- Rows that are partly outside the list (only while a drag scrolls it) are drawn through a canvas so they can fade.
 local row_canvas
 local function draw_row_faded(n, y, focused, alpha)
   row_canvas = row_canvas or lg.newCanvas(W, ROW_H)
@@ -512,7 +498,6 @@ local function draw_wifi()
     ui.text("Looking for networks", 0, 300, 16, C.dim, "center", W)
   else
     local view = FOOT - 12 - top
-    -- Only whole rows: at rest the list scrolls by rows and follows the focus.
     local fit = math.max(1, math.floor((view + GAP) / PITCH))
     local last = math.max(0, #list - fit)
     if drag then
@@ -562,7 +547,6 @@ local function draw_text()
   local ssid_page = A.mode == "ssid"
   header(ssid_page and "Other network" or A.target.ssid,
     ssid_page and "Enter the network's name." or "Enter the Wi-Fi password.")
-  -- field
   local fx, fy, fw, fh = M_X, 116, 384, 46
   ui.shape(fx, fy, fw, fh, ui.radius, {0.0, 0.0, 0.0, 0.35})
   ui.set(C.accent)
@@ -584,7 +568,6 @@ local function draw_text()
   button("submit", {x = 512, y = fy, w = W - M_X - 512, h = fh}, ssid_page and "Next" or "Connect",
     top_focus and (A.top == 2 or ssid_page), "submit", {top = 2})
   if A.error then ui.text(A.error, M_X, 172, 15, C.amber, "left", W - 2 * M_X) end
-  -- keyboard
   local rects = A.kb:layout(M_X, KB_Y, W - 2 * M_X, KB_H, 6)
   local focus = not top_focus and A.kb:focused()
   for _, r in ipairs(rects) do
@@ -635,8 +618,6 @@ local function draw_failed()
   button("wifi", {x = M_X + 192, y = 170, w = 180, h = 44}, "Wi-Fi", A.fail_sel == 2, "accept", {fail = 2})
   footer({{"A", "Select", "accept"}})
 end
-
--- LÖVE ---------------------------------------------------------------------------------------------------------------
 
 function A.load()
   io.stdout:setvbuf("line")

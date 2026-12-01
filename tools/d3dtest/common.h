@@ -124,7 +124,6 @@ static uint32_t argb(float a, float r, float g, float b) {
   return ((uint32_t)(a * 255) << 24) | ((uint32_t)(r * 255) << 16) | ((uint32_t)(g * 255) << 8) | (uint32_t)(b * 255);
 }
 
-// Terrain-like grid in [-1.2,1.2] x [-0.9,0.9], 4096 triangles.
 static void build_mesh(Vtx *v, uint16_t *idx) {
   for (int j = 0; j <= GY; j++)
     for (int i = 0; i <= GX; i++) {
@@ -143,7 +142,6 @@ static void build_mesh(Vtx *v, uint16_t *idx) {
     }
 }
 
-// Translucent full-screen layers first, then rotating textured quads. Returns the vertex count.
 static int build_quads(Vtx *out, float t) {
   int n = 0;
   for (int q = 0; q < NFILL + NQUADS; q++) {
@@ -173,7 +171,6 @@ static int build_quads(Vtx *out, float t) {
   return n;
 }
 
-// BGRA texels: checkerboard under a soft round alpha falloff.
 static void build_texture(uint32_t *px) {
   for (int y = 0; y < TEXSZ; y++)
     for (int x = 0; x < TEXSZ; x++) {
@@ -185,7 +182,6 @@ static void build_texture(uint32_t *px) {
     }
 }
 
-// Presence of DXVK strings in a loaded DLL image; reports which Direct3D implementation answered.
 static void report_module(const char *name) {
   HMODULE h = GetModuleHandleA(name);
   if (!h) { lg("module %s: not loaded", name); return; }
@@ -213,7 +209,6 @@ static uint32_t crc32_of(const uint8_t *d, size_t n) {
   return ~c;
 }
 
-// bgra: W x H pixels, `pitch` bytes per row. Writes <prefix>.bmp and logs the checksum with the mean colour.
 static uint32_t save_readback(const uint8_t *bgra, int pitch) {
   uint8_t *tight = (uint8_t *)malloc(W * H * 4);
   double sum[3] = {};
@@ -251,7 +246,6 @@ struct Stats {
   int n = 0, steady_n = 0;
   double t0 = 0, prev = 0, steady_t0 = -1;
   void start() { t0 = prev = now_ms(); }
-  // Call after each Present; returns elapsed seconds since start().
   double frame() {
     double t = now_ms();
     // GetTickCount matches the time stamps of WINEDEBUG=+timestamp, so a stall can be matched to the Wine log.

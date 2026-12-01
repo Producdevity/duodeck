@@ -1,11 +1,8 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Gives each touch panel a device name of its own. Both Goodix panels of the RG DS report the same name, vendor and
-# product, and labwc maps a touchscreen to an output by name, so it cannot tell them apart. This grabs each panel listed
-# in /etc/duodeck/touch-panels and repeats its events on a uinput device named "DuoDeck Touch <output>", with the same
-# axes, buttons and properties. labwc's rc.xml maps those names to their outputs.
-# Run by duodeck-desktop-touch.service while the desktop runs, as root. Gaming mode does not use it: gamescope reads the
-# panels itself.
+# Both Goodix panels of the RG DS report the same name, vendor and product, and labwc maps a touchscreen to an output by
+# name, so it cannot tell them apart. This repeats each panel listed in /etc/duodeck/touch-panels on a uinput device named
+# "DuoDeck Touch <output>", which labwc's rc.xml maps to its output.
 # Test: DUODECK_TOUCH_SOURCES="DSI-2=/dev/input/eventA DSI-1=/dev/input/eventB" replaces the lookup of the panels.
 import fcntl, os, selectors, signal, socket, struct, sys
 

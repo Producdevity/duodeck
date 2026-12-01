@@ -21,7 +21,6 @@ esac
 FAKE
 chmod +x "$tmp/nmcli"
 fail=0
-# check EXPECT RADIO STATE AUTO CONNS: EXPECT is yes when "device connect wlp1s0" must be called
 check() {
   expect=$1; shift
   : >"$tmp/log"

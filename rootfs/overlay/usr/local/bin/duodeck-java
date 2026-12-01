@@ -126,11 +126,10 @@ def arc_settings_int(path, key, value, default):
 
 
 def mindustry(game, size):
-    # Mindustry opens 900x700 and lays out its interface for that. gamescope's X screen is the handheld's 640x480:
-    # the window's edges were outside it, where the pointer cannot reach (Back and OK), and at full interface scale
-    # the logo covers Play and in-game texts are cut off. So the window gets the screen's size and the interface the
-    # scale that fits the game's own 700 lines into the screen's height (70 % at 480).
-    # This is done once, so a player who sets the scale back to 100 % keeps it.
+    # Mindustry opens 900x700 and lays out its interface for that; gamescope's X screen is 640x480. The window's edges
+    # (Back, OK) would be out of the pointer's reach, and at full scale the logo covers Play and in-game texts are cut
+    # off. So the window gets the screen's size and the interface the scale that fits the game's own 700 lines into the
+    # screen's height (70 % at 480). Done once, so a player who sets the scale back to 100 % keeps it.
     w, h = size
     state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "duodeck-java")
     done = os.path.join(state, "mindustry-uiscale")
@@ -178,7 +177,6 @@ def aot(java_bin, classpath, vm, name):
     if recorded:
         build = [java_bin] + vm + ["-XX:AOTMode=create", "-XX:AOTConfiguration=" + base + ".record",
                                    "-XX:AOTCache=" + base + ".part", "-cp", ":".join(classpath)]
-        # The record is dropped either way: a failed build makes the next start record again.
         build = ["systemd-run", "--user", "--quiet", "--collect", "--unit=duodeck-java-aot-" + key.hexdigest()[:16],
                  "-p", "Nice=19", "-p", "IOSchedulingClass=idle", "sh", "-c",
                  '"$@" && mv "$0.part" "$0.aot"; rm -f "$0.record" "$0.part"', base] + build
@@ -216,8 +214,7 @@ if "SteamLaunch" in prefix and "--" in prefix[prefix.index("SteamLaunch"):]:
 cmd = prefix + [java_bin] + vm + aot_vm + ["-cp", ":".join(classpath), cfg["mainClass"]] + game_args + args[i + 1:]
 if not build:
     os.execvp(cmd[0], cmd)
-# The cache is built after the game, when its memory is free again, and outside Steam's process tree, which Steam
-# waits for. If this wrapper does not get there, the next start builds it.
+# The cache is built after the game, when its memory is free again, and outside Steam's process tree, which Steam waits for.
 for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(s, lambda *_: None)
 try:

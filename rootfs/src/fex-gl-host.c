@@ -54,7 +54,6 @@ static int on_error(Display *dpy, void *event) {
   return 0;
 }
 
-// Runs one context call with X errors on the host connection caught; a failed call returns NULL
 #define TRAPPED(dpy, call)                                   \
   do {                                                       \
     GLXContext ctx = NULL;                                   \

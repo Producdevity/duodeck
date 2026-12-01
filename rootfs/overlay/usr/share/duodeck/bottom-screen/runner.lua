@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Thread: runs shell commands one after another so the main thread never waits for one. Started with the names of
--- its request and result channels; each lane has its own thread, so a slow command does not hold up another lane.
+-- Thread: runs shell commands one after another; started with the names of its request and result channels.
 require("love.thread")
 local proc = require("proc")
 local req_name, res_name = ...

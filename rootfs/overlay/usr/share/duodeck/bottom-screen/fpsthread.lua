@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Thread: runs fps.lua and forwards its frame intervals in milliseconds, in batches of about half a second.
+-- Thread: runs fps.lua and forwards its frame intervals in milliseconds.
 require("love.thread")
 require("love.timer")
 local proc = require("proc")

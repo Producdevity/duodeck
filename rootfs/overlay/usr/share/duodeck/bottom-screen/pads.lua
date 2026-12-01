@@ -44,8 +44,7 @@ local EVIOCGABS = 0x80184540
 local POLLIN, SIG_BLOCK, PR_SET_PDEATHSIG = 1, 0, 1
 local SIGHUP, SIGINT, SIGPIPE, SIGTERM = 1, 2, 13, 15
 local OUT_MAX = 65535
--- InputPlumber opens the new device a moment after it appears; a touch sent before then would be lost or, worse,
--- land in the wrong slot.
+-- InputPlumber opens the new device a moment after it appears; an earlier touch would be lost or land in the wrong slot.
 local SETTLE = 0.8
 
 io.stdout:setvbuf("line")
@@ -69,7 +68,7 @@ local function int(v)
   return ffi.cast("int", v)
 end
 
--- Signals arrive through a descriptor so the loop can clean up; a write to a closed stdout fails instead of killing.
+-- Signals arrive through a descriptor so the loop can clean up; a write to a closed stdout then fails instead of killing.
 local mask = ffi.new("char[128]")
 C.sigemptyset(mask)
 for _, s in ipairs({SIGHUP, SIGINT, SIGPIPE, SIGTERM}) do C.sigaddset(mask, s) end
@@ -88,8 +87,8 @@ local x_max = abs_max(ABS_MT_POSITION_X)
 local y_max = abs_max(ABS_MT_POSITION_Y)
 local last_slot, first_slot = abs_max(ABS_MT_SLOT)
 
--- A slot keeps its values between touches and the kernel sends only changes, so a finger that lands on the same row
--- or column as the slot's last one brings no X or Y. Start from the values the slots hold now.
+-- The kernel sends only changed slot values, so a finger that lands on the same row or column as the slot's last one brings
+-- no X or Y: start from the values the slots hold now.
 local nslots = math.min(tonumber(last_slot) + 1, 16)
 local slot_vals = ffi.new("int32_t[17]")
 local function slot_values(code, scale)
@@ -220,7 +219,6 @@ local function finger_up(f, t)
   end
 end
 
--- Fingers on the bottom screen by its own slot numbers.
 local fingers, slot, dropped = {}, first_slot, false
 local function finger(s)
   local f = fingers[s]

@@ -2,8 +2,6 @@
 # PipeWire, X11/Wayland and codec libraries unpacked into /usr/lib32 (the layout muOS, ROCKNIX and KNULLI use, which
 # ports' scripts expect), the loader at /usr/lib/ld-linux-armhf.so.3, and Mesa's Panfrost OpenGL, GLES and EGL
 # cross-built for armhf from the same source and patches as the aarch64 packages.
-# build.sh makes the tree this package installs; the licence and package list of the Arch Linux ARM packages in it are
-# in /usr/share/licenses/duodeck-armhf and /usr/share/duodeck/armhf.packages.txt.
 pkgname=duodeck-armhf
 pkgver=26.3.1
 pkgrel=1

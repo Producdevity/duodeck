@@ -13,6 +13,5 @@ labwc &
 pid=$!
 wait "$pid"
 wait "$pid"
-# labwc ended by itself (a crash or Exit in its menu) rather than because the unit was stopped: go back to Steam.
 [ -n "$stopping" ] || systemctl --no-block start steam-session.service
 exit 0

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- DuoDeck bottom-screen companion. Draws only when something on the shown page changed and sleeps between polls.
--- DUODECK_BOTTOM_SHOT=<dir> instead renders every page with invented data into <dir> and quits.
--- DUODECK_BOTTOM_LIVE=<dir> runs normally and also saves each drawn frame of the live data as <dir>/page<N>.png.
+-- DuoDeck bottom-screen companion.
+-- DUODECK_BOTTOM_SHOT=<dir>: render every page with invented data into <dir> and quit.
+-- DUODECK_BOTTOM_LIVE=<dir>: run normally and save each drawn frame as <dir>/page<N>.png.
 local ffi = require("ffi")
 local ui = require("ui")
 local sys = require("sys")
@@ -17,14 +17,11 @@ int msgget(int key, int flags);
 local lg = love.graphics
 local SHOT_DIR = os.getenv("DUODECK_BOTTOM_SHOT")
 local LIVE_DIR = os.getenv("DUODECK_BOTTOM_LIVE")
--- The loop sleeps IDLE_WAIT between polls. While a finger holds a button, drags a slider or rests on a trackpad it
--- wakes once per FRAME instead (the panel's refresh), so moves are drawn as they come. Waiting in SDL for the next
--- event instead cost more CPU, idle and while drawing, for no lower latency.
+-- Sleeping IDLE_WAIT (FRAME while a finger is down) instead of waiting in SDL for events: waiting cost more CPU, idle and
+-- while drawing, for no lower latency.
 local IDLE_WAIT, FRAME = 0.05, 1 / 60
--- While a game has the focus the Trackpads page draws half as often: its frames took about 7 % of Balatro's frame rate
--- at 60 Hz. The pads reach Steam through InputPlumber either way; only the drawn dot follows the finger less closely.
+-- At 60 Hz the Trackpads page took about 7 % of Balatro's frame rate, so it draws at half that while a game has the focus.
 local PADS_GAME_FRAME = 1 / 30
--- Shortest time between two system writes while a slider moves; the last value is always written when it stops.
 -- Each backlight write runs a udev rule (70-duodeck-backlight.rules) and each volume change starts pactl.
 local BRIGHT_GAP, VOL_GAP = 0.05, 0.2
 local DIR = love.filesystem.getSource()
@@ -38,20 +35,17 @@ local scan = sys.scan()
 local root = sys.steam_root()
 local due = {clock = 0, slow = 0, fast = 0, vol = 0, dl = 0, events = 0}
 local held, cpu_prev, ssid, ssid_at, dl_prev = nil, nil, nil, -1e9, {}
--- Commands run on lanes, each a thread of its own: "audio" for volume and mute, "main" for the rest.
 local lanes, jobs, next_id = {}, {}, 0
 local ui_sounds = true
 local watch_chan = love.thread.getChannel("root_props")
 local fps_chan = love.thread.getChannel("fps_out")
 local fps_thread, fps_qid, fps_stop_sent, fps_last, qid_try = nil, nil, false, -1e9, -1e9
--- Without a frame for this long a game's frame rate is no longer the average of its last frames.
 local FRAME_TIMEOUT = 2.5
 local TRACKPADS, DUODECK = 6, 7
 local pads_chan = love.thread.getChannel("pads_out")
 local pads_thread, pads_stop_sent = nil, false
 local events_chan = love.thread.getChannel("audio_events")
 local events_thread, events_tried = nil, -1e9
--- Runs a command and passes each line of its output to a channel, then "exit".
 local LINES_THREAD = [[
 require("love.thread")
 local proc = require("proc")
@@ -118,7 +112,6 @@ local function reap()
   end
 end
 
--- Steam's UI sounds, unless Steam's own setting turns them off or the output is muted.
 local function sfx(name)
   if ui_sounds and S.volume and not S.volume.muted then sound.play(name, root, love.timer.getTime()) end
 end
@@ -144,8 +137,6 @@ end
 
 local VOL_GET = "timeout 3 pactl get-sink-volume @DEFAULT_SINK@; timeout 3 pactl get-sink-mute @DEFAULT_SINK@"
 
--- A volume the user is setting: shown at once, sent to PipeWire at most every VOL_GAP seconds while a slider moves,
--- and once more when the change ends; the sound for it plays after that last change is applied.
 local vol = {want = nil, sent = nil, at = -1e9, final = false, sound = nil}
 
 local function refresh_volume(out)
@@ -178,9 +169,7 @@ local function vol_pump(now)
   end, "audio")
 end
 
--- `pactl subscribe` reports every change of a sink or of the default sink, also those made by Steam or the volume
--- keys. Without it the volume is read every 10 s while it is shown. It gets SIGTERM when this process ends, however it
--- ends; it would otherwise outlive the app.
+-- `pactl subscribe` gets SIGTERM however this process ends, or it would outlive the app.
 local function events_manage(now)
   local line = events_chan:pop()
   while line do
@@ -230,7 +219,6 @@ local function refresh_overlay()
   put("overlay", sys.overlay())
 end
 
--- One reading of the battery's power every 5 s for the Status page's graph: the last 5 minutes.
 local function power_history(now)
   local b = S.battery
   if not (b and b.watts) then return end
@@ -290,7 +278,7 @@ local function scan_downloads(now)
   put("downloads", list)
 end
 
--- Library art is up to 3840 px wide; the page shows it at most 640 px wide, so keep only a panel-sized copy.
+-- Library art is up to 3840 px wide; the page shows at most 640 px, so keep a panel-sized copy.
 local function load_art(path)
   local f = io.open(path, "rb")
   if not f then return nil end
@@ -346,8 +334,8 @@ local function watch_poll()
   end
 end
 
--- gamescope and mangoapp both call ftok("mangoapp", 65) in their working directory, which has no such file, so the
--- key is -1. This process runs from / for the same result.
+-- gamescope and mangoapp call ftok("mangoapp", 65) in their working directory, which has no such file: the key is -1.
+-- This process runs from / for the same result.
 local function find_queue(now)
   if now - qid_try < 3 then return end
   qid_try = now
@@ -356,8 +344,6 @@ local function find_queue(now)
   fps_qid = id >= 0 and id or nil
 end
 
--- The rate comes from the newest frames that span about 3 s (at most 60), so a game that slows to a few frames a
--- second shows that rate within seconds, and one at 0.3 fps still has a value.
 local function summarize(ring)
   local n, count, span = #ring, 0, 0
   for i = n, 1, -1 do
@@ -410,8 +396,6 @@ local function fps_manage(now)
   elseif not fps_qid then
     state = "noqueue"
   elseif now - fps_last < FRAME_TIMEOUT or S.play then
-    -- While a game has the focus its page keeps a rate: a game below one frame in 2.5 s still has one, and "no
-    -- frames" would flip in and out as single frames arrive.
     state = "live"
   else
     state = "idle"
@@ -424,8 +408,6 @@ local function fps_manage(now)
     dirty = true
   end
   if state == "live" then
-    -- After FRAME_TIMEOUT without a new frame the rate shown falls to one frame over the time since the last one, so a
-    -- game that stopped drawing reads 0.
     local f = S.fps
     local since = now - fps_last
     local shown, wait = f.fps or 0, nil
@@ -437,8 +419,6 @@ local function fps_manage(now)
   end
 end
 
--- pads.lua runs only while the Trackpads page is shown. It reads the bottom touchscreen next to gamescope, so the
--- touches still reach this app, which only draws them.
 local function pads_poll()
   local line = pads_chan:pop()
   while line do
@@ -463,7 +443,6 @@ local function pads_poll()
   end
 end
 
--- The touch panel of the screen this app is on, from the list duodeck-session picked the screen from.
 local function touch_node()
   local output = os.getenv("DUODECK_SECOND_OUTPUT")
   local f = output and io.open("/etc/duodeck/touch-panels")
@@ -567,7 +546,6 @@ local function act(id)
   end
 end
 
--- A slider follows the finger that touched it, wherever that finger moves, until it lifts.
 local function drag_to(x)
   local d = S.drag
   local f = pages.slider_frac(d.s, x)
@@ -657,8 +635,7 @@ local function button(id)
   end
 end
 
--- Each touch is followed by its id, so a finger on a trackpad or a second finger never moves a slider or releases a
--- button that another finger holds.
+-- Each touch carries its id, so one finger never moves a slider or releases a button that another holds.
 local function press(touch, x, y)
   if y >= 416 then
     for i, r in ipairs(pages.tab_rects) do
@@ -713,8 +690,7 @@ local function release(touch)
   end
 end
 
--- Touches are handled as touches, not as the mouse SDL makes of the first finger, so the tabs answer a second
--- finger while another one is on a trackpad.
+-- Touches, not the mouse SDL makes of the first finger, so the tabs answer a second finger while one is on a trackpad.
 function love.mousepressed(x, y, button_, istouch)
   if button_ == 1 and not istouch then press("mouse", x, y) end
 end

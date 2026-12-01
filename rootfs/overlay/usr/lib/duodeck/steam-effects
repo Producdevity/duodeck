@@ -262,9 +262,9 @@ PAGE_JS = r"""
 })()
 """
 
-# Steam's property animation class (the webpack module holding m_fnBoundAnimationFunc) gets a Start() that ends a
-# scroll animation of a react-virtualized list in the same call; End() sets the final value and fires onComplete, as
-# when the animation runs out. Other animations are left alone: one caller sets state after Start().
+# Start() of Steam's property animation class (the webpack module holding m_fnBoundAnimationFunc) ends a scroll animation of
+# a react-virtualized list in the same call, End() setting the final value and firing onComplete. Other animations are left
+# alone: one caller sets state after Start().
 SNAPSCROLL_JS = r"""
 (() => {
   if (window.__duodeckSnapScroll) return 'again';
@@ -304,9 +304,8 @@ SNAPSCROLL_JS = r"""
 })()
 """
 
-# Steam's focus navigation source stays on the controller: mouse, touch and trackpad input no longer switch it, and it
-# is set to the controller at start (Steam starts on mouse). Each switch adds or removes "Focusable" on every Panel,
-# which restyles the whole window (about 960 elements, close to 1 s) on the next D-pad press.
+# Each switch of Steam's focus navigation source adds or removes "Focusable" on every Panel, which restyles the whole window
+# (about 960 elements, close to 1 s) on the next D-pad press, so it stays on the controller (Steam starts on mouse).
 NAVPIN_JS = r"""
 (() => {
   if (window.__duodeckNavPin) return 'again';
@@ -332,10 +331,10 @@ NAVPIN_JS = r"""
 """
 
 
-# The first D-pad press of a move (not its repeats) is dispatched inside React's startTransition. The focus classes
-# come from useSyncExternalStore, which React always renders synchronously; every other state update the move triggers
-# (hero art, game details) becomes a time-sliced transition, so the frame with the new focus no longer waits for them.
-# Repeats stay synchronous: as transitions, a held D-pad moved half as many cards.
+# The first D-pad press of a move (not its repeats) is dispatched inside React's startTransition. The focus classes come from
+# useSyncExternalStore, which React always renders synchronously; every other state update the move triggers (hero art, game
+# details) becomes a time-sliced transition, so the frame with the new focus no longer waits for them. Repeats stay
+# synchronous: as transitions, a held D-pad moved half as many cards.
 FOCUSFIRST_JS = r"""
 (() => {
   if (window.__duodeckFocusFirst) return 'again';
@@ -379,10 +378,9 @@ FOCUSFIRST_JS = r"""
 })()
 """
 
-# During a D-pad move the newly focused element gets Steam's gpfocus class straight away (and the old one loses it),
-# and the useSyncExternalStore notifications the move fires (focus state, MobX observers, queries) are held until
-# the window has drawn its next frame. React then renders the move as before and sets the same classes. Without this
-# the frame with the new focus waits for that whole synchronous re-render (about 125 ms on the home screen).
+# Without this the frame with the new focus waits for the whole synchronous re-render of a D-pad move (about 125 ms on the home
+# screen): the newly focused element gets Steam's gpfocus class at once and the useSyncExternalStore notifications the move fires
+# are held until the next frame, when React sets the same classes.
 FOCUSECHO_JS = r"""
 (() => {
   if (window.__duodeckFocusEcho) return 'again';

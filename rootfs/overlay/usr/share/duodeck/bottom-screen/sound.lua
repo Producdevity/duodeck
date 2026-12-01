@@ -1,9 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Steam's own gamepad UI sounds, for the same actions Steam plays them for (steamui/sp.js: the gamepad slider, toggle,
--- button and tab code). The files are read from the Steam install on first use and never copied; without them nothing
--- plays. The caller decides whether sounds are on (Steam's "Enable UI sounds", mute).
--- OpenAL is driven directly instead of through love.audio, whose pool thread wakes every 5 ms for good. The device is
--- opened on the first sound and paused when nothing has played for a while, which stops its PipeWire stream.
+-- Steam's own gamepad UI sounds (steamui/sp.js: the gamepad slider, toggle, button and tab code), read from the Steam
+-- install on first use and never copied. OpenAL is driven directly: love.audio's pool thread wakes every 5 ms for good. The
+-- device is opened on the first sound and paused when idle, which stops its PipeWire stream.
 local ffi = require("ffi")
 
 ffi.cdef([[
@@ -93,7 +91,6 @@ local function playing()
   return value[0] == AL_PLAYING
 end
 
--- Plays the named sound from the Steam install at root; returns true if it started.
 function M.play(name, root, now)
   if now - last < MIN_GAP or not open() then return false end
   local b = buffer(name, root)

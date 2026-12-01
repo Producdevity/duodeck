@@ -44,8 +44,6 @@ def norm(title):
     return re.sub(r"[^a-z0-9]+", "", t)
 
 
-# ---------------------------------------------------------------- the database
-
 def dat_path(system):
     return os.path.join(CACHE, "dat", "%s.json" % system)
 
@@ -111,8 +109,6 @@ def rank(name, wanted_tags):
     bad = any(re.match(r"(Beta|Proto|Demo|Sample|Pirate|Rev |Alt)", t) for t in tags)
     return (score, bad, region, len(tags), name)
 
-
-# ---------------------------------------------------------------- what identifies a game file
 
 def file_crc(path):
     """CRC32 of the game data: for a zip its single game's stored CRC, for a cue sheet its first track."""
@@ -238,8 +234,6 @@ def _identify(system, dat, path, title_hint, serial_hint):
             return sorted(names, key=lambda n: rank(n, tags))[0]
     return None
 
-
-# ---------------------------------------------------------------- thumbnails
 
 def thumb_path(system, kind, name):
     return os.path.join(CACHE, system, kind, safe_name(name) + ".png")

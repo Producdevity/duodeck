@@ -1,15 +1,16 @@
 #!/bin/bash
 # Builds the source release asset that ships next to an image: <outdir>/duodeck-<version>-sources.tar, split into
-# .partNN files when it is over SPLIT_MIB (default 1900), and its index SOURCES.md, inside the tar and next to it.
+# .partNN files over SPLIT_MIB (default 1900), and its index SOURCES.md, inside the tar and next to it.
 #   tools/release-sources.sh [--db rootfs.tar] [--fex-packages list] [--debian-versions tsv] [--estimate]
 #                            <version> <commit> <packages-file> <outdir>
 # <packages-file> is `pacman -Q` run in the image; an optional third column is the pkgbase. Without it, --db reads the
 # pkgbase from the pacman database in the image's rootfs tar. --fex-packages defaults to
-# out/fex-rootfs/fex-mesa.packages.txt. --debian-versions is the image's /usr/share/duodeck/duodeck-screenshot.debian.tsv;
-# without it, Debian's current glibc is bundled. Version-control sources are bundled as the tree at the pinned commit, without
-# history. Packages whose PKGBUILD runs `cargo fetch` also get the crates, from `cargo vendor --locked`. --estimate resolves every PKGBUILD, fetches and sizes those trees, and sizes the other upstream files with
-# HEAD requests. Downloads are cached in cache/sources/. Exits 1 when a source is missing.
-# Free space on the cache and output volumes must stay above MIN_FREE_GB (default 20).
+# out/fex-rootfs/fex-mesa.packages.txt. --debian-versions is the image's
+# /usr/share/duodeck/duodeck-screenshot.debian.tsv; without it, Debian's current glibc is bundled.
+# Version-control sources are bundled as the tree at the pinned commit, without history. Packages whose PKGBUILD runs
+# `cargo fetch` also get the crates, from `cargo vendor --locked`. --estimate resolves every PKGBUILD, fetches and sizes
+# those trees, and sizes the other upstream files with HEAD requests. Downloads are cached in cache/sources/.
+# Exits 1 when a source is missing. Free space on the cache and output volumes must stay above MIN_FREE_GB (default 20).
 set -euo pipefail
 
 ALARM_GIT=https://github.com/archlinuxarm/PKGBUILDs
@@ -21,14 +22,14 @@ export GIT_TERMINAL_PROMPT=0
 
 # ---- inside the Arch Linux ARM container: resolve PKGBUILDs and run makepkg --allsource
 
-gitlab_path() { # Arch's pkgbase to its packaging repo name, as pkgctl maps it
+gitlab_path() {
   local p
   p=$(printf %s "$1" | sed -E 's/([a-zA-Z0-9]+)\+([a-zA-Z]+)/\1-\2/g; s/\+/plus/g; s/[^a-zA-Z0-9_.-]/-/g; s/[_-]{2,}/-/g')
   [ "$p" = tree ] && p=unix-tree
   echo "$p"
 }
 
-pkgbuild_version() { # PKGBUILD
+pkgbuild_version() {
   local e v r
   field() { sed -n -E "s/^$1=[\"']?([^\"'[:space:]#]*).*/\1/p" "$2" | head -n1; }
   e=$(field epoch "$1") v=$(field pkgver "$1") r=$(field pkgrel "$1")
@@ -39,7 +40,7 @@ pkgbuild_version() { # PKGBUILD
   fi
 }
 
-alarm_find() { # pkgbase version: prints "commit dir" of the Arch Linux ARM PKGBUILD at that version
+alarm_find() {
   local dirs c d tmp
   dirs=$(awk -F/ -v b="$1" '$2 == b { print $1 "/" $2 }' /state/alarm-paths)
   [ -n "$dirs" ] || return 1
@@ -54,7 +55,7 @@ alarm_find() { # pkgbase version: prints "commit dir" of the Arch Linux ARM PKGB
   return 1
 }
 
-arch_fetch() { # pkgbase version workdir: prints the origin, or the reason it failed
+arch_fetch() {
   local repo url tag code commit
   repo=$(gitlab_path "$1") tag=${2//:/-}
   url=$ARCH_GIT/$repo
@@ -77,14 +78,14 @@ arch_fetch() { # pkgbase version workdir: prints the origin, or the reason it fa
   echo "[$repo $tag]($url/-/tree/$tag) ($commit)"
 }
 
-repo_for() { # url: the cached shallow repository for it
+repo_for() {
   local r
   r=/cache/git/$(printf %s "$1" | sed -E 's|^[a-z+]+://||; s|/+$||; s|\.git$||; s|[^A-Za-z0-9._-]|_|g')
   [ -d "$r" ] || flock /cache/git/.lock sh -c '[ -d "$1" ] || git init -q --bare "$1"' _ "$r"
   echo "$r"
 }
 
-git_pin() { # repo url fragment: fetches what the fragment names, one commit deep; sets commit, pin_note, unpinned
+git_pin() {
   local r=$1 u=$2 v=${3#*=} ref dst err
   pin_note="" unpinned=0
   case $3 in
@@ -117,7 +118,7 @@ git_pin() { # repo url fragment: fetches what the fragment names, one commit dee
   [[ $ref != "$v" || $commit == "$v" ]]
 }
 
-hg_pin() { # url fragment name: clones the Mercurial repository once; sets commit, pin_note, unpinned, hgrepo
+hg_pin() {
   local v=${2#*=}
   pin_note="" unpinned=0
   case $2 in
@@ -136,14 +137,14 @@ hg_pin() { # url fragment name: clones the Mercurial repository once; sets commi
   commit=$(hg -R "$hgrepo" log -r "$v" -T '{node}')
 }
 
-official_mirror() { # url: the same repository on the project's other official host; makepkg's checksum still applies
+official_mirror() {
   case $(norm_url "$1") in
     git.gnu.org.ua/gdbm) echo https://git.savannah.gnu.org/git/gdbm.git ;;
     *) return 1 ;;
   esac
 }
 
-arch_mirror() { # pkgbase version name: the git mirror of that source inside Arch's own source package, if published
+arch_mirror() {
   local d=/cache/archsrc/$1-$2 f
   if [ ! -d "$d/$3" ]; then
     f=$(printf %s "$1-$2.src.tar.gz" | sed 's/:/%3A/g; s/+/%2B/g')
@@ -154,7 +155,7 @@ arch_mirror() { # pkgbase version name: the git mirror of that source inside Arc
   echo "$d/$3"
 }
 
-git_archive() { # repo commit prefix: the tree at that commit as a checkout has it, as a tar on stdout
+git_archive() {
   local t
   t=$(mktemp -d)
   git init -q --bare "$t"
@@ -167,7 +168,7 @@ git_archive() { # repo commit prefix: the tree at that commit as a checkout has 
 
 norm_url() { printf %s "$1" | tr 'A-Z' 'a-z' | sed -E 's|^[a-z+]+://([^@/]*@)?||; s|/+$||; s|\.git$||'; }
 
-remote_size() { # url: Content-Length of the final response, or nothing
+remote_size() {
   curl -sIL --max-time 30 "$1" | tr -d '\r' |
     awk '/^HTTP\// { l = "" } tolower($1) == "content-length:" { l = $2 } END { print l }'
 }
@@ -198,14 +199,14 @@ cargo_vendor() { # destdir: runs prepare(), whose cargo fetch settles each Cargo
   [ -s "$work/.cargo" ] || { echo "no Cargo.lock after prepare()" >>"$log"; return 1; }
 }
 
-job() { # part pkgbase version binary-packages
+job() {
   local part=$1 base=$2 ver=$3 names=$4 key out work origin="" note="" found c d log
   local i j k s p u f r sha path sm smurl why top n bytes=0 unsized="" nunsized=0 len depth label pre
   local commit pin_note unpinned hgrepo b1 b2 m
   local -a lines=() protos=() vnames=() urls=() repos=() commits=() notes=() flags=() hgrepos=() q=() extra=()
   key=$base-$ver out=/cache/srcpkg/$1/$base-$ver.src.tar.gz work=/cache/work/$1/$base-$ver
   local vcs=/state/vcs/$part/$key dl=/cache/dl/$part/$key cargo=/state/cargo/$part/$key usescargo=0
-  result() { # status origin note bytes
+  result() {
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$part" "$base" "$ver" "$names" "$2" "$3" "$4" >"/state/results/$part/$key"
     echo "[$part] $key: $1${3:+ ($3)}"
   }
@@ -246,7 +247,6 @@ job() { # part pkgbase version binary-packages
     sed -n -E 's/^\tsource(_[^ ]+)? = //p' | awk '!seen[$0]++')
   [ ${#lines[@]} -gt 0 ] || [ -f "$work/PKGBUILD" ] || { fail "no PKGBUILD"; return; }
 
-  # Version-control sources: the tree makepkg checks out, at the commit it resolves to, without history.
   for i in "${!lines[@]}"; do
     s=${lines[i]} p=$(get_protocol "${lines[i]}")
     protos[i]=$p
@@ -280,7 +280,7 @@ job() { # part pkgbase version binary-packages
     q+=("${repos[i]}|$commit|${vnames[i]}|${vnames[i]}|$u|0")
   done
 
-  walk() { # submodules of everything queued, at the commits their superprojects record
+  walk() {
     while [ ${#q[@]} -gt 0 ]; do
       IFS='|' read -r r c pre label u depth <<<"${q[0]}"
       q=("${q[@]:1}")
@@ -336,7 +336,7 @@ job() { # part pkgbase version binary-packages
   walk || { fail "cannot resolve the submodules"; return; }
 
   : >"$work/.vcs/records"
-  vcs_tar() { # index-or-extra: writes the tree's tar to stdout
+  vcs_tar() {
     if [[ $1 == x* ]]; then
       IFS='|' read -r r sha pre _ <<<"${extra[${1#x}]}"
       git_archive "$r" "$sha" "$pre"
@@ -383,8 +383,6 @@ job() { # part pkgbase version binary-packages
     return
   fi
 
-  # The PKGBUILD and its local files from makepkg --source, with every other upstream file makepkg downloads and
-  # checks against the PKGBUILD's checksums, and the version-control trees.
   mkdir -p "$dl"
   for i in "${!vnames[@]}"; do
     rm -rf "${dl:?}/${vnames[i]}"
@@ -507,7 +505,7 @@ abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd)" "$(basename "$1")
 step() { echo "== $(date +%H:%M:%S) $*"; }
 gb() { awk -v k="$1" 'BEGIN { printf "%.1f", k / 1048576 }'; }
 avail_kb() { df -k "$ROOT/cache" "$outdir" | awk 'NR > 1 && (m == "" || $4 < m) { m = $4 } END { print m }'; }
-space_ok() { # [kB still to be written]
+space_ok() {
   local free
   free=$(avail_kb)
   if [ $((free - ${1:-0})) -lt $((MIN_FREE_GB * 1048576)) ]; then
@@ -516,7 +514,7 @@ space_ok() { # [kB still to be written]
     return 1
   fi
 }
-fetch() { # url sha256 destination
+fetch() {
   [ -f "$3" ] || { curl -fsSL --retry 3 -C - -o "$3.part" "$1" && mv "$3.part" "$3"; }
   echo "$2  $3" | shasum -a 256 -c - >/dev/null || { echo "$3: sha256 mismatch" >&2; exit 1; }
 }
@@ -606,7 +604,6 @@ fi
 
 step "Debian's glibc, linked statically into duodeck-screenshot"
 mkdir -p "$cache/debian"
-# The versions the image was built with (/usr/share/duodeck/duodeck-screenshot.debian.tsv), or else Debian's current ones
 pinned=0
 if [ -n "$debvers" ]; then cp "$debvers" "$cache/debian/versions.tsv" && pinned=1; fi
 docker run --rm --platform linux/arm64 --memory 2g -e ESTIMATE="$estimate" -e PINNED="$pinned" -v "$cache/debian:/out" \
@@ -652,12 +649,12 @@ done
 wait "$pid"
 
 results() { find "$state/results" -type f ! -name '*.log' -exec cat {} +; }
-cargo_records() { # part, source package, Cargo.lock, file, crates
+cargo_records() {
   find "$state/cargo" -type f | sort | while read -r f; do
     awk -F'\t' -v OFS='\t' -v p="$(basename "$(dirname "$f")")" -v b="$(basename "$f")" '{ print p, b, $0 }' "$f"
   done
 }
-vcs_records() { # part, source package, then the job's records
+vcs_records() {
   find "$state/vcs" -type f | sort | while read -r f; do
     awk -F'\t' -v OFS='\t' -v p="$(basename "$(dirname "$f")")" -v b="$(basename "$f")" '{ print p, b, $0 }' "$f"
   done
@@ -688,7 +685,7 @@ done
 
 step "SOURCES.md"
 codes() { printf '`%s`, ' "$@" | sed 's/, $//'; }
-table() { # part
+table() {
   echo '| Source package | Version | Binary packages | PKGBUILD from | Size |'
   echo '|---|---|---|---|---|'
   awk -F'\t' -v p="$1" '$1 == "ok" && $2 == p { gsub(",", ", ", $5)

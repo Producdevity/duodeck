@@ -1,7 +1,6 @@
 #!/bin/bash
-# PortMaster ports mount their runtime squashfs images with "$ESUDO mount <image> <dir>". Here ports run as the
-# steam user without sudo, so a squashfs image is mounted with squashfuse instead and recorded for the umount shim
-# and for duodeck-port's cleanup. Everything else goes to the real mount.
+# Ports run as the steam user without sudo, so a squashfs image that "$ESUDO mount <image> <dir>" asks for is mounted with
+# squashfuse instead, and recorded for the umount shim and duodeck-port's cleanup.
 pos=()
 for ((i = 1; i <= $#; i++)); do
   case ${!i} in

@@ -1,6 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/device_profile_v1.json
-# The RG DS's pad as a mouse and keyboard, for the desktop session (docs/desktop.md). Loaded by
-# /usr/lib/duodeck/desktop/controller together with the mouse and keyboard target devices.
+# The RG DS's pad as a mouse and keyboard, for the desktop session (docs/desktop.md).
 version: 1
 kind: DeviceProfile
 name: DuoDeck desktop

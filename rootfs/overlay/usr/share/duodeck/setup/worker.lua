@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
--- Thread body: runs shell commands from the request channel. A job with stream = true sends each output line as it
--- comes, then done; any other job sends its whole output once.
+-- Thread: runs the shell commands of the request channel; a job with stream = true sends each output line as it comes.
 local requests, results = ...
 while true do
   local job = requests:demand()

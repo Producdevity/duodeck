@@ -1,7 +1,5 @@
 [Unit]
 Description=DuoDeck desktop touch panels (one input name per screen)
-# Both Goodix panels have the same name and IDs, and the desktop maps touch by name. This turns each panel into a device
-# named after its screen while the desktop runs.
 
 [Service]
 Type=notify
