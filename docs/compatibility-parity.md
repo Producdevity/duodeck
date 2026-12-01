@@ -8,9 +8,11 @@ should not. Checked on 2026-11-30. **V** = verified (source read, binary inspect
 
 The cheap Sarek and default fixes (options 1 and 2 below) are done since 2026-11-30: they closed the gaps that have
 nothing to do with the GPU (G1 to G3). The rest is GPU driver work: geometry shaders, stream output and tessellation in PanVK for Bifrost.
-`JimVulkan/mali-panvk` ([section 3b](#3b-jimvulkanmali-panvk)) already has that work for Bifrost, but on Android's
-kernel driver. Next step: build it for Linux as a per-game `mesa` component and test it (option 12). That takes
-days. Writing the same features from scratch takes weeks to months.
+`JimVulkan/mali-panvk` ([section 3b](#3b-jimvulkanmali-panvk)) has that work for Bifrost. Built for Linux and
+measured on 2026-12-01 ([3c](#3c-mali-panvk-on-the-rg-ds-measured-2026-12-01)): correct on Panfrost's kernel
+driver, but 2 to 17 % slower and DREDGE runs out of memory with it. Decision: keep it unshipped, and build the
+Sarek patch that skips draws needing a missing stage (option 3) next, unless a game turns up that needs geometry
+shaders or stream output.
 
 ## 1. What Armada uses
 
@@ -153,31 +155,105 @@ and Alphahh1998. One comment says the code reproduces the vendor driver's emulat
 - Upstreaming to Mesa would mean a rewrite. Mesa main emulates geometry shaders through `src/poly` (!44118), and
   this code is a second, separate implementation. Months of review work at least.
 
+## 3c. mali-panvk on the RG DS (measured 2026-12-01)
+
+Built and tested as option 12 asked: `58f2c55`, Linux arm64, Panfrost's kernel driver, Vulkan only, installed
+beside the system Mesa in `/opt/mesa-mpanvk` and chosen per program with `VK_DRIVER_FILES`/`VK_ICD_FILENAMES`
+(plus `PRESSURE_VESSEL_FILESYSTEMS_RO=/opt/mesa-mpanvk` for games in the Steam runtime). All V unless marked.
+
+**Build.** `components/mesa/build-mali-panvk.sh`, in the same `duodeck-alarm-base` container as
+`components/mesa/build.sh`. The fork removed Mesa's `src/x11`, `src/loader` and some of `include/`, so the X11
+WSI did not build; the script copies them unchanged from Mesa `e5b5cbcf` (the fork's base). No mali-panvk source
+was changed. The tarball carries `LICENSE`, `THIRD_PARTY_NOTICES.md` and a `SOURCE` file with the repository,
+commit and authorship (see 3b). The device reports itself as `PanVK-G52 MC1`, Mesa `27.0.0-devel (git-58f2c55854)`.
+
+**Features on the G52** (`vulkaninfo`, against the system PanVK 26.3.1). mali-panvk adds `geometryShader`,
+`tessellationShader`, `transformFeedback` (with queries, draw and `geometryStreams`, 4 streams),
+`shaderClipDistance`, `shaderCullDistance`, `multiViewport`, `multiDrawIndirect`, `fillModeNonSolid`,
+`pipelineStatisticsQuery`, `vertexPipelineStoresAndAtomics`, `alphaToOne`, `VK_EXT_transform_feedback` and
+`VK_EXT/KHR_robustness2` (`nullDescriptor`, robust buffer and image access 2). It removes nothing. Still missing:
+`descriptorIndexing`, `depthBounds`, `shaderFloat64`, `variableMultisampleRate`, `customBorderColors`. So DXVK 2.x
+stays out, and Sarek remains the D3D9-11 layer.
+
+**Geometry shader and stream output** (`tools/vk-gsxfb`, a new native Vulkan test). Four cases: points expanded
+to squares by a geometry shader (read back per pixel), vertex-shader transform feedback with the primitives-written
+query, geometry-shader strips captured as triangles in Vulkan's vertex order, and two geometry streams to two
+buffers. All four pass on mali-panvk, with and without `PANVK_FLUSH_JOBS=1`, and over 200 repeats. The system
+PanVK has none of the features. So the memory-coherence worry from 3b did not show up on Panfrost's kernel driver:
+the default (no flush jobs) is correct here.
+
+**d3dtest programs through Sarek 1.14.1** (same Sarek component, same prefix; 15 s each; average fps):
+
+| Program | System PanVK | mali-panvk | Image |
+| --- | --- | --- | --- |
+| x64 D3D9 | 38.5 | 37.0 (median of 7: 35.2 to 38.0) | identical |
+| x64 D3D10 | 42.1 | 40.7 | identical |
+| x64 D3D11 | 41.9, 41.1 | 40.3, 40.0 | identical |
+| x86 D3D9 | 39.5 | 37.5 | identical |
+| x86 D3D11 | 42.2 | 41.1 | identical |
+
+"Identical" means the same CRC32 of the read-back frame. mali-panvk is 2 to 4 % slower on scenes that use none of
+its new features. One of 8 x64 D3D9 runs on mali-panvk stalled after device creation and was killed by the
+timeout: no GPU fault or reset in `dmesg`, SSH kept answering, and the next runs on both drivers worked. It did not
+come back in 6 repeats; cause unknown.
+
+**Games, menus only** (no input; save files hashed before and after each run: unchanged in every run; launch
+options put back). Both games ran on the DREDGE agent's Sarek build (gcc x86, `d3d10core`, `d3d8`), the session
+default since 2026-11-30. The renderer line in `Player.log` confirms the driver each time.
+
+| Game | System PanVK | mali-panvk |
+| --- | --- | --- |
+| BALLxPIT, main menu at 5 min | 12.6 fps | 10.5 fps; menu looks the same |
+| DREDGE, main menu | reaches it in under 4 min, 5.6 fps; 2 of 2 runs | **killed by the kernel for memory** at about 4 min while loading, 2 of 2 runs (`Out of memory: Killed process ... DREDGE.exe`). A first, shorter run ended at 4 min still loading |
+
+Memory during DREDGE's load (per-process GPU memory from the DRM `fdinfo`, sampled every 30 s): at the same
+point of the load mali-panvk had 794 against 683 MB of GPU memory allocated, and 1,091 MB at 228 s against
+897 MB at 216 s. The system PanVK peaked at 974 MB allocated, 476 MB resident and 825 MB process RSS, with only
+about 320 MB of RAM left. A: mali-panvk's grow-on-fault heaps (128 MB indirect/poly, 64 MB tessellation per
+device) and its extra varyings memory push DREDGE past what 3 GB holds; the samples are too coarse to show the
+peak.
+
+**Crashes and hangs.** No GPU fault, job timeout or reset in `dmesg` in any run. The one stall above was in user
+space. mali-panvk runs logged `panfrost_gem_shrinker_scan` lines (memory pressure; the system PanVK runs did not)
+— A: its extra per-device heaps (3b) cost memory on a 3 GB device.
+
+**Verdict.** Not worth shipping as a per-game option yet.
+- It works on Panfrost's kernel driver: it builds, it exposes geometry shaders, transform feedback, tessellation
+  and clip/cull distance on the G52, its geometry shader and stream-output results are correct, and D3D9-11
+  output is identical to the system PanVK.
+- It gains nothing for the games tested so far (neither needs those features) and costs 2 to 4 % in the test
+  programs, 17 % in BALLxPIT's menu, and DREDGE no longer fits in memory.
+- Next, in this order: find a game DuoDeck wants that fails only for missing geometry shaders or stream output,
+  and measure it on mali-panvk; measure the memory against heap sizes (`PANVK_POLY_HEAP_SIZE`,
+  `PANVK_TESS_HEAP_SIZE`) before any shipping decision. Until such a game exists, option 3 (Sarek skips
+  unsupported stages) is the cheaper fix.
+
 ## Ranked: compatibility gained per unit of work, then speed
 
 | Rank | Option | Why this place |
 | --- | --- | --- |
 | Done | 1 and 2 | 2026-11-30 |
-| 1 | 12 (new): build mali-panvk for Linux arm64 as a `mesa` component (Panfrost kernel driver, X11) and run the test programs, DREDGE and a game that uses geometry shaders through Sarek | Days to 2 weeks. If it works on Panfrost's kernel driver, it closes G5 to G8, and G9 through zink, per game and without touching the system Mesa. Unknowns: memory coherence on Panfrost's kernel driver, its own open bugs, the slowness of compute emulation |
-| 2 | 3 (Sarek skips unsupported stages) | 1 to 2 weeks. Still useful with the system PanVK, and as the fallback if option 12 fails |
-| 3 | 4 (Armada Proton) | Small. Fixes G4, but its effect on games is unmeasured |
-| 4 | 6 and 7 rewritten as "port mali-panvk's features into a DuoDeck Mesa build, then upstream them on top of `src/poly`" | Weeks for a DuoDeck-only port, months for upstream. Working code to follow cuts the from-scratch estimate |
-| 5 | 5 (clip and cull distance alone) | Included in option 12. Do it separately only if option 12 fails |
-| 6 | 8 (Panfrost OpenGL 3.3) | Months. Zink on mali-panvk may cover OpenGL instead (its README claims so) |
-| 7 | 9 (wrapper for DXVK 2.x) | Large and risky. mali-panvk still lacks descriptor indexing, so DXVK 2.x stays out of reach either way |
-| 8 | 10, 11 | Not available, or not worth the cost |
+| Done | 12: mali-panvk built and measured (3c) | 2026-12-01. Works on Panfrost's kernel driver, correct, but slower and DREDGE runs out of memory. Kept unshipped until a game needs it |
+| 1 | 3 (Sarek skips unsupported stages) | 1 to 2 weeks. Works with the system PanVK; cheaper than shipping mali-panvk for the games measured so far |
+| 2 | 4 (Armada Proton) | Small. Fixes G4, but its effect on games is unmeasured |
+| 3 | 6 and 7 rewritten as "port mali-panvk's features into a DuoDeck Mesa build, then upstream them on top of `src/poly`" | Weeks for a DuoDeck-only port, months for upstream. Working code to follow cuts the from-scratch estimate |
+| 4 | 5 (clip and cull distance alone) | mali-panvk has it (3c); port that part alone if a game needs it |
+| 5 | 8 (Panfrost OpenGL 3.3) | Months. Zink on mali-panvk may cover OpenGL instead (its README claims so) |
+| 6 | 9 (wrapper for DXVK 2.x) | Large and risky. mali-panvk still lacks descriptor indexing, so DXVK 2.x stays out of reach either way |
+| 7 | 10, 11 | Not available, or not worth the cost |
 
 ## 4. Recommendation
 
 1. Done 2026-11-30: Sarek rebuilt with `d3d10core`, `d3d8` and the `__cdecl` patch, and `DUODECK_D3D11=sarek` made
    the default. D3D10 and D3D11 games now get the out-of-the-box result that Armada has on SM8250
    ([games.md](games.md#direct3d-10-and-11-games-dxvk-sarek)).
-2. Build mali-panvk at `58f2c55` for Linux arm64 with `components/mesa/build.sh`, then install it as a per-game
-   `mesa` component. Test it with `PANVK_FLUSH_JOBS=1` and without. Measure vkcube, the d3dtest programs, DREDGE,
-   then a game that uses geometry shaders or stream output (through the bench queue). If it holds up, it is the
-   shortest route to Armada-level D3D11 features on the G52.
-3. Write the Sarek patch that skips draws needing a missing stage. It is the fallback for the stock PanVK.
-4. Decide on a long-term driver plan from step 2's results: keep a DuoDeck Mesa build carrying mali-panvk's
+2. Done 2026-12-01: mali-panvk built for Linux arm64 and measured (3c). Correct on Panfrost's kernel driver, but
+   slower, and DREDGE runs out of memory with it. Keep `components/mesa/build-mali-panvk.sh`; ship it as a
+   per-game option only after a game that needs geometry shaders or stream output works on it, and its memory use
+   is measured against smaller heaps.
+3. Write the Sarek patch that skips draws needing a missing stage. For the games measured so far it is the
+   cheaper route.
+4. Long-term driver plan, from step 2's results: keep a DuoDeck Mesa build carrying mali-panvk's
    features, or fund upstream work on `src/poly`. Don't spend on the Mali proprietary driver or a wrapper.
 
 ## Sources
