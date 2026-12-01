@@ -1274,6 +1274,7 @@ def apply_profile(appid, route, argv, log, hook):
         if item["from"] != "launch_options":
             os.environ[name] = item["value"]
     os.environ["DUODECK_PROFILE_APPLIED"] = appid
+    plan["resolution"] = profile.get("resolution")
     log.setdefault("env", {}).update(plan["env"])
     exe = (profile.get("args") or {}).get("exe")
     if plan["args_add"]:
@@ -1283,6 +1284,10 @@ def apply_profile(appid, route, argv, log, hook):
             warnings.append("args.exe %r is not in the command; arguments not added" % exe)
     log["command_chars"] = sum(len(a) + 1 for a in argv)
     warnings += ["%s ignored on this route" % i for i in plan["ignored"]]
+    if plan["resolution"]:
+        log["resolution"] = plan["resolution"]
+        if route == "proton":
+            warnings.append("resolution is not applied on the Proton route (it is set from the host)")
     warnings += ["%s set by a launch option; the profile's %s is not used" % (n, plan["env"][n]["profile_value"])
                  for n in plan["kept"]]
     if profile.get("files"):
@@ -1329,6 +1334,8 @@ LINUX_TOOLS = {
     "duodeck-linux-scout": {"runtime": "scout", "display_name": "DuoDeck: Steam Linux Runtime 1.0 (scout) with game profile",
                             "layers": ("FEX-Emu", "SteamLinuxRuntime_soldier", "SteamLinuxRuntime")},
 }
+
+RES_TOOL = os.environ.get("DUODECK_RES_TOOL", "/usr/local/bin/duodeck-res")
 
 LINUX_LAUNCHER = """#!/bin/sh
 # DuoDeck tool for Linux games: hands over to duodeck-components, which applies the game's profile and starts Valve's
@@ -1431,6 +1438,9 @@ def launch_linux(tool_dir, args):
         print("duodeck-components: cannot build the runtime chain: %s" % getattr(e, "message", e), file=sys.stderr)
         return 1
     # Steam names the tool folders of the chain it builds itself; pressure-vessel mounts them from these
+    resolution = log.get("resolution")
+    if resolution and os.path.isfile(RES_TOOL):
+        argv = [RES_TOOL, resolution] + argv
     paths = ":".join(reversed(dirs))
     os.environ["STEAM_COMPAT_TOOL_PATHS"] = paths
     os.environ["STEAM_COMPAT_MOUNTS"] = paths
@@ -1763,10 +1773,20 @@ def profile_summary(appid, loaded=None):
     mapped = tool_for_app(appid)
     errors, warnings = P.check(profile) if profile else (loaded["errors"], [])
     last = read_json(os.path.join(ROOT, "launches", "%s.json" % appid)) or {}
+    last = {k: last.get(k) for k in ("time", "hook", "route", "error") if k in last}
+    # fex-binfmt writes a few text lines instead of JSON
+    try:
+        note = os.path.join(ROOT, "launches", "%s.native.log" % appid)
+        with open(note, encoding="utf-8") as f:
+            fields = dict(line.rstrip("\n").split(" ", 1) for line in f if " " in line)
+        if fields.get("time", "") > last.get("time", ""):
+            last = {"time": fields["time"], "hook": fields.get("hook"), "route": "native"}
+    except (OSError, ValueError):
+        pass
     return {"appid": str(appid), "name": profile.get("name"), "route": route.get("kind"), "steam_tool": wanted,
             "mapped_tool": mapped, "mismatch": bool(wanted and mapped != wanted), "disabled": loaded["disabled"],
             "layers": P.layer_summary(loaded["layers"]), "errors": errors + loaded["errors"], "warnings": warnings,
-            "last_launch": {k: last.get(k) for k in ("time", "hook", "route", "error") if k in last} or None}
+            "last_launch": last or None}
 
 
 def profile_show(appid):
@@ -2063,7 +2083,7 @@ def tool_exists(name):
 
 
 def profile_apply(targets):
-    """Files now; the Steam tool, the launch options and the resolution are queued for the next Steam start."""
+    """Files now; the Steam tool is queued for the next Steam start."""
     P = profiles()
     ids = P.profiled_appids() if targets == ["--all"] else [str(t) for t in targets]
     queue = P.read_json(os.path.join(P.USER_DIR, ".pending.json"), {}) or {}
@@ -2086,8 +2106,7 @@ def profile_apply(targets):
             else:
                 item["steam_tool"] = "already %s" % tool
         if profile.get("resolution"):
-            queue.setdefault("resolution", {})[appid] = profile["resolution"]
-            item["resolution"] = "queued: %s" % profile["resolution"]
+            item["resolution"] = "%s at each start (Linux runtime and native routes)" % profile["resolution"]
         out.append(item)
     P.write_json(os.path.join(P.USER_DIR, ".pending.json"), queue)
     return {"apply": out, "pending": {k: v for k, v in queue.items() if v}}
@@ -2136,7 +2155,7 @@ def profile_pending():
         os.unlink(path)
     except OSError:
         pass
-    return {"done": done, "resolution": queue.get("resolution") or {}}
+    return {"done": done}
 
 
 def profile_cmd(rest):

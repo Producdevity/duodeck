@@ -322,5 +322,37 @@ res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin
                      env=env2, capture_output=True, text=True)
 check("-novid" not in res.stdout and "APPCFG: \n" in res.stdout, "launch-linux: DUODECK_PROFILE=0 leaves the launch as it was")
 
+resdir = os.path.join(tmp, "res")
+os.makedirs(resdir)
+fakeres = os.path.join(resdir, "duodeck-res")
+with open(fakeres, "w") as f:
+    f.write('#!/bin/sh\necho "RES: $1"\nshift\nexec "$@"\n')
+os.chmod(fakeres, 0o755)
+resprofile = dict(PORTAL, appid=401, resolution="480x360")
+write(os.path.join(shipped, "401.json"), resprofile)
+res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
+                      os.path.join(tools_dir, "duodeck-linux-scout"), "--", "waitforexitandrun", "--", "/g/hl2_linux"],
+                     env=dict(env, SteamAppId="401", DUODECK_RES_TOOL=fakeres), capture_output=True, text=True)
+check("RES: 480x360" in res.stdout and "ARGV: waitforexitandrun" in res.stdout,
+      "launch-linux: the profile's resolution goes through duodeck-res")
+os.unlink(os.path.join(shipped, "401.json"))
+
+write(os.path.join(shipped, "500.json"), {"schema": 1, "appid": 500, "name": "T", "revision": 1,
+                                          "route": {"kind": "proton"}, "fex": {"tso": False, "gl_thunks": True},
+                                          "env": {"DUODECK_TEST_VAR": "1"}, "args": {"exe": "game.exe", "add": ["-windowed"]}})
+os.environ.update(SteamAppId="500", STEAM_COMPAT_DATA_PATH=os.path.join(tmp, "compat500"))
+os.environ.pop("DUODECK_PROFILE_APPLIED", None)
+done = dcmod.proton_profile_hook("/nonexistent", ["waitforexitandrun", "C:\\\\Games\\\\Game.EXE", "-x"])
+check(done is not None and done[1] == ["waitforexitandrun", "C:\\\\Games\\\\Game.EXE", "-windowed", "-x"],
+      "proton hook: arguments follow the executable (case and backslashes ignored)")
+check(os.environ.get("FEX_TSOENABLED") == "0" and os.environ.get("DUODECK_TEST_VAR") == "1" and
+      os.environ.get("DUODECK_PROFILE_APPLIED") == "500", "proton hook: environment set, marker set")
+check(dcmod.proton_profile_hook("/nonexistent", ["waitforexitandrun", "x.exe"]) is None, "proton hook: the second hook of a launch does nothing")
+rec = json.load(open(os.path.join(home, "c/launches/500.json")))
+check(rec["route"] == "proton" and rec["hook"] == "user_settings" and any("gl_thunks" in w for w in rec["warnings"]),
+      "proton hook: launch record names the hook and the ignored key")
+for k in ("SteamAppId", "STEAM_COMPAT_DATA_PATH", "FEX_TSOENABLED", "DUODECK_TEST_VAR", "DUODECK_PROFILE_APPLIED"):
+    os.environ.pop(k, None)
+
 print("\n%d failed" % len(failures) if failures else "\nall passed")
 sys.exit(1 if failures else 0)

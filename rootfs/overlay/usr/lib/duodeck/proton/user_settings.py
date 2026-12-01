@@ -329,6 +329,14 @@ def _profile():
     argv = sys.argv
     if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun") or os.environ.get("DUODECK_PROFILE_APPLIED"):
         return
+    appid = next((os.environ[k] for k in ("SteamAppId", "STEAM_COMPAT_APP_ID", "SteamGameId")
+                  if os.environ.get(k, "").isdigit() and os.environ[k] != "0"), "")
+    # most games have no profile: do not load the module for them
+    home = os.environ.get("HOME", "")
+    if not appid or not any(os.path.isfile(os.path.join(d, appid + ".json")) for d in (
+            "/usr/share/duodeck/profiles", "/run/host/usr/share/duodeck/profiles",
+            os.path.join(home, ".local/share/duodeck/profiles"))):
+        return
     from importlib.machinery import SourceFileLoader
     from importlib.util import module_from_spec, spec_from_loader
     for path in ("/usr/local/bin/duodeck-components", "/run/host/usr/local/bin/duodeck-components"):

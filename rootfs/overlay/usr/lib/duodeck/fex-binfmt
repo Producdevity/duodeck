@@ -43,9 +43,11 @@ if [ -d "$scout" ]; then
 fi
 
 # The game's profile (docs/profiles.md), rendered by duodeck-components into one small file per app: lines of
-# "set NAME VALUE" (preceded by "session NAME VALUE" when session.conf sets it too), "exe NAME" and "arg WORD". A
+# "set NAME VALUE" (preceded by "session NAME VALUE" when session.conf sets it too), "resolution WxH", "exe NAME" and
+# "arg WORD". A
 # variable set by a launch option wins; one that only holds session.conf's value gives way to the profile.
 # DUODECK_PROFILE=0 as a launch option and DUODECK_PROFILES=0 in session.conf switch it off.
+resolution=
 appid=${SteamAppId:-${STEAM_COMPAT_APP_ID:-${SteamGameId:-}}}
 case $appid in '' | *[!0-9]* | 0) appid= ;; esac
 rendered=$HOME/.local/share/duodeck/profiles/.rendered/$appid.env
@@ -70,6 +72,7 @@ if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:
         pn= pv=
         ;;
       exe) exe=$name ;;
+      resolution) resolution=$name ;;
       arg) [ -n "$extra" ] && printf '%s\n' "${name}${value:+ $value}" >>"$extra" ;;
     esac
   done <"$rendered"
@@ -111,4 +114,7 @@ fi
 # Steam's overlay library here is arm64 and cannot load into an x86 program
 unset LD_PRELOAD
 export FEX_PORTABLE=1 FEX_ROOTFS=$root FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"
+if [ -n "$resolution" ] && [ -x /usr/local/bin/duodeck-res ]; then
+  exec /usr/local/bin/duodeck-res "$resolution" "$fex" "$@"
+fi
 exec "$fex" "$@"

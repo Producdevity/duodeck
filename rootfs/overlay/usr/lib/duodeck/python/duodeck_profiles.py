@@ -658,6 +658,8 @@ def render(appid, environ=None, shipped_dir=None, user_dir=None):
         if name in session:
             lines.append("session %s %s" % (name, session[name]))
         lines.append("set %s %s" % (name, item["value"]))
+    if profile.get("resolution"):
+        lines.append("resolution %s" % profile["resolution"])
     exe = (profile.get("args") or {}).get("exe")
     if exe and plan["args_add"]:
         lines.append("exe %s" % exe)
