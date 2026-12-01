@@ -279,8 +279,6 @@ def main():
        env={"DUODECK_GPU_CLOCK_DIR": clock})
     check(len(os.listdir(clock)) == 1, "melonDS asks for the highest GPU clock, RetroArch does not")
 
-    # Dolphin, once installed, is "Dolphin" and "Nintendo GameCube"; collections made under its old
-    # "(Experimental)" names are renamed, or removed when no games are in them
     cloud = CFG + "/cloudstorage/cloud-storage-namespace-1.json"
     with open(cloud) as f:
         entries = json.load(f)
@@ -317,7 +315,6 @@ def main():
     rc, _ = sh("/usr/local/bin/duodeck-ports-sync", "--check", user="steam", ok=(0, 1))
     check(rc == 0, "nothing left to sync after the rename")
 
-    # Eden: its release comes from its own Forgejo server with a sha256 the catalogue pins; a game starts in fullscreen
     res = jcall("available", "eden")
     check(res["releases"] and res["releases"][0]["verified"] == "sha256" and res["releases"][0]["format"] == "appimage"
           and res["releases"][0]["url"].startswith("https://") and "aarch64" in res["releases"][0]["url"],
@@ -346,7 +343,7 @@ def main():
     info = art.game_info(ROMS + "/switch/Tool.nro")
     check(info.get("title") == "Dummy Tool" and info.get("publisher") == "Somebody" and info["icon"].size == (256, 256),
           "a Switch homebrew file gives its title and icon")
-    # a sync starts the artwork job itself, and --art returns at once while another is already waiting
+    # --art returns at once while the job the sync started is waiting
     for _ in range(120):
         if all(os.path.exists("%s/%d%s.png" % (CFG + "/grid", shortcuts[n]["appid"], x)) for n in ("Tool", "Game") for x in ("p", "_hero")):
             break

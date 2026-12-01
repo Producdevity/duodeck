@@ -265,7 +265,7 @@ def http_get(url, accept=None, timeout=30):
 
 
 def github_releases(repo, refresh=False, host=None):
-    """Releases of a GitHub repository, or of a Forgejo one (same fields) on the project's own host."""
+    """Releases of a GitHub repository, or of a Forgejo one on host."""
     cache = os.path.join(ROOT, "cache", "%s-%s.json" % ("forgejo-" + host if host else "github", repo.replace("/", "_")))
     data = read_json(cache)
     if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:

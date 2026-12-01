@@ -86,8 +86,7 @@ def n3dsx_info(path):
 
 
 def nro_info(path):
-    """Homebrew (.nro): the asset section after the program holds a 256x256 JPEG icon and the NACP with the title.
-    Commercial .nsp and .xci files keep theirs in encrypted archives, which need the console's keys."""
+    """Homebrew (.nro): the asset section holds a JPEG icon and the NACP title. .nsp and .xci keep theirs encrypted."""
     with open(path, "rb") as f:
         head = f.read(0x20)
         if head[0x10:0x14] != b"NRO0":
