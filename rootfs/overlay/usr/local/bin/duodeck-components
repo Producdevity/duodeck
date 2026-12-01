@@ -12,10 +12,13 @@
   duodeck-components [--json] tools                          write the Steam compatibility tools again
   duodeck-components [--json] update [--auto]                newer releases; --auto installs them where enabled
   duodeck-components [--json] config [KEY VALUE]             auto_update.KIND on|off, channel.KIND stable|nightly
+  duodeck-components [--json] profile list|show|set|unset|edit|reset|off|on|apply|migrate|check ...   per-game profiles
   duodeck-components launch --tool DIR -- VERB ARGS...       run by DuoDeck's compatibility tools (inside Steam's runtime)
+  duodeck-components launch-linux --tool DIR -- VERB ARGS... run by DuoDeck's Linux tools: profile, then Steam's runtime chain
 
 Everything lives in ~/.local/share/duodeck/components of the steam user; system files are never changed. A game picks
-components by running one of DuoDeck's compatibility tools; Valve's own Proton always runs unchanged. docs/components.md.
+components by running one of DuoDeck's compatibility tools, or through its profile (docs/profiles.md); Valve's own
+Proton always runs unchanged. docs/components.md.
 """
 import errno
 import fcntl
@@ -58,6 +61,22 @@ class Failure(Exception):
     def __init__(self, code, message, **extra):
         super().__init__(message)
         self.code, self.message, self.extra = code, message, extra
+
+
+_PROFILES = None
+
+
+def profiles():
+    """The duodeck_profiles module: /usr/lib/duodeck/python, or /run/host/usr/lib/duodeck/python in Steam's container."""
+    global _PROFILES
+    if _PROFILES is None:
+        for d in (os.environ.get("DUODECK_PYTHON_DIR"), "/usr/lib/duodeck/python", "/run/host/usr/lib/duodeck/python"):
+            if d and os.path.isfile(os.path.join(d, "duodeck_profiles.py")):
+                sys.path.insert(0, d)
+                break
+        import duodeck_profiles
+        _PROFILES = duodeck_profiles
+    return _PROFILES
 
 
 # ---------------------------------------------------------------- small helpers
@@ -763,8 +782,8 @@ def selections_using(kind, version):
     users = []
     if sel["global"].get(kind) == version:
         users.append("global")
-    for app, kinds in sel["games"].items():
-        if kinds.get(kind) == version:
+    for app, kinds in list(sel["games"].items()) + list(user_game_components().items()):
+        if kinds.get(kind) == version and app not in users:
             users.append(app)
     return users
 
@@ -783,7 +802,11 @@ def remove(kind, version, force=False):
         if users:
             sel = selection()
             for u in users:
-                (sel["global"] if u == "global" else sel["games"][u]).pop(kind, None)
+                if u == "global":
+                    sel["global"].pop(kind, None)
+                else:
+                    sel["games"].get(u, {}).pop(kind, None)
+                    set_game_component(u, kind, "default")
             write_json(os.path.join(ROOT, "selection.json"), sel)
         tool_users = []
         for tool, apps in mapped_tools().items():
@@ -804,20 +827,21 @@ def set_selection(scope, kind, version):
         kind_spec(kind)
     if scope != "global" and not scope.isdigit():
         raise Failure("bad_scope", "scope is 'global' or a Steam app ID")
+    if version not in ("default", ""):
+        if kind == "proton":
+            if version != "stock" and not find_installed("proton", version):
+                raise Failure("not_installed", "no ARM64 Proton called %s" % version)
+        elif not resolve_version(kind, version) and not version.endswith("-latest"):
+            raise Failure("not_installed", "%s %s is not installed" % (kind, version))
+    if scope != "global":
+        set_game_component(scope, kind, version)
+        return {"scope": scope, "kind": kind, "selected": version}
     with select_lock():
         sel = selection()
-        target = sel["global"] if scope == "global" else sel["games"].setdefault(scope, {})
         if version in ("default", ""):
-            target.pop(kind, None)
+            sel["global"].pop(kind, None)
         else:
-            if kind == "proton":
-                if version != "stock" and not find_installed("proton", version):
-                    raise Failure("not_installed", "no ARM64 Proton called %s" % version)
-            elif not resolve_version(kind, version) and not version.endswith("-latest"):
-                raise Failure("not_installed", "%s %s is not installed" % (kind, version))
-            target[kind] = version
-        if scope != "global" and not target:
-            sel["games"].pop(scope, None)
+            sel["global"][kind] = version
         write_json(os.path.join(ROOT, "selection.json"), sel)
     return {"scope": scope, "kind": kind, "selected": version}
 
@@ -825,7 +849,7 @@ def set_selection(scope, kind, version):
 def effective(appid, preset=None):
     """Per game > the tool's own preset > global > stock."""
     sel = selection()
-    game = sel["games"].get(str(appid), {}) if appid else {}
+    game = game_components(appid)
     out = {}
     for kind in list(catalog()["kinds"]) + ["proton"]:
         for origin, table in (("game", game), ("tool", preset or {}), ("global", sel["global"])):
@@ -1260,7 +1284,8 @@ def status(appid=None):
         info = read_json(os.path.join(TOOLS_DIR, tool or "-", "duodeck-tool.json"), {}) or {}
         out["game"] = {"appid": str(appid), "steam_tool": tool, "duodeck_tool": bool(info),
                        "effective": effective(appid, info.get("preset")),
-                       "selected": selection()["games"].get(str(appid), {}),
+                       "selected": game_components(appid),
+                       "profile": profile_summary(appid),
                        "last_launch": read_json(os.path.join(ROOT, "launches", "%s.json" % appid))}
         if not info:
             out["game"]["note"] = "Steam runs this game without a DuoDeck tool, so component choices do not apply"
@@ -1373,6 +1398,573 @@ def configure(key=None, value=None):
     with select_lock():
         write_json(os.path.join(ROOT, "settings.json"), conf)
     return conf
+
+
+# ---------------------------------------------------------------- per-game profiles (docs/profiles.md)
+
+SETTING_KEYS = ("route", "route.kind", "route.steam_tool", "fex.", "env.", "components.", "args.add", "args.exe",
+                "resolution", "notes", "disabled")
+# Launch option variables that have a profile key of their own
+FEX_VARS = {"FEX_TSOENABLED": "tso", "FEX_X87REDUCEDPRECISION": "x87_reduced_precision",
+            "FEX_MULTIBLOCK": "multiblock", "DUODECK_FEX_GL": "gl_thunks", "DUODECK_FEX_GLTHREAD": "glthread"}
+
+
+def game_components(appid):
+    """A game's components: its profile's (shipped, then the user's) over entries still in selection.json."""
+    out = dict(selection()["games"].get(str(appid), {})) if appid else {}
+    if appid and str(appid).isdigit():
+        try:
+            loaded = profiles().load(appid)
+        except Exception:  # noqa: BLE001 - a broken profile must not stop a game
+            return out
+        if loaded["profile"] and not loaded["disabled"]:
+            out.update({k: v for k, v in (loaded["profile"].get("components") or {}).items()})
+    return out
+
+
+def migrate_selection():
+    """Per-game choices made before profiles existed move into the games' user profiles."""
+    P = profiles()
+    with select_lock():
+        sel = selection()
+        if not sel["games"]:
+            return 0
+        for appid, kinds in sel["games"].items():
+            user = P.user_layer(appid)
+            comps = dict(kinds)
+            comps.update(user.get("components") or {})
+            user["components"] = comps
+            P.save_user(appid, user)
+        count = len(sel["games"])
+        sel["games"] = {}
+        write_json(os.path.join(ROOT, "selection.json"), sel)
+    return count
+
+
+def set_game_component(appid, kind, version):
+    P = profiles()
+    migrate_selection()
+    with select_lock():
+        user = P.user_layer(appid)
+        comps = user.setdefault("components", {})
+        if version in ("default", ""):
+            comps.pop(kind, None)
+            shipped = (P.file_layer(P.shipped_path(appid), "shipped") or {}).get("data") or {}
+            if kind in (shipped.get("components") or {}):
+                comps[kind] = None
+        else:
+            comps[kind] = version
+        P.save_user(appid, user)
+
+
+def user_game_components():
+    """{appid: {kind: version}} of the user layers: what `remove` must not strand."""
+    P = profiles()
+    out = {}
+    for appid in P.profiled_appids():
+        comps = P.user_layer(appid).get("components") or {}
+        if comps:
+            out[appid] = comps
+    return out
+
+
+def parse_setting(key, words):
+    """The value `profile set KEY WORDS...` stores; None removes the shipped value."""
+    text = " ".join(words)
+    if text in ("null", "default") and key not in ("notes",):
+        return None
+    if key.startswith("fex.") or key == "disabled":
+        if text.lower() in ("on", "true", "1", "yes"):
+            return True
+        if text.lower() in ("off", "false", "0", "no"):
+            return False
+        raise Failure("bad_value", "%s is on or off" % key)
+    if key == "args.add":
+        return list(words)
+    if not words:
+        raise Failure("usage", "profile set APPID %s VALUE" % key)
+    return text
+
+
+def user_edit(appid, change):
+    """Applies change(user_layer) and writes it when the merged profile still passes the checks."""
+    P = profiles()
+    appid = str(appid)
+    with select_lock():
+        user = json.loads(json.dumps(P.user_layer(appid)))
+        change(user)
+        shipped = (P.file_layer(P.shipped_path(appid), "shipped") or {}).get("data") or {"schema": P.SCHEMA}
+        merged = P.merge(shipped, user)
+        merged.update(schema=P.SCHEMA, appid=int(appid))
+        errors, warnings = P.check(merged)
+        if errors:
+            raise Failure("bad_profile", "; ".join(errors))
+        P.save_user(appid, user)
+        try:
+            P.render(appid)
+        except OSError:
+            pass
+    return warnings
+
+
+def set_in(data, key, value):
+    parts = key.split(".")
+    node = data
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+        if not isinstance(node, dict):
+            raise Failure("bad_key", "%s is not an object" % part)
+    node[parts[-1]] = value
+
+
+def unset_in(data, key):
+    parts = key.split(".")
+    node = data
+    for part in parts[:-1]:
+        node = node.get(part)
+        if not isinstance(node, dict):
+            return
+    node.pop(parts[-1], None)
+
+
+def valid_key(key):
+    return key in SETTING_KEYS or any(key.startswith(p) and len(key) > len(p) for p in SETTING_KEYS if p.endswith("."))
+
+
+def profile_summary(appid, loaded=None):
+    P = profiles()
+    loaded = loaded or P.load(appid)
+    profile = loaded["profile"] or {}
+    route = profile.get("route") or {}
+    wanted = route.get("steam_tool")
+    mapped = tool_for_app(appid)
+    errors, warnings = P.check(profile) if profile else (loaded["errors"], [])
+    last = read_json(os.path.join(ROOT, "launches", "%s.json" % appid)) or {}
+    return {"appid": str(appid), "name": profile.get("name"), "route": route.get("kind"), "steam_tool": wanted,
+            "mapped_tool": mapped, "mismatch": bool(wanted and mapped != wanted), "disabled": loaded["disabled"],
+            "layers": P.layer_summary(loaded["layers"]), "errors": errors + loaded["errors"], "warnings": warnings,
+            "last_launch": {k: last.get(k) for k in ("time", "hook", "route", "error") if k in last} or None}
+
+
+def profile_show(appid):
+    P = profiles()
+    loaded = P.load(appid)
+    profile = loaded["profile"]
+    if not profile:
+        raise Failure("not_found", "no profile for app %s" % appid)
+    user = P.user_layer(appid)
+    own = set(P.flatten(user))
+    skip = ("schema", "appid", "name", "revision", "notes", "evidence", "verified", "disabled")
+    effective_ = {k: {"value": v, "from": "user" if k in own else "shipped"}
+                  for k, v in sorted(P.flatten(profile).items()) if k.split(".")[0] not in skip}
+    out = profile_summary(appid, loaded)
+    out.update(profile=profile, effective=effective_, command_chars=P.command_chars(profile),
+               files=profile.get("files") or [], placed=P.placed_db().get(str(appid), {}))
+    return out
+
+
+def profile_list():
+    P = profiles()
+    return {"profiles": [profile_summary(a) for a in P.profiled_appids()]}
+
+
+def profile_off(appid, on):
+    P = profiles()
+    removed = {}
+
+    def change(user):
+        if on:
+            user.pop("disabled", None)
+        else:
+            user["disabled"] = True
+    user_edit(appid, change)
+    if not on:
+        removed = P.remove_placed(appid)
+    else:
+        P.place_files(appid, P.load(appid)["profile"] or {})
+    return {"appid": str(appid), "disabled": not on, "files": removed}
+
+
+def profile_reset(appid):
+    P = profiles()
+    path = P.user_path(appid)
+    if not os.path.isfile(path):
+        return {"appid": str(appid), "reset": False}
+    with select_lock():
+        kept = P.trash(path)
+    try:
+        P.render(appid)
+    except OSError:
+        pass
+    return {"appid": str(appid), "reset": True, "kept": kept}
+
+
+def profile_edit(appid):
+    P = profiles()
+    import subprocess
+    import tempfile
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"
+    current = P.user_layer(appid)
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(current or {"fex": {}}, f, indent=1, sort_keys=True)
+        tmp = f.name
+    try:
+        subprocess.call([editor, tmp])
+        with open(tmp, encoding="utf-8") as f:
+            try:
+                new = json.load(f)
+            except ValueError as e:
+                raise Failure("bad_profile", "not valid JSON: %s" % e)
+    finally:
+        os.unlink(tmp)
+    if not isinstance(new, dict):
+        raise Failure("bad_profile", "the profile must be an object")
+
+    def change(user):
+        user.clear()
+        user.update(new)
+    return {"appid": str(appid), "warnings": user_edit(appid, change)}
+
+
+def profile_check():
+    """Checks every profile and the files it places; also run at boot."""
+    P = profiles()
+    moved = migrate_selection()
+    problems, items = 0, []
+    for appid in P.profiled_appids():
+        item = profile_summary(appid)
+        item["files"] = {}
+        loaded = P.load(appid)
+        if loaded["profile"] and not loaded["disabled"] and not item["errors"]:
+            try:
+                item["files"] = P.place_files(appid, loaded["profile"], dry_run=True)
+            except OSError as e:
+                item["files"] = {"error": str(e)}
+        bad = item["errors"] or any(v.startswith("refused") for v in item["files"].values())
+        problems += 1 if bad else 0
+        items.append(item)
+    rendered = P.render_all()
+    return {"profiles": items, "problems": problems, "rendered": rendered, "selection_moved": moved}
+
+
+# Launch options -> profile keys
+
+def split_options(text):
+    import shlex
+    return shlex.split(text)
+
+
+def classify_options(text):
+    """What a launch option string means for a profile: {"profile": {...}, "rest": [words kept], "unknown": [...]}."""
+    P = profiles()
+    try:
+        words = split_options(text)
+    except ValueError:
+        return {"profile": {}, "keep": text, "unknown": [text], "clear": False}
+    if "%command%" not in words:
+        return {"profile": {}, "keep": text, "unknown": words, "clear": False}
+    at = words.index("%command%")
+    before, after = words[:at], words[at + 1:]
+    fex, env, comps, resolution = {}, {}, {}, None
+    keep_before, unknown = [], []
+    i = 0
+    while i < len(before):
+        w = before[i]
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", w)
+        if m:
+            name, value = m.groups()
+            if name in FEX_VARS and value in ("0", "1"):
+                fex[FEX_VARS[name]] = value == "1"
+            elif name == "mesa_glthread" and value in ("true", "1"):
+                fex["glthread"] = True
+            elif name == "STEAM_COMPAT_FEX_CONFIG":
+                fex.update(gl_thunks="ThunksDB_GL:1" in value, multiblock="Multiblock:1" in value)
+                if "TSOEnabled:1" in value:
+                    fex["tso"] = True
+            elif name == "FEX_THUNKHOSTLIBS" and value == P.HOST_THUNKS:
+                pass
+            elif name in P.BLOCKED_ENV or not P.check({"schema": 1, "appid": 1, "env": {name: value}})[0] == []:
+                keep_before.append(w)
+                unknown.append(w)
+            else:
+                env[name] = value
+        elif w == "duodeck-sarek":
+            comps["dxvk"] = "sarek-1.14.1"
+        elif w == "duodeck-res" and i + 1 < len(before) and re.fullmatch(r"[0-9]{3,5}x[0-9]{3,5}", before[i + 1]):
+            resolution = before[i + 1]
+            i += 1
+        else:
+            keep_before.append(w)
+            unknown.append(w)
+        i += 1
+    profile = {}
+    if fex:
+        profile["fex"] = fex
+    if env:
+        profile["env"] = env
+    if comps:
+        profile["components"] = comps
+    if resolution:
+        profile["resolution"] = resolution
+    if after:
+        profile["args"] = {"add": after}
+    if not profile:
+        return {"profile": {}, "keep": text, "unknown": unknown, "clear": False}
+    import shlex
+    rest = " ".join(shlex.quote(w) for w in keep_before + ["%command%"]) if keep_before else ""
+    return {"profile": profile, "keep": rest, "unknown": unknown, "clear": True}
+
+
+def vdf_spans(text):
+    """Blocks and string values of text KeyValues with their positions:
+    a block is {"key", "open", "close", "kids": [...]}, a value {"key", "value", "span"}."""
+    tokens = [(m.group(1) if m.group(1) is not None else m.group(2), m.start(), m.end(), m.group(1) is not None)
+              for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|([{}])', text)]
+    root = {"key": None, "open": 0, "close": len(text), "kids": []}
+    stack, cur, i = [], root, 0
+    while i < len(tokens):
+        tok, start, end, quoted = tokens[i]
+        if not quoted and tok == "}":
+            if stack:
+                cur["close"] = start
+                cur = stack.pop()
+            i += 1
+        elif quoted and i + 1 < len(tokens):
+            nxt = tokens[i + 1]
+            if not nxt[3] and nxt[0] == "{":
+                block = {"key": tok, "open": nxt[2], "close": len(text), "kids": []}
+                cur["kids"].append(block)
+                stack.append(cur)
+                cur = block
+                i += 2
+            elif nxt[3]:
+                cur["kids"].append({"key": tok, "value": nxt[0], "span": (nxt[1], nxt[2])})
+                i += 2
+            else:
+                i += 1
+        else:
+            i += 1
+    return root
+
+
+def vdf_child(node, key):
+    return next((k for k in node["kids"] if k["key"].lower() == key.lower()), None)
+
+
+def vdf_set(text, path, value):
+    """text with the string at path (a list of keys) set to value; missing blocks and the value are added."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    for _ in range(len(path) + 1):
+        node, depth = vdf_spans(text), 0
+        for key in path[:-1]:
+            kid = vdf_child(node, key)
+            if kid is None or "kids" not in kid:
+                break
+            node, depth = kid, depth + 1
+        else:
+            kid = vdf_child(node, path[-1])
+            if kid is not None and "span" in kid:
+                return text[:kid["span"][0]] + '"%s"' % escaped + text[kid["span"][1]:]
+            pad = "\t" * (depth + 1)
+            at = node["close"]
+            line = '%s"%s"\t\t"%s"\n%s' % (pad, path[-1], escaped, "\t" * depth)
+            return text[:at].rstrip("\t") + line + text[at:]
+        pad = "\t" * (depth + 1)
+        at = node["close"]
+        block = '%s"%s"\n%s{\n%s}\n%s' % (pad, path[depth], pad, pad, "\t" * depth)
+        text = text[:at].rstrip("\t") + block + text[at:]
+    raise Failure("vdf", "cannot set %s" % "/".join(path))
+
+
+def account_configs():
+    base = os.path.join(STEAM, "userdata")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    return [os.path.join(base, n, "config", "localconfig.vdf") for n in names
+            if os.path.isfile(os.path.join(base, n, "config", "localconfig.vdf"))]
+
+
+def launch_options():
+    """{(file, appid): options} for every game with launch options, across accounts."""
+    out = {}
+    for path in account_configs():
+        with open(path, encoding="utf-8", errors="replace") as f:
+            root = vdf_spans(f.read())
+        node = root
+        for key in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
+            node = vdf_child(node, key) if node else None
+        for app in (node or {"kids": []})["kids"]:
+            opt = vdf_child(app, "LaunchOptions") if "kids" in app else None
+            if opt and opt.get("value"):
+                out[(path, app["key"])] = opt["value"]
+    return out
+
+
+def profile_migrate(apply=False):
+    P = profiles()
+    plans = []
+    for (path, appid), text in sorted(launch_options().items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        c = classify_options(text)
+        plan = {"appid": appid, "options": text, "profile": c["profile"], "unknown": c["unknown"], "clear": c["clear"],
+                "new_options": c["keep"] if c["clear"] else text, "account": os.path.basename(
+                    os.path.dirname(os.path.dirname(path)))}
+        if "dxvk" in c["profile"].get("components", {}):
+            plan["note"] = "duodeck-sarek is redundant for Direct3D 10 and 11 games: Sarek is the default for them"
+        plans.append(plan)
+    out = {"plans": plans, "applied": False}
+    if apply:
+        queue = P.read_json(os.path.join(P.USER_DIR, ".pending.json"), {}) or {}
+        queue.setdefault("launch_options", {})
+        for plan in plans:
+            if not plan["clear"]:
+                continue
+
+            def change(user, plan=plan):
+                merged = P.merge(user, plan["profile"])
+                user.clear()
+                user.update(merged)
+            user_edit(plan["appid"], change)
+            queue["launch_options"].setdefault(plan["account"], {})[plan["appid"]] = {
+                "was": plan["options"], "now": plan["new_options"]}
+        P.write_json(os.path.join(P.USER_DIR, ".pending.json"), queue)
+        out["applied"] = True
+        out["pending"] = "launch options are rewritten at the next Steam start, while Steam is stopped"
+    return out
+
+
+def tool_exists(name):
+    return os.path.isdir(os.path.join(TOOLS_DIR, name)) or os.path.isdir(
+        os.path.join(STEAM, "steamapps", "common", name))
+
+
+def profile_apply(targets):
+    """Files now; the Steam tool, the launch options and the resolution are queued for the next Steam start."""
+    P = profiles()
+    ids = P.profiled_appids() if targets == ["--all"] else [str(t) for t in targets]
+    queue = P.read_json(os.path.join(P.USER_DIR, ".pending.json"), {}) or {}
+    out = []
+    for appid in ids:
+        loaded = P.load(appid)
+        profile = loaded["profile"]
+        if not profile or loaded["disabled"]:
+            out.append({"appid": appid, "skipped": "no active profile"})
+            continue
+        errors = P.check(profile)[0]
+        if errors:
+            raise Failure("bad_profile", "app %s: %s" % (appid, "; ".join(errors)))
+        item = {"appid": appid, "files": P.place_files(appid, profile) if profile.get("files") else {}}
+        tool = (profile.get("route") or {}).get("steam_tool")
+        if tool:
+            if tool_for_app(appid) != tool:
+                queue.setdefault("compat_tool", {})[appid] = tool
+                item["steam_tool"] = "queued: %s at the next Steam start" % tool
+            else:
+                item["steam_tool"] = "already %s" % tool
+        if profile.get("resolution"):
+            queue.setdefault("resolution", {})[appid] = profile["resolution"]
+            item["resolution"] = "queued: %s" % profile["resolution"]
+        out.append(item)
+    P.write_json(os.path.join(P.USER_DIR, ".pending.json"), queue)
+    return {"apply": out, "pending": {k: v for k, v in queue.items() if v}}
+
+
+def profile_pending():
+    """Run by duodeck-steam while Steam is stopped: queued tool mappings and launch option changes go into Steam's files."""
+    P = profiles()
+    path = os.path.join(P.USER_DIR, ".pending.json")
+    queue = P.read_json(path)
+    if not queue:
+        return {"done": []}
+    if steam_started() is not None:
+        raise Failure("steam_running", "Steam is running; its files change only while it is stopped")
+    done = []
+    tools = queue.get("compat_tool") or {}
+    if tools:
+        cfg = os.path.join(STEAM, "config", "config.vdf")
+        with open(cfg, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        shutil.copy2(cfg, cfg + ".duodeck.bak")
+        for appid, tool in tools.items():
+            base = ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", appid]
+            node = vdf_spans(text)
+            if vdf_child(node, "InstallConfigStore") is None:
+                raise Failure("vdf", "config.vdf has no InstallConfigStore")
+            text = vdf_set(text, base + ["name"], tool)
+            for key, value in (("config", ""), ("priority", "250")):
+                text = vdf_set(text, base + [key], value) if key == "priority" else text
+            done.append("compat tool of %s: %s" % (appid, tool))
+        write_text(cfg, text)
+    for account, apps in (queue.get("launch_options") or {}).items():
+        cfg = os.path.join(STEAM, "userdata", account, "config", "localconfig.vdf")
+        with open(cfg, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        shutil.copy2(cfg, cfg + ".duodeck.bak")
+        for appid, change in apps.items():
+            current = launch_options().get((cfg, appid))
+            if current is not None and current != change["was"]:
+                done.append("launch options of %s changed since the migration plan; left alone" % appid)
+                continue
+            text = vdf_set(text, ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps", appid, "LaunchOptions"],
+                           change["now"])
+            done.append("launch options of %s" % appid)
+        write_text(cfg, text)
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return {"done": done, "resolution": queue.get("resolution") or {}}
+
+
+def profile_cmd(rest):
+    P = profiles()
+    if not rest:
+        raise Failure("usage", "profile list|show|set|unset|edit|reset|off|on|apply|migrate|check")
+    sub, rest = rest[0], rest[1:]
+    if sub == "list":
+        return profile_list()
+    if sub == "check":
+        return profile_check()
+    if sub == "render":
+        return {"rendered": P.render_all()}
+    if sub == "pending":
+        return profile_pending()
+    if sub == "migrate":
+        return profile_migrate(bool(take(rest, "--apply")))
+    if sub == "apply":
+        if not rest:
+            raise Failure("usage", "profile apply APPID|--all")
+        return profile_apply(rest)
+    if not rest or not rest[0].isdigit():
+        raise Failure("usage", "profile %s APPID ..." % sub)
+    appid, rest = rest[0], rest[1:]
+    if sub == "show":
+        return profile_show(appid)
+    if sub == "set":
+        if len(rest) < 2 or not valid_key(rest[0]):
+            raise Failure("usage", "profile set APPID KEY VALUE; keys: fex.KEY env.NAME components.KIND args.add "
+                                   "args.exe route route.kind route.steam_tool resolution notes disabled")
+        key, words = rest[0], rest[1:]
+        if key == "route":
+            kind = words[0]
+            change = lambda u: set_in(u, "route.kind", kind)  # noqa: E731
+        else:
+            value = parse_setting(key, words)
+            change = lambda u: set_in(u, key, value)  # noqa: E731
+        warnings = user_edit(appid, change)
+        return {"appid": appid, "set": key, "warnings": warnings}
+    if sub == "unset":
+        if len(rest) != 1:
+            raise Failure("usage", "profile unset APPID KEY")
+        return {"appid": appid, "unset": rest[0], "warnings": user_edit(appid, lambda u: unset_in(u, rest[0]))}
+    if sub == "edit":
+        return profile_edit(appid)
+    if sub == "reset":
+        return profile_reset(appid)
+    if sub in ("off", "on"):
+        return profile_off(appid, sub == "on")
+    raise Failure("usage", "unknown profile command %r" % sub)
 
 
 # ---------------------------------------------------------------- command line
@@ -1490,7 +2082,10 @@ def run(argv, progress=None):
                 raise Failure("not_found", "no job %s" % job)
         else:
             result = status(rest[0] if rest else None)
+    elif cmd == "profile":
+        result = profile_cmd(rest)
     elif cmd == "tools":
+        migrate_selection()
         with Lock():
             changed = write_tools()
             gc_farms()
