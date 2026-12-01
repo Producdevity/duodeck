@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The per-game FEX settings file that Steam's runtime route reads (FEX_APP_CONFIG, and the folder it must live in so the
 # container sees it) follows armada-game-launch of armada-os/armada (GPL-2.0-or-later).
-"""Per-game profiles for DuoDeck: load, merge, check and render them, and place a profile's files.
+"""Per-game profiles for DuoDeck: load, merge, check and render them, and place a profile's files (docs/profiles.md).
 
-A profile is a JSON file per Steam app: shipped in /usr/share/duodeck/profiles/<appid>.json, with the user's changes
-in ~/.local/share/duodeck/profiles/<appid>.json (only the keys the user changed; null removes a shipped key). Shipped
-profiles can be refined per SoC and per device: <shipped>/<soc>/<appid>.json and <shipped>/<device>/<appid>.json.
-duodeck-components (the profile commands) and the three launch hooks (Proton's user_settings.py, fex-binfmt and
-`duodeck-components launch-linux`) use this module. docs/profiles.md."""
+Shipped in /usr/share/duodeck/profiles/<appid>.json and, per SoC and device, in <soc>/ and <device>/ below it; the
+user's changes in ~/.local/share/duodeck/profiles/<appid>.json (null removes a shipped key). Used by duodeck-components
+and the launch hooks (user_settings.py, fex-binfmt, `duodeck-components launch-linux`)."""
 import fnmatch
 import hashlib
 import json
@@ -138,10 +136,6 @@ def layer_dirs(shipped_dir=None):
     return out
 
 
-def shipped_path(appid, shipped_dir=None):
-    return os.path.join(host_path(shipped_dir or SHIPPED_DIR), "%s.json" % appid)
-
-
 def user_path(appid, user_dir=None):
     return os.path.join(user_dir or USER_DIR, "%s.json" % appid)
 
@@ -188,7 +182,6 @@ def shipped_layers(appid, shipped_dir=None):
 
 
 def shipped_data(appid, shipped_dir=None):
-    """The merged data of the shipped layers; {} when there is none."""
     merged = {}
     for layer in shipped_layers(appid, shipped_dir):
         if layer["data"] is not None:
@@ -249,7 +242,6 @@ def profiled_appids(shipped_dir=None, user_dir=None):
 
 
 def flatten(data, prefix=""):
-    """{"a.b": value} of nested objects; lists and scalars are values."""
     out = {}
     for key, value in data.items():
         path = prefix + key
@@ -261,7 +253,6 @@ def flatten(data, prefix=""):
 
 
 def prune(data):
-    """The object without empty objects."""
     out = {}
     for key, value in data.items():
         if isinstance(value, dict):
@@ -292,7 +283,6 @@ def save_user(appid, data, shipped_dir=None, user_dir=None):
 
 
 def trash(path):
-    """Moves a user file to .trash/ under a name with the time; returns the new path."""
     folder = os.path.join(os.path.dirname(path), ".trash")
     os.makedirs(folder, exist_ok=True)
     name = os.path.basename(path)
@@ -304,7 +294,6 @@ def trash(path):
 # ---------------------------------------------------------------- checks
 
 def safe_relative(path):
-    """True for a relative path of plain names: no '..', no absolute start, no empty or NUL parts."""
     if not isinstance(path, str) or not path or "\0" in path or path.startswith("/"):
         return False
     return all(part not in ("", ".", "..") for part in path.split("/"))
@@ -322,7 +311,6 @@ def forbidden_target(rel):
 
 
 def check(profile):
-    """(errors, warnings) of a merged profile."""
     errors, warnings = [], []
     if not isinstance(profile, dict):
         return ["profile is not an object"], warnings
@@ -513,7 +501,6 @@ def write_app_config(compat_data_path, app_config):
 # ---------------------------------------------------------------- placing a profile's files
 
 def install_dir(appid, steam=None):
-    """The game's folder, from its appmanifest in Steam's library folders, or None."""
     steam = steam or STEAM
     folders = [os.path.join(steam, "steamapps")]
     try:
@@ -581,7 +568,6 @@ def source_file(source):
 
 
 def guard(appid, root, rel, steam=None):
-    """Checks one placement. Returns (target path or None, why not)."""
     if not safe_relative(rel):
         return None, "not a plain relative path"
     why = forbidden_target(rel)
@@ -649,7 +635,6 @@ def place_files(appid, profile, root=None, steam=None, dry_run=False):
 
 
 def remove_placed(appid, root=None, steam=None):
-    """Removes the files DuoDeck placed that still hold the bytes it wrote. Returns {path: "removed"|"kept: why"}."""
     appid = str(appid)
     root = root or install_dir(appid, steam)
     db = placed_db()
@@ -737,7 +722,6 @@ def render_all():
 # ---------------------------------------------------------------- launch records
 
 def record_launch(appid, record):
-    """Writes launches/<appid>.json (the last launch) and appends it to launches/<appid>.history.jsonl."""
     appid = str(appid or "unknown")
     write_json(os.path.join(LAUNCH_DIR, "%s.json" % appid), record)
     history = os.path.join(LAUNCH_DIR, "%s.history.jsonl" % appid)

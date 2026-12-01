@@ -12,9 +12,7 @@
 # default) is set: duodeck-sarek and DuoDeck tools that pick a layer win. The session sets PROTON_USE_WINED3D=1 for
 # every game, so the same value as a launch option changes nothing; DUODECK_D3D11 picks the layer.
 #
-# 2. The game's DuoDeck profile (docs/profiles.md): its environment and arguments, and its components, for a game
-# started through Valve's Proton. The work is duodeck-components' proton_profile_hook; this file only calls it. A game
-# without a profile, DUODECK_PROFILE=0 and DUODECK_PROFILES=0 leave the launch as it is.
+# 2. The game's DuoDeck profile (docs/profiles.md), applied by duodeck-components' proton_profile_hook.
 #
 # 3. Before every launch of a Windows game that has install scripts (for example the Visual C++ redistributable),
 # Steam runs `proton run iscriptevaluator.exe legacycompat\evaluatorscript_<appid>.vdf`. The evaluator boots Wine,
@@ -22,6 +20,7 @@
 # This skips that run when every step is a "run process" step whose value is already set in the prefix's
 # system.reg. Anything else (a first launch, a new or changed step, another kind of step, a parse error) runs the
 # evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off.
+import glob
 import os
 import shutil
 import sys
@@ -333,9 +332,10 @@ def _profile():
                   if os.environ.get(k, "").isdigit() and os.environ[k] != "0"), "")
     # most games have no profile: do not load the module for them
     home = os.environ.get("HOME", "")
-    if not appid or not any(os.path.isfile(os.path.join(d, appid + ".json")) for d in (
-            "/usr/share/duodeck/profiles", "/run/host/usr/share/duodeck/profiles",
-            os.path.join(home, ".local/share/duodeck/profiles"))):
+    folders = ("/usr/share/duodeck/profiles", "/run/host/usr/share/duodeck/profiles",
+               os.path.join(home, ".local/share/duodeck/profiles"))
+    if not appid or not any(glob.glob(os.path.join(d, pattern)) for d in folders
+                            for pattern in (appid + ".json", "*/" + appid + ".json")):
         return
     from importlib.machinery import SourceFileLoader
     from importlib.util import module_from_spec, spec_from_loader

@@ -86,7 +86,6 @@ if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:
       i=$((i + 1))
       if [ "${word##*/}" = "$exe" ]; then
         while IFS= read -r word; do set -- "$@" "$word"; done <"$extra"
-        # the rest of the arguments follow the executable as before
         while [ "$i" -lt "$total" ]; do
           word=$1
           shift

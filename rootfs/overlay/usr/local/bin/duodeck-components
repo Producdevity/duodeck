@@ -1338,8 +1338,7 @@ LINUX_TOOLS = {
 RES_TOOL = os.environ.get("DUODECK_RES_TOOL", "/usr/local/bin/duodeck-res")
 
 LINUX_LAUNCHER = """#!/bin/sh
-# DuoDeck tool for Linux games: hands over to duodeck-components, which applies the game's profile and starts Valve's
-# FEX and container runtime chain.
+# DuoDeck tool for Linux games: duodeck-components applies the game's profile and starts Valve's chain.
 case " $* " in *d3ddriverquery*) exit 1 ;; esac
 for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
   [ -f "$c" ] && exec python3 "$c" launch-linux --tool "${0%/*}" -- "$@"
@@ -1643,7 +1642,6 @@ FEX_VARS = {"FEX_TSOENABLED": "tso", "FEX_X87REDUCEDPRECISION": "x87_reduced_pre
 
 
 def game_components(appid):
-    """A game's components: its profile's (shipped, then the user's) over entries still in selection.json."""
     out = dict(selection()["games"].get(str(appid), {})) if appid else {}
     if appid and str(appid).isdigit():
         try:
@@ -1656,7 +1654,6 @@ def game_components(appid):
 
 
 def migrate_selection():
-    """Per-game choices made before profiles existed move into the games' user profiles."""
     P = profiles()
     with select_lock():
         sel = selection()
@@ -1702,7 +1699,6 @@ def user_game_components():
 
 
 def parse_setting(key, words):
-    """The value `profile set KEY WORDS...` stores; None removes the shipped value."""
     text = " ".join(words)
     if text in ("null", "default") and key not in ("notes",):
         return None
@@ -1720,7 +1716,6 @@ def parse_setting(key, words):
 
 
 def user_edit(appid, change):
-    """Applies change(user_layer) and writes it when the merged profile still passes the checks."""
     P = profiles()
     appid = str(appid)
     with select_lock():
@@ -1869,7 +1864,6 @@ def profile_edit(appid):
 
 
 def profile_check():
-    """Checks every profile and the files it places; also run at boot."""
     P = profiles()
     moved = migrate_selection()
     problems, items = 0, []
@@ -1994,7 +1988,6 @@ def vdf_child(node, key):
 
 
 def vdf_set(text, path, value):
-    """text with the string at path (a list of keys) set to value; missing blocks and the value are added."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     for _ in range(len(path) + 1):
         node, depth = vdf_spans(text), 0
@@ -2029,7 +2022,6 @@ def account_configs():
 
 
 def launch_options():
-    """{(file, appid): options} for every game with launch options, across accounts."""
     out = {}
     for path in account_configs():
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -2084,7 +2076,6 @@ def tool_exists(name):
 
 
 def profile_apply(targets):
-    """Files now; the Steam tool is queued for the next Steam start."""
     P = profiles()
     ids = P.profiled_appids() if targets == ["--all"] else [str(t) for t in targets]
     queue = P.read_json(os.path.join(P.USER_DIR, ".pending.json"), {}) or {}
@@ -2114,7 +2105,6 @@ def profile_apply(targets):
 
 
 def profile_pending():
-    """Run by duodeck-steam while Steam is stopped: queued tool mappings and launch option changes go into Steam's files."""
     P = profiles()
     path = os.path.join(P.USER_DIR, ".pending.json")
     queue = P.read_json(path)
