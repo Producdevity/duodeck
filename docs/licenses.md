@@ -49,6 +49,7 @@ The programs DuoDeck builds itself (`packages/`) are built from the upstream rel
 | Steam session, shims and tools | GPL-3.0 | [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX); files taken from it keep their notices |
 | `duodeck-wifi-retry` | GPL-3.0 | adapted from MicroDeck's `mdeck-wifi-retry` ([SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) `bd07dc7`, by XxJSONDeruloxX) |
 | Low-battery power-off, journal and core-dump limits | GPL-2.0-or-later | adapted from [Armada](https://github.com/armada-os/armada) |
+| `duodeck-vpower` | GPL-3.0-or-later | adapted from [Armada](https://github.com/armada-os/armada)'s `armada-steam-charging-eta` (by xXJSONDeruloXx) |
 | `boot-hotkey` (hold Select at power-on for the desktop) | GPL-2.0-or-later | adapted from [Armada](https://github.com/armada-os/armada)'s `armada-boot-hotkeys` |
 | PortMaster settings (`mod_DuoDeck.txt`, `libgl_DuoDeck.txt`) | MIT | follow [PortMaster](https://github.com/PortsMaster/PortMaster-GUI)'s knulli and ROCKNIX files |
 

@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Adapted from armada-os/armada system_files/usr/libexec/armada/armada-steam-charging-eta (GPL-3.0-or-later,
+# xXJSONDeruloXx). Steam's client reads the battery from /run/vpower, as SteamOS's vpower service writes it. Without the
+# files it falls back to UPower's TimeToEmpty, which gives a wrong time while the device charges. This writes the files
+# from UPower's display device.
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.environ.get("DUODECK_VPOWER_DIR", "/run/vpower")
+INTERVAL = 5
+UPOWER = ["busctl", "--system", "get-property", "org.freedesktop.UPower"]
+DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
+# UPowerDeviceState: 1 charging, 2 discharging, 3 empty, 4 fully charged, 5 pending charge, 6 pending discharge
+CHARGING, FULL = 1, 4
+DISCHARGING = (2, 3, 6)
+
+
+def upower(path, interface, name):
+    out = subprocess.check_output(UPOWER + [path, interface, name], text=True, timeout=5)
+    return out.split(None, 1)[1].strip()
+
+
+def readings():
+    dev = "org.freedesktop.UPower.Device"
+    return {
+        "state": int(upower(DISPLAY, dev, "State")),
+        "percent": float(upower(DISPLAY, dev, "Percentage")),
+        "to_full": int(upower(DISPLAY, dev, "TimeToFull")),
+        "to_empty": int(upower(DISPLAY, dev, "TimeToEmpty")),
+        "on_battery": upower("/org/freedesktop/UPower", "org.freedesktop.UPower", "OnBattery") == "true",
+    }
+
+
+def values(r):
+    state = r["state"]
+    if state == CHARGING:
+        status = "Charging"
+    elif state in DISCHARGING:
+        status = "Discharging"
+    elif state == FULL:
+        status = "Full"
+    else:
+        status = "Not charging"
+    return {
+        "ac_status": "Disconnected" if r["on_battery"] else "Connected",
+        "battery_percent": "%.2f" % r["percent"],
+        "battery_status": status,
+        # -1 = no estimate. UPower reports 0 until it has measured a few minutes of charge or discharge rate.
+        "secs_until_battery_full": r["to_full"] if state == CHARGING and r["to_full"] > 0 else -1,
+        "secs_until_shutdown_request": r["to_empty"] if state in DISCHARGING and r["to_empty"] > 0 else -1,
+    }
+
+
+def write(name, value):
+    tmp = os.path.join(ROOT, ".%s.%d" % (name, os.getpid()))
+    with open(tmp, "w") as f:
+        f.write("%s\n" % value)
+    os.replace(tmp, os.path.join(ROOT, name))
+
+
+def publish():
+    for name, value in values(readings()).items():
+        write(name, value)
+
+
+def main():
+    os.makedirs(ROOT, exist_ok=True)
+    last = None
+    while True:
+        try:
+            publish()
+            last = None
+        except Exception as error:
+            if str(error) != last:
+                print("vpower update unavailable: %s" % error, file=sys.stderr, flush=True)
+                last = str(error)
+        time.sleep(INTERVAL)
+
+
+if __name__ == "__main__":
+    main()

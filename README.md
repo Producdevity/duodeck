@@ -22,6 +22,7 @@ On a development RG DS:
 - x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
 - PortMaster ports and emulators show up in the Steam library.
 - Steam's performance overlay and brightness slider work. Sleep and closing the lid suspend the device (`s2idle`).
+- Steam's battery indicator shows the time to full while charging and the time left on the battery (`duodeck-vpower` feeds Steam's `/run/vpower`).
 
 Steam itself is not in the image: the device downloads Valve's arm64 client on first start.
 [Running games](docs/games.md) lists what was tried and how it ran, and [the device notes](devices/anbernic-rg-ds/README.md#duodeck-image)
@@ -76,7 +77,7 @@ written a minute after boot, shows why.
 - [ROCKNIX](https://github.com/ROCKNIX/distribution): the kernel configuration and patches, device tree, panel driver
   and bootloader.
 - [Armada](https://github.com/armada-os/armada) (GPL-2.0-or-later): the low-battery power-off, the journal and
-  core-dump limits, the layout of the host-side tests, the boot-time Select hotkey, and parts of the emulator setup (controller shortcuts, settings reset).
+  core-dump limits, the layout of the host-side tests, the boot-time Select hotkey, the battery time Steam shows, and parts of the emulator setup (controller shortcuts, settings reset).
 - [MangoHud](https://github.com/flightlessmango/MangoHud) (MIT) draws Steam's performance overlay.
 - [PortMaster](https://github.com/PortsMaster/PortMaster-GUI) (MIT) and [GBA DS](https://github.com/kyannon/gba-ds)
   (GPL-3.0) are downloaded on the device, not shipped. DuoDeck's PortMaster files follow its knulli and ROCKNIX ones.

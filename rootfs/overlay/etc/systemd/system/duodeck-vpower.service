@@ -1,0 +1,13 @@
+[Unit]
+Description=Battery state for Steam (/run/vpower)
+After=upower.service
+Wants=upower.service
+
+[Service]
+ExecStart=/usr/lib/duodeck/duodeck-vpower
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
