@@ -137,3 +137,16 @@ NetworkManager's own client, so the lease address changes once (192.168.178.111 
 DuoDeck's sleep NetworkManager takes Wi-Fi down (logind's sleep signal) and brings it back about 4 s after the wake
 press, so SSH is not reachable while the device sleeps. DuoDeck keeps this: the radio uses no power while asleep, and
 Steam is back online seconds after the wake.
+
+### Desktop mode
+
+Steam's "Switch to Desktop" opens a labwc desktop on both screens (the top screen, `DSI-2`, above the bottom one,
+`DSI-1`, as one 640x960 area) and "Return to Gaming" starts Steam again; see [docs/desktop.md](../../docs/desktop.md).
+Checked on 2026-12-01:
+
+| | |
+|---|---|
+| Touch | The two Goodix panels share one device name, so `touch-proxy` re-emits each as its own uinput device and labwc maps those to the two screens. Checked with two uinput replicas of the panels; which physical panel is `DSI-2` comes from ROCKNIX's calibration rules and was not checked with a finger. |
+| Switch | Steam stops in 0.2 to 0.4 s; the labwc compositor is up after 6 to 10 s and the bars after 7 to 11 s (the spread follows other jobs on the device). Back to Steam 34 to 45 s (Steam's own start is 29 to 33 s of that). |
+| Memory | MemAvailable 1.4 to 1.6 GB with Steam, 2.2 to 2.3 GB on the desktop. labwc 81 MB, waybar 63 MB, squeekboard 47 MB resident. |
+| Image | 42 packages, 16.6 MiB to download, about 82 MiB installed. |

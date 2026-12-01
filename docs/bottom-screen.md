@@ -68,7 +68,7 @@ The frame-time graph is 50 ms tall; a game whose 95th percentile is slower than 
 
 ## DuoDeck page
 
-One scrolling page with sections, so more settings can follow (a desktop session is planned). Drag to scroll; a flick
+One scrolling page with sections, so more settings can follow. Drag to scroll; a flick
 coasts. A finger that moves more than 10 px scrolls and does not press. With a D-pad or keys, up and down move the
 focus ring between the buttons and scroll to keep it in view, left and right move within a row, and A or Enter presses.
 The focus ring shows only after a key and goes away on touch. The page's code is in `settings.lua` (layout and drawing)
@@ -281,7 +281,7 @@ frame rate at 30 draws/s was not measured. Slow readings run every 5 s, the cloc
 ## Limits
 
 - The physical D-pad does not reach the app: Steam holds it. The focus navigation on the DuoDeck page answers to key
-  events, which a keyboard (or a future desktop session) sends; on the device it was tested with touches only.
+  events, which a keyboard sends; on the device it was tested with touches only.
 - The Downloads page was checked only with no download running; the parsing is from Steam's manifest format.
 - The app takes touches as LÖVE touch events and follows each finger by its id, so any finger works the tab strip and
   the Controls page, also while another finger is on a trackpad, and only the finger that started a slider drag or
