@@ -1,0 +1,20 @@
+# 32-bit ARM (armhf) userland for PortMaster ports on DuoDeck's aarch64 system: Arch Linux ARM's armv7h glibc, SDL, ALSA,
+# PipeWire, X11/Wayland and codec libraries unpacked into /usr/lib32 (the layout muOS, ROCKNIX and KNULLI use, which
+# ports' scripts expect), the loader at /usr/lib/ld-linux-armhf.so.3, and Mesa's Panfrost OpenGL, GLES and EGL
+# cross-built for armhf from the same source and patches as the aarch64 packages.
+# build.sh makes the tree this package installs; the licence and package list of the Arch Linux ARM packages in it are
+# in /usr/share/licenses/duodeck-armhf and /usr/share/duodeck/armhf.packages.txt.
+pkgname=duodeck-armhf
+pkgver=26.3.1
+pkgrel=1
+pkgdesc='32-bit ARM libraries and Mesa for PortMaster ports'
+arch=(aarch64)
+url='https://github.com/Producdevity/duodeck'
+license=(LicenseRef-multiple)
+options=(!strip !debug !lto emptydirs)
+source=(duodeck-armhf-tree.tar)
+sha256sums=(SKIP)
+
+package() {
+  tar -C "$pkgdir" --no-same-owner -xpf "$srcdir/duodeck-armhf-tree.tar"
+}

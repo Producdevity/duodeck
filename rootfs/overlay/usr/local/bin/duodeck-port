@@ -15,8 +15,10 @@ export HOME=$real_home/.duodeck-port-home
 for d in .config .local .cache; do
   mkdir -p "$real_home/$d" "$HOME" && { [ -e "$HOME/$d" ] || [ -L "$HOME/$d" ] || ln -s "$real_home/$d" "$HOME/$d"; }
 done
-# Mesa without LLVM: PortMaster's Mono exports its own LLVM symbols, which crash the system Mesa's libLLVM
-export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib
+# Mesa without LLVM: PortMaster's Mono exports its own LLVM symbols, which crash the system Mesa's libLLVM.
+# /usr/lib32 is duodeck-armhf's 32-bit libraries; the loader skips libraries of the other architecture, so 64-bit ports
+# never load them.
+export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib:/usr/lib32
 export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
 DUODECK_PORT_MOUNTS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.XXXXXX") || exit 1
 export DUODECK_PORT_MOUNTS
