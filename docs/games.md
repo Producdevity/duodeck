@@ -596,6 +596,16 @@ the old files ("Update delayed"), the next start of the game fetches the other d
 `hl2.exe` 51.8 MB). New game reads its chapter list from the mod folder, so a game folder of its own needs the
 `cfg/chapter*.cfg` files of `portal/cfg` copied in.
 
+Menus, gamepad, saves (2026-12-01, the shipped route, run from `portalbench/` so the account's `portal/save` was not
+written). Touch on "New game" and "Start new game" starts `testchmb_a_00`. The D-pad and A move and press in the
+main menu. In the game the first Start press after the map loads did nothing and the next one opened the game menu
+(Resume, Save, Load, New game, ...); D-pad and A moved through it. Save Game, with the new-save row tapped and then
+Save, wrote `half-life-011.sav` and its thumbnail (Portal's saves are named `half-life-NNN`; the number follows the
+files already in `portal/save`), and Load Game with that row brought the map back at the saved view in 25 s. The
+console printed `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"` after the save, which did
+not stop the load. Audio: a `Portal` stream plays to the speaker sink, not corked, at 100 %. The `gl` worker
+thread is present and Mesa 26.3.1-3.2 is the library mapped. The portal view in this session: 12.8 fps.
+
 Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
 `portal/gameinfo.txt` with `game+game_write portal` changed to `game portal`, so the game reads `portal/` and writes
 saves, screenshots and settings into `portalbench/`. The engine takes the first `-game` on the command line, and Steam's
