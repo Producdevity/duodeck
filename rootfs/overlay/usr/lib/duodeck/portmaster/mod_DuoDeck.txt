@@ -10,8 +10,10 @@ CUR_TTY="/dev/null"
 
 PORT_32BIT="${PORT_32BIT:-"N"}"
 
-# 32-bit ports (duodeck-armhf): PipeWire's and SPA's plugin directories are compiled in as /usr/lib
+# 32-bit ports (duodeck-armhf): PipeWire's and SPA's plugin directories are compiled in as /usr/lib.
+# On X11 SDL takes a GLX context for OpenGL ES when Mesa offers one; BioShock then finds no EGL display.
 if [[ "$PORT_32BIT" == "Y" ]]; then
+    export SDL_VIDEO_FORCE_EGL=1 SDL_VIDEO_X11_FORCE_EGL=1
     export SPA_PLUGIN_DIR="/usr/lib32/spa-0.2"
     export PIPEWIRE_MODULE_DIR="/usr/lib32/pipewire-0.3/"
 fi
