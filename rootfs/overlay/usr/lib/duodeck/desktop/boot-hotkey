@@ -1,9 +1,8 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Adapted from armada-os/armada system_files/usr/libexec/armada/armada-boot-hotkeys (GPL-2.0-or-later): the button
-# state is read with EVIOCGKEY, not from an event stream, so it works while InputPlumber has the pad grabbed.
-# Exits 0 when Select is held on the device's own buttons now and stays held for a second, 1 otherwise. A press that
-# starts after the first look is not seen, so there is no wait when nothing is held.
+# Adapted from armada-os/armada system_files/usr/libexec/armada/armada-boot-hotkeys (GPL-2.0-or-later).
+# Key state is read with EVIOCGKEY, which still works while InputPlumber has the pad grabbed.
+# Exit 0: Select held now and for one more second. Exit 1 at once if nothing is held on the first look.
 import fcntl
 import glob
 import os

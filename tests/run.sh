@@ -1,8 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Runs every tests/*-test.sh and tests/*-test.py on the build host, with no device, network or container. A test exits 0
-# when it passes. Test layout after armada-os/armada's Justfile `test` recipe (GPL-2.0-or-later). tools/test-emulators.sh
-# needs a container and network and is run separately.
+# Runs every tests/*-test.sh and tests/*-test.py on the build host; a test exits 0 when it passes.
+# Layout after armada-os/armada's Justfile `test` recipe (GPL-2.0-or-later).
 here=$(cd "$(dirname "$0")" && pwd)
 failed=0 total=0
 for t in "$here"/*-test.sh "$here"/*-test.py; do

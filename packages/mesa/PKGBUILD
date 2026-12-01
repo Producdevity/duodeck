@@ -115,7 +115,7 @@ source=(
   0002-panfrost-keep-the-CPU-mapping-of-cached-BOs.patch
   0003-panfrost-let-glthread-map-buffers-from-the-app-thread.patch
   0004-panfrost-no-label-or-madvise-ioctls-on-BO-cache-reuse.patch
-  # Steam's frame limiter for OpenGL games, from armada-os/armada packages/mesa/patches/0018 (SteamOS's DRI3 patch)
+  # SteamOS's DRI3 frame-limiter patch, from armada-os/armada packages/mesa/patches/0018
   0005-dri3-gamescope-limiter-swap-interval-override.patch
 )
 validpgpkeys=(

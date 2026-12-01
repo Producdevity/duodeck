@@ -1,9 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Adapted from armada-os/armada system_files/usr/libexec/armada/armada-steam-charging-eta (GPL-3.0-or-later,
-# xXJSONDeruloXx). Steam's client reads the battery from /run/vpower, as SteamOS's vpower service writes it. Without the
-# files it falls back to UPower's TimeToEmpty, which gives a wrong time while the device charges. This writes the files
-# from UPower's display device.
+# xXJSONDeruloXx). Steam reads the battery from /run/vpower; without it, it shows UPower's TimeToEmpty while charging.
 import os
 import subprocess
 import sys
@@ -48,7 +46,7 @@ def values(r):
         "ac_status": "Disconnected" if r["on_battery"] else "Connected",
         "battery_percent": "%.2f" % r["percent"],
         "battery_status": status,
-        # -1 = no estimate. UPower reports 0 until it has measured a few minutes of charge or discharge rate.
+        # -1 = no estimate; UPower reports 0 until it has measured the rate
         "secs_until_battery_full": r["to_full"] if state == CHARGING and r["to_full"] > 0 else -1,
         "secs_until_shutdown_request": r["to_empty"] if state in DISCHARGING and r["to_empty"] > 0 else -1,
     }

@@ -1,7 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Every script in the image overlay parses with the interpreter its first line names, and every systemd unit has the
-# section a unit needs. Catches the typo that would otherwise only show when the service starts on a device.
+# Every script parses with the interpreter its first line names, and every systemd unit has its sections.
 root=$(cd "$(dirname "$0")/.." && pwd)
 fail=0
 for f in $(find "$root/rootfs/overlay" "$root/tools" -type f ! -name '*.md' | sort); do

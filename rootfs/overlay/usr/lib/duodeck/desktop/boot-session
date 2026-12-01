@@ -1,9 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ExecCondition of steam-session.service (root). The boot always goes to Steam, as on SteamOS, unless BOOT_SESSION=desktop
-# in /etc/duodeck/session.conf or Select is held (BOOT_HOTKEY=1, boot-hotkey, after armada-os/armada's
-# armada-boot-hotkeys): the way out of a Steam that does not start, without a computer. Only the first start since boot
-# is looked at: Steam restarting itself, or the desktop's "Return to Gaming", is not a boot.
+# in /etc/duodeck/session.conf or Select is held (boot-hotkey). Only the first start since boot is looked at: Steam
+# restarting itself, or the desktop's "Return to Gaming", is not a boot.
 marker=/run/duodeck-boot-session
 [ -e "$marker" ] && exit 0
 : >"$marker"
