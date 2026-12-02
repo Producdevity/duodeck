@@ -63,8 +63,8 @@ of the right shape wins, in this order:
 1. [SteamGridDB](https://www.steamgriddb.com) (needs your API key)
 2. [ScreenScraper](https://www.screenscraper.fr) (needs your login and a developer ID, see below)
 3. Steam's own store, for ports and other games that are also sold there (no key). It is not asked for ROM-based
-   systems, and it takes a game only when exactly one store app has the same title and the store lists it as a game. If a
-   port gets the wrong game or none, `SteamAppId.<title>=<id>` in the settings names the store app to use.
+   systems, and it takes a game only when exactly one store app has the same title and the store lists it as a game. For any
+   other title, `SteamAppId.<title>=<id>` in the settings names the store app to use.
 
 Only an equal title matches in every source: "Street Fighter II" is not "Street Fighter III", and an edition or disc tag
 in a title makes it a different game. Two games of one name at a source are no match.

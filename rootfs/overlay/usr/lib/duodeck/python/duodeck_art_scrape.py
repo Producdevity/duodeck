@@ -52,6 +52,8 @@ ScreenScraperDevId=
 ScreenScraperDevPass=
 # Steam's own artwork for games that are also on Steam: on or off.
 SteamStore=on
+# A Steam store app to use for one title, when the search cannot find it or it is a game for an emulator:
+# SteamAppId.Title=app id
 """
 
 
@@ -108,6 +110,8 @@ def write_private(path, text):
 def set_value(key, value, path=None):
     """Writes one setting, keeping the file's other lines and comments; the file stays readable only by its owner."""
     name = KEYS.get(key.lower())
+    if not name and key.lower().startswith("steamappid.") and key[11:].strip():
+        name = key
     if not name:
         raise ValueError("unknown setting %s" % key)
     if re.search(r"[\r\n\0]", value):

@@ -196,7 +196,9 @@ check(S.read_config()["screenscraperpass"], "secret", "a value is replaced")
 check([n for n in os.listdir(os.path.dirname(S.CONF)) if n.endswith(".tmp")], [], "no temporary file is left behind")
 check(open(S.CONF).read().count("SteamGridDBKey"), 1, "a setting stays one line")
 check(stat.S_IMODE(os.stat(S.CONF).st_mode), 0o600, "settings file stays private after a write")
-for bad in (("nothing", "x"), ("SteamGridDBKey", "a\nb")):
+S.set_value("SteamAppId.Some Game", "123")
+check(S.read_config()["steamappid.some game"], "123", "a store app id can be set for a title")
+for bad in (("nothing", "x"), ("SteamAppId.", "1"), ("SteamGridDBKey", "a\nb")):
     try:
         S.set_value(*bad)
         failures.append("set_value accepted %r" % (bad,))
