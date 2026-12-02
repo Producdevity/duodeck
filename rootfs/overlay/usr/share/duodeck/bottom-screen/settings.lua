@@ -76,7 +76,8 @@ local function emulators(S, L, y)
   end
   for _, e in ipairs(d.emu.list) do
     local job = d.jobs[e.emulator]
-    local card = {kind = "emulator", e = e, job = job, x = MARGIN, y = y, w = W, h = e.updatable and 128 or 76}
+    local has_channel = e.updatable and e.channels and #e.channels > 1
+    local card = {kind = "emulator", e = e, job = job, x = MARGIN, y = y, w = W, h = e.updatable and (has_channel and 180 or 128) or 76}
     L.rows[#L.rows + 1] = card
     if e.updatable then
       local busy = job and job.state == "running" or d.busy[e.emulator]
@@ -99,6 +100,13 @@ local function emulators(S, L, y)
         card.up, card.back = up, back
         L.targets[#L.targets + 1] = up
         L.targets[#L.targets + 1] = back
+      end
+      if has_channel then
+        local busy = job and job.state == "running" or d.busy[e.emulator]
+        local ch = {id = "channel:" .. e.emulator, label = "Channel: " .. (e.channel == "nightly" and "Nightly" or "Stable") .. ", tap to switch",
+                    x = MARGIN + 16, y = y + 128, w = W - 32, h = 44, enabled = not busy}
+        card.channel = ch
+        L.targets[#L.targets + 1] = ch
       end
       local tg = {id = "auto:" .. e.emulator, x = MARGIN + W - 16 - 56, y = y + 12, w = 56, h = 32, enabled = true, hit = {x = MARGIN + W - 200, y = y, w = 200, h = 56}}
       card.toggle = tg
@@ -232,6 +240,9 @@ local function draw_emulator(S, r, y0)
     local dy = y0
     ui.button(shift(up, dy), up.label, S.pressed == up.id, 16, up.primary and "accent" or (not up.enabled and "off"))
     ui.button(shift(back, dy), back.label, S.pressed == back.id, 16, not back.enabled and "off")
+  end
+  if r.channel then
+    ui.button(shift(r.channel, y0), r.channel.label, S.pressed == r.channel.id, 16, not r.channel.enabled and "off")
   end
   -- Automatic updates switch.
   local t = r.toggle

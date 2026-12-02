@@ -100,11 +100,12 @@ frame rate of Balatro's main menu at that profile.
 
 ### Emulators
 
-One card per emulator, from `duodeck-emulators --json overview`, which the page reads on entering and every 30 s: the
-build in use, the rollback build and the newest release (green when it is newer, with its size). `Update to X` (or
-`Install X`) starts `duodeck-emulators install <emulator> stable --background`; `Roll back to X` runs
-`duodeck-emulators rollback`; the switch sets `config auto_update.<emulator>`; `Check for updates` reads the releases again
-(`overview --refresh`). The page does no installing itself.
+One card per emulator, from `duodeck-emulators --json overview`, which the page reads on entering and every 30 s:
+the build in use, the rollback build and the newest release (green when it is newer, with its size). `Update to X`
+(or `Install X`) starts `duodeck-emulators install <emulator> latest --background`; `Roll back to X` runs
+`duodeck-emulators rollback`; the switch sets `config auto_update.<emulator>`; an emulator with a nightly channel
+(Eden) has a `Channel` button that switches `config channel.<emulator>` between stable and nightly; `Check for updates`
+reads the releases again (`overview --refresh`). The page does no installing itself.
 
 A running install shows its phase, percentage and elapsed time under the name with a bar and a Cancel button
 (`duodeck-emulators cancel`). The page reads `duodeck-emulators --json status` every 3 s while a job runs and finds it

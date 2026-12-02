@@ -192,7 +192,7 @@ local function act(id, now)
     api.sfx("activate")
     d.jobs[arg] = {state = "running", phase = "start", done = 0, total = 0, started = os.time()}
     d.jobs_running = true
-    api.run(CLI .. "install " .. arg .. " stable --background", function(out)
+    api.run(CLI .. "install " .. arg .. " latest --background", function(out)
       local r = out and json.decode(out)
       if r and r.ok and r.job then
         d.jobs[arg].job = r.job
@@ -218,6 +218,19 @@ local function act(id, now)
       local r = out and json.decode(out)
       api.toast(r and r.ok and ((e and e.name or arg) .. " is back on " .. tostring(r.current)) or "Could not roll back")
       refresh_overview(api.now())
+    end, LANE)
+  elseif kind == "channel" then
+    local e = emulator(arg)
+    if not e or d.busy[arg] then return end
+    local to = e.channel == "nightly" and "stable" or "nightly"
+    e.channel = to
+    d.busy[arg] = true
+    api.sfx("activate")
+    api.run(CLI .. "config channel." .. arg .. " " .. to, function(out)
+      local r = out and json.decode(out)
+      d.busy[arg] = nil
+      api.toast(r and r.ok and ((e.name or arg) .. " follows the " .. to .. " channel") or "Could not change the channel")
+      refresh_overview(api.now(), true)
     end, LANE)
   elseif kind == "auto" then
     local e = emulator(arg)
