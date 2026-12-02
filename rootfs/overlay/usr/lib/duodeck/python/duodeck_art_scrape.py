@@ -1,14 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Steam artwork for non-Steam shortcuts from the web: SteamGridDB (the user's API key), ScreenScraper (the user's
-login and a developer ID), then the public Steam store for titles that are also on Steam. Each source gives the
-grid (portrait capsule), wide capsule, hero, logo and icon it has; what no source has stays with the covers and cards
-duodeck_emulator_covers and duodeck_emulator_art make. Settings are plain text in ~/.config/duodeck/artwork.conf,
-downloads are kept in ~/.cache/duodeck/artwork and never fetched twice. docs/emulators.md, "Artwork from the web"."""
-import difflib
+"""Steam artwork for non-Steam shortcuts, scraped from SteamGridDB, ScreenScraper and the Steam store. docs/emulators.md, "Artwork from the web"."""
 import hashlib
+import http.client
 import json
 import os
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -24,14 +21,18 @@ SGDB_HOSTS = ("steamgriddb.com",)
 SS_API = "https://api.screenscraper.fr/api2"
 SS_HOSTS = ("screenscraper.fr",)
 STEAM_SEARCH = "https://store.steampowered.com/api/storesearch/"
+STEAM_DETAILS = "https://store.steampowered.com/api/appdetails"
+STEAM_HOSTS = ("steampowered.com", "steamstatic.com")
 STEAM_ASSETS = "https://cdn.cloudflare.steamstatic.com/steam/apps/%d/%s"
 USER_AGENT = "duodeck-artwork/1"
 SOFTNAME = "duodeck"
 TIMEOUT = 10
 MISS_TTL = 14 * 86400
 MAX_BYTES = 16 << 20
-# seconds between two requests to one service: SteamGridDB and the store publish no limit, ScreenScraper allows one
-# request at a time to a free account
+TOTAL_TIMEOUT = 30
+MAX_PIXELS = 16_000_000
+FAILS_BEFORE_DOWN = 3
+# seconds between requests per service; a free ScreenScraper account allows one at a time
 INTERVAL = {"steamgriddb": 0.5, "screenscraper": 1.2, "steam": 0.4}
 TYPES = ("capsule", "wide", "hero", "logo", "icon")
 SS_SYSTEMS = {"nes": 3, "snes": 4, "gb": 9, "gbc": 10, "gba": 12, "nds": 15, "n3ds": 17, "gc": 13, "wii": 16,
@@ -70,21 +71,16 @@ class NotFound(Exception):
     pass
 
 
-# ---------------------------------------------------------------- settings
-
 def read_config(path=None):
-    """{lower-case key: value} from the settings file; {} when there is none."""
+    """{lower-case key: value} from the settings file; values are kept byte for byte."""
     out = {}
     try:
-        with open(path or CONF, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
+        with open(path or CONF, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            for raw in f:
+                line = raw.rstrip("\r\n")
+                if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
                     continue
                 key, _, value = line.partition("=")
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                    value = value[1:-1]
                 out[key.strip().lower()] = value
     except OSError:
         pass
@@ -92,12 +88,21 @@ def read_config(path=None):
 
 
 def write_private(path, text):
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".artwork-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def set_value(key, value, path=None):
@@ -109,8 +114,10 @@ def set_value(key, value, path=None):
         raise ValueError("a setting is one line")
     path = path or CONF
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            lines = f.read().split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
     except OSError:
         lines = TEMPLATE.splitlines()
     for i, line in enumerate(lines):
@@ -129,43 +136,64 @@ def ensure_config(path=None):
     return path
 
 
-# ---------------------------------------------------------------- what a game is called
+HARMLESS = re.compile(r"^(usa|europe|japan|world|korea|china|asia|australia|brazil|canada|france|germany|italy|spain|"
+                      r"sweden|russia|uk|en|fr|de|es|it|ja|nl|pt|ru|sv|zh|ko|rev ?[a-z0-9.]+|v ?\d[\d.]*|beta|proto|unl)$")
+
+
+def identity(title):
+    """The title as a comparison key: case, punctuation, a leading "The" and region or revision tags do not count;
+    any other tag (an edition, a disc) does."""
+    base = C.norm(title)
+    if not base:
+        return None
+    tags = re.findall(r"[\(\[]([^\)\]]*)[\)\]]", title)
+    kept = [re.sub(r"[^a-z0-9]+", "", t.lower()) for t in tags
+            if not all(HARMLESS.match(p.strip().lower()) for p in t.split(","))]
+    return base, tuple(sorted(kept))
+
 
 def match(title, names):
-    """The candidate that is the same game: equal once case, punctuation, tags and a leading "The" are ignored, or
-    very close with the same numbers (so "Name 2" never stands in for "Name")."""
-    want = C.norm(title)
-    if not want:
+    """The first of the names that is the same title, or None."""
+    want = identity(title)
+    if want is None:
         return None
-    best, score = None, 0
     for name in names:
-        got = C.norm(name)
-        if got == want:
+        if identity(name) == want:
             return name
-        if re.findall(r"\d+", got) != re.findall(r"\d+", want):
-            continue
-        ratio = difflib.SequenceMatcher(None, want, got).ratio()
-        if ratio > score:
-            best, score = name, ratio
-    return best if score >= 0.9 else None
+    return None
+
+
+def unique(title, pairs):
+    """The id of the one game called like the title among (name, id) pairs; None when none or several distinct ones."""
+    want = identity(title)
+    ids = {i for name, i in pairs if want is not None and identity(name) == want}
+    return ids.pop() if len(ids) == 1 else None
 
 
 def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "game"
 
 
-def entry_dir(source, entry):
-    key = "%s|%s" % (entry.get("system") or "", C.norm(entry["title"]))
+def entry_dir(source, entry, salt=""):
+    key = "%s|%s|%s" % (entry.get("system") or "", C.norm(entry["title"]), salt)
     return os.path.join(CACHE, source, "%s-%s" % (slug(entry["title"]), hashlib.sha1(key.encode()).hexdigest()[:8]))
 
-
-# ---------------------------------------------------------------- sources
 
 def host_ok(url, base, suffixes):
     parts = urllib.parse.urlsplit(url)
     host, ours = parts.hostname or "", urllib.parse.urlsplit(base).hostname
     return parts.scheme == urllib.parse.urlsplit(base).scheme and (
         host == ours or any(host == s or host.endswith("." + s) for s in suffixes))
+
+
+class SameHost(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allowed):
+        self.allowed = allowed
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self.allowed(newurl):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class Source:
@@ -179,31 +207,57 @@ class Source:
         self.hosts = globals().get(self.suffixes, ())
         self.last = 0.0
         self.down = False
+        self.fails = 0
+        self.opener = urllib.request.build_opener(SameHost(lambda url: host_ok(url, self.base, self.hosts)))
 
     def enabled(self):
         return True
 
-    def get(self, url, headers=None):
+    def salt(self, entry):
+        return ""
+
+    def fail(self):
+        self.fails += 1
+        raise Offline()
+
+    def read(self, response):
+        start, data = time.time(), bytearray()
+        declared = response.headers.get("Content-Length")
+        while True:
+            chunk = response.read1(64 << 10)
+            if not chunk:
+                if declared and declared.isdigit() and len(data) < int(declared):
+                    raise http.client.IncompleteRead(bytes(data))
+                return bytes(data)
+            data += chunk
+            if len(data) > MAX_BYTES:
+                raise NotFound()
+            if time.time() - start > TOTAL_TIMEOUT:
+                raise TimeoutError()
+
+    def get(self, url, headers=None, api=True):
+        """The bytes at the url. 401 and 403 turn the source away only on API calls; five-hundreds and timeouts count
+        towards FAILS_BEFORE_DOWN in a row."""
         wait = self.last + INTERVAL[self.name] - time.time()
         if wait > 0:
             time.sleep(wait)
         self.last = time.time()
         req = urllib.request.Request(url, headers=dict({"User-Agent": USER_AGENT}, **(headers or {})))
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-                data = r.read(MAX_BYTES + 1)
+            with self.opener.open(req, timeout=TIMEOUT) as r:
+                data = self.read(r)
         except urllib.error.HTTPError as e:
-            if e.code == 404:
-                raise NotFound()
-            if e.code in (401, 403):
-                raise Refused("rejected")
             if e.code in (429, 430, 431):
                 raise Refused("quota")
-            raise Offline()
-        except (urllib.error.URLError, OSError, ValueError):
-            raise Offline()
-        if len(data) > MAX_BYTES:
+            if e.code in (401, 403) and api:
+                raise Refused("rejected")
+            if e.code >= 500:
+                self.fail()
+            self.fails = 0
             raise NotFound()
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+            self.fail()
+        self.fails = 0
         return data
 
     def json(self, url, headers=None):
@@ -215,12 +269,12 @@ class Source:
     def download(self, url):
         if not host_ok(url, self.base, self.hosts):
             raise NotFound()
-        return self.get(url)
+        return self.get(url, api=False)
 
 
 class SteamGridDB(Source):
     name, api, suffixes = "steamgriddb", "SGDB_API", "SGDB_HOSTS"
-    # asked for in these sizes, taken in any size of about the same shape (Steam's own are listed first)
+    # preferred sizes first; other sizes of the same shape are accepted
     KINDS = (("capsule", "grids", "600x900,342x482,660x930"), ("wide", "grids", "920x430,460x215"),
              ("hero", "heroes", "1920x620,3840x1240,1600x650"), ("logo", "logos", ""), ("icon", "icons", ""))
 
@@ -230,9 +284,9 @@ class SteamGridDB(Source):
     def fetch(self, entry):
         auth = {"Authorization": "Bearer " + self.conf["steamgriddbkey"]}
         found = self.json("%s/search/autocomplete/%s" % (self.base, urllib.parse.quote(entry["title"], safe="")), auth)
-        games = {g["name"]: g["id"] for g in found.get("data") or [] if g.get("name") and g.get("id")}
-        name = match(entry["title"], games)
-        if not name:
+        game = unique(entry["title"], [(g["name"], g["id"]) for g in found.get("data") or []
+                                       if g.get("name") and g.get("id")])
+        if not game:
             return {}
         out = {}
         for kind, what, dims in self.KINDS:
@@ -244,7 +298,7 @@ class SteamGridDB(Source):
             else:
                 query["types"] = "static"
             try:
-                items = self.json("%s/%s/game/%d?%s" % (self.base, what, games[name], urllib.parse.urlencode(query)),
+                items = self.json("%s/%s/game/%d?%s" % (self.base, what, game, urllib.parse.urlencode(query)),
                                   auth).get("data") or []
             except NotFound:
                 continue
@@ -301,10 +355,8 @@ class ScreenScraper(Source):
                 url = pick[0]["url"]
                 if not host_ok(url, self.base, self.hosts):
                     continue
-                parts = urllib.parse.urlsplit(url)
-                qs = dict(urllib.parse.parse_qsl(parts.query), **self.auth())
                 try:
-                    data = self.download(urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(qs))))
+                    data = self.download(url)
                 except NotFound:
                     continue
                 if usable(kind, data, self.loose):
@@ -314,26 +366,42 @@ class ScreenScraper(Source):
 
 
 class SteamStore(Source):
-    name, api, suffixes = "steam", "STEAM_SEARCH", ""
+    name, api, suffixes = "steam", "STEAM_SEARCH", "STEAM_HOSTS"
     FILES = {"capsule": "library_600x900.jpg", "wide": "header.jpg", "hero": "library_hero.jpg", "logo": "logo.png"}
 
     def enabled(self):
         return self.conf.get("steamstore", "on").lower() not in ("off", "no", "0", "false")
 
+    def alias(self, title):
+        """The Steam app id the user gave this title in the settings (SteamAppId.<title>=<id>)."""
+        want = identity(title)
+        for k, v in self.conf.items():
+            if k.startswith("steamappid.") and v.strip().isdigit() and identity(k[len("steamappid."):]) == want:
+                return int(v)
+        return None
+
+    def salt(self, entry):
+        return str(self.alias(entry["title"]) or "")
+
     def fetch(self, entry):
-        # a game with a libretro database has its covers there, and a retro game's name is often a modern one's too
-        if entry.get("libretro"):
-            return {}
-        found = self.json("%s?%s" % (self.base, urllib.parse.urlencode({"term": entry["title"], "l": "english",
-                                                                          "cc": "us"})))
-        apps = {i["name"]: i["id"] for i in found.get("items") or [] if i.get("type") == "app" and i.get("name")}
-        name = match(entry["title"], apps)
-        if not name:
-            return {}
+        app = self.alias(entry["title"])
+        if app is None:
+            # retro titles collide with modern Steam games
+            if entry.get("system") not in (None, "", "ports"):
+                return {}
+            found = self.json("%s?%s" % (self.base, urllib.parse.urlencode({"term": entry["title"], "l": "english",
+                                                                              "cc": "us"})))
+            app = unique(entry["title"], [(i["name"], i["id"]) for i in found.get("items") or []
+                                          if i.get("type") == "app" and i.get("name") and i.get("id")])
+            if not app:
+                return {}
+            details = self.json("%s?%s" % (STEAM_DETAILS, urllib.parse.urlencode({"appids": app, "filters": "basic"})))
+            if ((details.get(str(app)) or {}).get("data") or {}).get("type") != "game":
+                return {}
         out = {}
         for kind, file in self.FILES.items():
             try:
-                data = self.get(STEAM_ASSETS % (apps[name], file))
+                data = self.get(STEAM_ASSETS % (app, file), api=False)
             except NotFound:
                 continue
             if usable(kind, data, True):
@@ -344,10 +412,7 @@ class SteamStore(Source):
 SOURCES = (SteamGridDB, ScreenScraper, SteamStore)
 
 
-# ---------------------------------------------------------------- images
-
-# (narrowest, widest, least width) of a picture for a slot. SteamGridDB's are chosen from many and must be shaped for
-# the slot; box art and screenshots from the other sources are laid out to fit (images), so their shape is free.
+# (narrowest, widest, least width) per slot; LOOSE is for box art and screenshots, which images() fits to the slot
 RATIO = {"capsule": (0.61, 0.72, 300), "wide": (1.97, 2.31, 460), "hero": (2.4, 3.4, 1200), "logo": (1.0, 12.0, 200),
          "icon": (0.9, 1.1, 64)}
 LOOSE = {"capsule": (0.45, 1.1, 240), "wide": (1.2, 3.4, 320), "hero": (1.2, 3.4, 480), "logo": (1.0, 12.0, 200),
@@ -363,14 +428,23 @@ def fits(kind, w, h, loose=False):
     return h > 0 and lo <= w / h <= hi and w >= least
 
 
+def pil():
+    import warnings
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+    warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+    return Image
+
+
 def usable(kind, data, loose=False):
     """Whether the bytes are a picture of the right shape for the slot; without Pillow only the format is checked."""
     if data[:8] != b"\x89PNG\r\n\x1a\n" and data[:3] != b"\xff\xd8\xff" and data[:4] != b"RIFF":
         return False
     try:
-        from PIL import Image
         import io
-        img = Image.open(io.BytesIO(data))
+        img = pil().open(io.BytesIO(data))
+        if img.width * img.height > MAX_PIXELS:
+            return False
         img.load()
     except ImportError:
         return True
@@ -378,8 +452,6 @@ def usable(kind, data, loose=False):
         return False
     return fits(kind, *img.size, loose=loose)
 
-
-# ---------------------------------------------------------------- looking a game up
 
 def state_path():
     return os.path.join(CACHE, "state.json")
@@ -409,8 +481,7 @@ def read_state():
 
 
 class Scraper:
-    """One run's view of the sources: it remembers which ones are unreachable or turned it away, so a missing
-    network or an exhausted quota costs one request, not one per game."""
+    """Remembers sources that are unreachable or refused this run, so one failure costs one request."""
 
     def __init__(self, conf=None, offline=False):
         self.conf = read_config() if conf is None else conf
@@ -421,37 +492,42 @@ class Scraper:
         return [s for s in self.sources if s.enabled()]
 
     def lookup(self, source, entry):
-        """{type: path} from the cache or, once, from the service."""
-        folder = entry_dir(source.name, entry)
+        """{type: path} from the cache or, once (a partial result again after MISS_TTL), from the service."""
+        folder = entry_dir(source.name, entry, source.salt(entry))
         try:
             with open(os.path.join(folder, "meta.json")) as f:
                 meta = json.load(f)
-            return {t: os.path.join(folder, t + ".img") for t in meta["types"]
-                    if os.path.exists(os.path.join(folder, t + ".img"))}
+            types = [t for t in meta["types"] if os.path.exists(os.path.join(folder, t + ".img"))]
         except (OSError, ValueError, KeyError):
-            pass
+            meta, types = None, []
+        have = {t: os.path.join(folder, t + ".img") for t in types}
         miss = folder + ".missing"
-        try:
-            if time.time() - os.path.getmtime(miss) < MISS_TTL:
-                return {}
-        except OSError:
-            pass
+        if meta is not None:
+            if len(types) >= len(TYPES) or time.time() - meta.get("fetched", 0) < MISS_TTL:
+                return have
+        else:
+            try:
+                if time.time() - os.path.getmtime(miss) < MISS_TTL:
+                    return {}
+            except OSError:
+                pass
         if self.offline or source.down:
-            return {}
+            return have
         try:
             got = source.fetch(entry)
         except Offline:
-            source.down = True
-            remember(source.name, "offline")
-            return {}
+            if source.fails >= FAILS_BEFORE_DOWN:
+                source.down = True
+                remember(source.name, "offline")
+            return have
         except Refused as e:
             source.down = True
             remember(source.name, e.state)
-            return {}
+            return have
         except NotFound:
             got = {}
         remember(source.name, "ok")
-        if not got:
+        if not got and meta is None:
             os.makedirs(os.path.dirname(miss), exist_ok=True)
             open(miss, "w").close()
             return {}
@@ -459,10 +535,11 @@ class Scraper:
         for kind, data in got.items():
             with open(os.path.join(folder, kind + ".img"), "wb") as f:
                 f.write(data)
+        have.update({t: os.path.join(folder, t + ".img") for t in got})
         with open(os.path.join(folder, "meta.json"), "w") as f:
             json.dump({"title": entry["title"], "system": entry.get("system"), "fetched": int(time.time()),
-                       "types": sorted(got)}, f)
-        return {t: os.path.join(folder, t + ".img") for t in got}
+                       "types": sorted(have)}, f)
+        return have
 
     def for_entry(self, entry):
         """{type: (path, source)} for the types the sources have, the first source in order winning each."""
@@ -485,13 +562,15 @@ def images(found):
     """{Steam artwork type: png bytes} from scraped pictures: sized to Steam's slots, the icon from the grid when no
     source had one. Keys are the numbers of duodeck_emulator_art (CAPSULE, HERO, LOGO, WIDE) and "icon"."""
     import duodeck_emulator_art as A
-    from PIL import Image
+    Image = pil()
     sizes = {"capsule": (A.CAPSULE, (600, 900)), "wide": (A.WIDE, (920, 430)), "hero": (A.HERO, (1920, 620))}
     out = {}
     opened = {}
     for kind, (path, _) in found.items():
         try:
             img = Image.open(path)
+            if img.width * img.height > MAX_PIXELS:
+                continue
             img.load()
             opened[kind] = img.convert("RGBA")
         except Exception:  # noqa: BLE001
@@ -522,20 +601,18 @@ def images(found):
     return out
 
 
-# ---------------------------------------------------------------- status and cache
-
 def status():
     """What the settings page shows: which sources work, and how many games have scraped artwork. Never the values."""
     conf = read_config()
     sources = {s.name: s.enabled() for s in (c(conf) for c in SOURCES)}
     last = read_state()
-    games = 0
+    games = set()
     for source in sources:
         try:
-            games += sum(1 for d in os.listdir(os.path.join(CACHE, source)) if not d.endswith(".missing"))
+            games.update(d for d in os.listdir(os.path.join(CACHE, source)) if not d.endswith(".missing"))
         except OSError:
             pass
-    return {"sources": sources, "last": {k: v.get("state") for k, v in last.items()}, "games": games,
+    return {"sources": sources, "last": {k: v.get("state") for k, v in last.items()}, "games": len(games),
             "has": {k: bool(conf.get(k)) for k in KEYS}, "needs_developer_id": bool(
                 conf.get("screenscraperuser") and conf.get("screenscraperpass") and not (
                     conf.get("screenscraperdevid") and conf.get("screenscraperdevpass")))}

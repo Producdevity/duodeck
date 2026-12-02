@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import zlib
 
@@ -31,8 +32,18 @@ def png(w, h, shade=90):
         chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
 
 
+def bomb():
+    def chunk(tag, data):
+        return len(data).to_bytes(4, "big") + tag + data + zlib.crc32(tag + data).to_bytes(4, "big")
+    w, h = 5000, 5000
+    rows = zlib.compress(b"\0" * (h * (1 + 3 * w)), 9)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", w.to_bytes(4, "big") + h.to_bytes(4, "big") + b"\x08\x02\0\0\0") + \
+        chunk(b"IDAT", rows) + chunk(b"IEND", b"")
+
+
 class Fake(http.server.BaseHTTPRequestHandler):
     log = []
+    media = []
     mode = "ok"
 
     def log_message(self, *args):
@@ -83,7 +94,50 @@ class Fake(http.server.BaseHTTPRequestHandler):
             if term == "animal well":
                 return self.reply(200, {"items": [{"type": "app", "name": "ANIMAL WELL", "id": 813230},
                                                   {"type": "app", "name": "ANIMAL WELL Soundtrack", "id": 5}]})
+            if term == "twin":
+                return self.reply(200, {"items": [{"type": "app", "name": "Twin", "id": 21},
+                                                  {"type": "app", "name": "TWIN", "id": 22}]})
+            if term == "bundle":
+                return self.reply(200, {"items": [{"type": "sub", "name": "Bundle", "id": 40}]})
+            if term == "soundtrack":
+                return self.reply(200, {"items": [{"type": "app", "name": "Soundtrack", "id": 30}]})
+            if term == "forced":
+                return self.reply(200, {"items": []})
             return self.reply(200, {"items": []})
+        if path == "/steam/details":
+            app = query.get("appids", "")
+            kind = {"813230": "game", "30": "music"}.get(app, "game")
+            return self.reply(200, {app: {"success": True, "data": {"type": kind}}})
+        if path.startswith("/status/"):
+            return self.reply(int(path.rsplit("/", 1)[1]), b"x")
+        if path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "http://localhost:%d/status/200" % self.server.server_port)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/slow":
+            self.send_response(200)
+            self.send_header("Content-Length", "100000")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"x" * 1000)
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass
+            return
+        if path == "/bomb":
+            return self.reply(200, bomb(), "image/png")
+        if path == "/drop":
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"x")
+            self.wfile.flush()
+            self.connection.close()
+            return
         if path.startswith("/steam/apps/813230/"):
             file = path.rsplit("/", 1)[1]
             sizes = {"library_600x900.jpg": (600, 900), "header.jpg": (460, 215), "library_hero.jpg": (1920, 620),
@@ -101,8 +155,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"response": {"jeu": {"noms": [{"region": "us", "text": "Test Game"}],
                                                           "medias": medias}}})
         if path == "/ss/media":
-            if query.get("sspassword") != "secret":
-                return self.reply(403, b"login")
+            Fake.media.append(dict(query))
             sizes = {"box": (600, 900), "ss": (1920, 1080)}
             return self.reply(200, png(*sizes[query["m"]]), "image/png")
         self.reply(404, b"")
@@ -117,6 +170,7 @@ S.CONF = os.path.join(tmp, "config", "artwork.conf")
 S.SGDB_API, S.SGDB_HOSTS = base + "/sgdb", ()
 S.SS_API, S.SS_HOSTS = base + "/ss", ()
 S.STEAM_SEARCH, S.STEAM_ASSETS = base + "/steam/search", base + "/steam/apps/%d/%s"
+S.STEAM_DETAILS = base + "/steam/details"
 S.INTERVAL = {k: 0 for k in S.INTERVAL}
 
 
@@ -133,10 +187,13 @@ check(stat.S_IMODE(os.stat(S.CONF).st_mode), 0o600, "settings file is private")
 check(S.read_config()["steamstore"], "on", "template turns the Steam store on")
 S.set_value("SteamGridDBKey", "abc123")
 S.set_value("screenscraperuser", "me")
-S.set_value("ScreenScraperPass", '"secret"')
+S.set_value("ScreenScraperPass", ' "se cret" ')
 conf = S.read_config()
-check((conf["steamgriddbkey"], conf["screenscraperuser"], conf["screenscraperpass"]), ("abc123", "me", "secret"),
-      "values are written and read back, quotes dropped")
+check((conf["steamgriddbkey"], conf["screenscraperuser"], conf["screenscraperpass"]), ("abc123", "me", ' "se cret" '),
+      "values are written and read back byte for byte")
+S.set_value("ScreenScraperPass", "secret")
+check(S.read_config()["screenscraperpass"], "secret", "a value is replaced")
+check([n for n in os.listdir(os.path.dirname(S.CONF)) if n.endswith(".tmp")], [], "no temporary file is left behind")
 check(open(S.CONF).read().count("SteamGridDBKey"), 1, "a setting stays one line")
 check(stat.S_IMODE(os.stat(S.CONF).st_mode), 0o600, "settings file stays private after a write")
 for bad in (("nothing", "x"), ("SteamGridDBKey", "a\nb")):
@@ -150,6 +207,15 @@ for bad in (("nothing", "x"), ("SteamGridDBKey", "a\nb")):
 check(S.match("The Swapper", ["Swapper, The"]), "Swapper, The", "'The' moves")
 check(S.match("Terraria", ["Terraria 2", "Terrarium"]), None, "a different number is another game")
 check(S.match("Animal Well (USA)", ["ANIMAL WELL"]), "ANIMAL WELL", "tags and case are ignored")
+check(S.match("Street Fighter II", ["Street Fighter III"]), None, "II is not III")
+check(S.match("Final Fantasy VII", ["Final Fantasy VIII"]), None, "VII is not VIII")
+check(S.match("Final Fantasy VII", ["Final Fantasy VII"]), "Final Fantasy VII", "an equal title matches")
+check(S.match("Some Game", ["Some Game (Director's Cut)"]), None, "an edition tag makes another game")
+check(S.match("Some Game (Europe) (En,Fr)", ["Some Game [Rev 1]"]), "Some Game [Rev 1]", "region, language and revision tags do not")
+check(S.match("Some Game", ["Some Game Deluxe"]), None, "no fuzzy step")
+check(S.unique("Twin", [("Twin", 1), ("TWIN", 2)]), None, "two ids under one name match nothing")
+check(S.unique("Twin", [("Twin", 1), ("twin", 1)]), 1, "one id under two spellings is one game")
+check(S.unique("Twin", [("Other", 1)]), None, "no name, no id")
 
 # SteamGridDB
 conf = {"steamgriddbkey": "abc123"}
@@ -175,16 +241,29 @@ requests()
 check(S.Scraper(conf).for_entry(missing), {}, "still none")
 check(requests(), 0, "an unknown game is not asked about again within the week")
 
-# Steam store without credentials, only for games with no libretro database
+# Steam store without credentials: ports and games with no emulated system only
 none = S.Scraper({"steamstore": "on"})
 check([s.name for s in none.active()], ["steam"], "without credentials only the Steam store is on")
 fresh = {"title": "Animal Well", "system": "ports", "file": None}
 got = none.for_entry(fresh)
 check(sorted(got), ["capsule", "hero", "logo", "wide"], "the store has four types")
 check({v[1] for v in got.values()}, {"steam"}, "from the store")
-check(S.Scraper({"steamstore": "on"}).for_entry({"title": "Animal Well", "system": "snes", "libretro": True}), {},
-      "a game with a libretro database is not looked up in the store")
+requests()
+for system in ("snes", "nds", "switch"):
+    check(S.Scraper({"steamstore": "on"}).for_entry({"title": "Animal Well", "system": system}), {},
+          "a %s game is not looked up in the store" % system)
+check(requests(), 0, "and nothing is asked")
+check(sorted(S.Scraper({"steamstore": "on"}).for_entry({"title": "Animal Well", "system": None})), ["capsule", "hero", "logo", "wide"],
+      "an entry with no system is looked up")
 check(S.Scraper({"steamstore": "off"}).active(), [], "the store can be turned off")
+check(S.Scraper({"steamstore": "on"}).for_entry({"title": "Twin", "system": "ports"}), {}, "two apps of one name are no match")
+check(S.Scraper({"steamstore": "on"}).for_entry({"title": "Bundle", "system": "ports"}), {}, "a bundle is not an app")
+check(S.Scraper({"steamstore": "on"}).for_entry({"title": "Soundtrack", "system": "ports"}), {},
+      "an app the store does not list as a game is passed over")
+forced = {"steamstore": "on", "steamappid.forced": "813230"}
+got = S.Scraper(forced).for_entry({"title": "Forced", "system": "ports"})
+check(sorted(got), ["capsule", "hero", "logo", "wide"], "SteamAppId forces a match")
+check(S.Scraper(forced).for_entry({"title": "Forced", "system": "nds"}) != {}, True, "also for a ROM system, the user chose it")
 
 # order: SteamGridDB wins a type, the store fills what it lacks
 S.clear_cache()
@@ -199,10 +278,13 @@ ss = {"screenscraperuser": "me", "screenscraperpass": "secret", "screenscraperde
       "screenscraperdevpass": "devpass", "steamstore": "off"}
 check([s.name for s in S.Scraper(dict(ss, screenscraperdevid="")).active()], [], "ScreenScraper needs a developer ID")
 Fake.log.clear()
+Fake.media.clear()
 got = S.Scraper(ss).for_entry({"title": "Test Game", "system": "nds", "file": "Test Game (USA).nds"})
 check(sorted(got), ["capsule", "hero"], "ScreenScraper's box art and screenshot fill capsule and hero")
 check(any(r[1].get("m") == "box" and r[1].get("r") == "us" for r in Fake.log), True, "the US box wins over Japan's")
 check(any("evil.example" in str(r) for r in Fake.log), False, "ScreenScraper credentials stay with ScreenScraper")
+check([m for m in Fake.media if {"sspassword", "ssid", "devpassword", "devid"} & set(m)], [],
+      "no credential goes with a picture download")
 check(S.Scraper(ss).for_entry({"title": "Other Name", "system": "nds", "file": "o.nds"}), {},
       "a different game name from ScreenScraper is not taken")
 
@@ -229,8 +311,86 @@ sc = S.Scraper(conf)
 check(sc.for_entry({"title": "Offline Game", "system": "switch"}), {}, "offline finds nothing")
 check(os.path.exists(S.entry_dir("steamgriddb", {"title": "Offline Game", "system": "switch"}) + ".missing"), False,
       "and remembers nothing about the game")
+check(sc.sources[0].down, False, "one failure does not stop the source")
+sc.for_entry({"title": "Offline Game 2", "system": "switch"})
+sc.for_entry({"title": "Offline Game 3", "system": "switch"})
+check(sc.sources[0].down, True, "the third in a row does")
 check(S.read_state()["steamgriddb"]["state"], "offline", "the state says offline")
 check(S.Scraper(conf, offline=True).for_entry(entry).keys() >= {"capsule"}, True, "cached pictures are used offline")
+
+# HTTP errors
+src = S.SteamGridDB({"steamgriddbkey": "k"})
+src.base = base
+def outcome(url, api=True):
+    try:
+        src.get(base + url, api=api)
+        return "ok"
+    except S.NotFound:
+        return "notfound"
+    except S.Refused as e:
+        return "refused:" + e.state
+    except S.Offline:
+        return "offline"
+check(outcome("/status/200"), "ok", "200")
+check([outcome("/status/%d" % c) for c in (400, 404, 410, 418, 451)], ["notfound"] * 5, "4xx is a missing picture")
+check(outcome("/status/401"), "refused:rejected", "401 on an API call")
+check(outcome("/status/403"), "refused:rejected", "403 on an API call")
+check(outcome("/status/403", api=False), "notfound", "403 on a download is a missing picture")
+check(outcome("/status/429"), "refused:quota", "429 is the quota")
+check((outcome("/status/500"), src.fails), ("offline", 1), "a 500 is a failure")
+check(outcome("/status/404"), "notfound", "a missing page")
+check(src.fails, 0, "that ends the run of failures")
+check(outcome("/drop"), "offline", "a connection cut short is a failure, not a crash")
+check(outcome("/redirect"), "notfound", "a redirect to another host is not followed")
+src.fails = 0
+S.TOTAL_TIMEOUT = 0.5
+t = time.time()
+check(outcome("/slow"), "offline", "a download that crawls is given up on")
+check(time.time() - t < 3, True, "within the total time")
+S.TOTAL_TIMEOUT = 30
+
+# a picture too large to decode is not decoded
+try:
+    import PIL  # noqa: F401
+    check(S.usable("capsule", bomb()), False, "a 25 megapixel picture is refused")
+    check(S.usable("capsule", png(600, 900)), True, "a normal one is not")
+except ImportError:
+    pass
+
+# a partial result is asked for again after the quiet period, a complete one never
+S.SGDB_API = base + "/sgdb"
+S.clear_cache()
+sc = S.Scraper({"steamgriddbkey": "abc123", "steamstore": "off"})
+part = {"title": "Partial", "system": "switch"}
+folder = S.entry_dir("steamgriddb", part)
+os.makedirs(folder)
+open(os.path.join(folder, "capsule.img"), "wb").write(png(600, 900))
+json.dump({"types": ["capsule"], "fetched": int(time.time()) - 15 * 86400}, open(os.path.join(folder, "meta.json"), "w"))
+requests()
+sc.for_entry(part)
+check(requests() > 0, True, "a partial result older than 14 days is asked about again")
+os.utime(folder)
+json.dump({"types": ["capsule"], "fetched": int(time.time()) - 86400}, open(os.path.join(folder, "meta.json"), "w"))
+S.Scraper({"steamgriddbkey": "abc123", "steamstore": "off"}).for_entry(part)
+check(requests(), 0, "a recent partial one is not")
+json.dump({"types": list(S.TYPES), "fetched": 1}, open(os.path.join(folder, "meta.json"), "w"))
+for t_ in S.TYPES:
+    open(os.path.join(folder, t_ + ".img"), "wb").write(png(10, 10))
+S.Scraper({"steamgriddbkey": "abc123", "steamstore": "off"}).for_entry(part)
+check(requests(), 0, "a complete one never is")
+json.dump({"types": ["capsule"], "fetched": 1}, open(os.path.join(folder, "meta.json"), "w"))
+dead_conf = {"steamgriddbkey": "abc123", "steamstore": "off"}
+S.SGDB_API = dead + "/sgdb"
+check(sorted(S.Scraper(dead_conf).for_entry(part)), ["capsule"], "offline keeps what the cache has")
+S.SGDB_API = base + "/sgdb"
+
+# a game is counted once however many sources know it
+S.clear_cache()
+for source in ("steamgriddb", "steam"):
+    d = S.entry_dir(source, {"title": "Same Game", "system": "ports"})
+    os.makedirs(d)
+    open(os.path.join(d, "meta.json"), "w").write("{}")
+check(S.status()["games"], 1, "status counts a game once")
 
 # status never carries a value
 S.set_value("ScreenScraperDevPass", "D3vP4ss")
