@@ -281,7 +281,7 @@ Games from the library that had never been played, installed and started. "Slowe
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Gamepad works. 44.3-45.7 fps at the title, 36.4 fps in the first area; main thread 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title |
 | Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The shipped profile, no launch options |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | The gamepad does not move the main menu, touch does. Menu 41.2 fps; 11.4 fps on the opening tram ride before pass-through | Pass-through, on by default: menu 49.2 against 43.9 fps |
-| Portal | Linux 32-bit (Source 2007), FEX | Slow where portals are open. [Portal](#portal-source) | The launch option there |
+| Portal | Linux 32-bit (Source 2007), FEX | About 16 fps in the first cell and 6 where portals are open at its own settings. [Portal](#portal-source) | The shipped profile; lower settings are an opt-in |
 | Mindustry | Linux (Java 25) on arm64 Java | Gamepad works. 55.2-59.3 fps in Ground Zero | `duodeck-java %command%` |
 
 - Half-Life: Blue Shift under Proton 11.0 ARM64 stops with "Failed to create SDL Window, unsupported video mode".
@@ -367,38 +367,34 @@ a map 95-105 s after that, because the game compiles its shaders at load as tran
 Test spot: the opening cell of `testchmb_a_00` (`+map testchmb_a_00`). Once the portals open, the frame time is about 3.7
 times higher (about 30 ms before, 110-150 ms after), so each row has two numbers: cell closed / portals open.
 
+At the game's own settings (the first table), then with the lower settings of the opt-in below (the second):
+
 | Setting | fps, cell closed / portals open |
 |---|---|
 | Linux program under FEX, no options, the game's automatic (highest) settings | 14.5 / 4.7, 4.6 |
 | `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 |
-| plus the low settings below | 27.7 / 7.3, 7.3 |
+| **shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread** | **16.4 / 6.2, 6.2** |
+
+| Lower settings (opt-in), with | fps, cell closed / portals open |
+|---|---|
+| `FEX_TSOENABLED=0` | 27.7 / 7.3, 7.3 |
 | plus FEX's OpenGL pass-through | 33.9 / 9.2, 9.0 |
 | plus Mesa's GL worker thread | 38.8 / 11.4, 10.9 |
-| **shipped: pass-through, `Multiblock:1` and the worker thread** | **40.5 / 11.1, 11.2** |
+| the shipped FEX settings | 40.5 / 11.1, 11.2 |
 
-Runs of one recipe differ by about 2 fps. The shipped route is playable in the open cells and slow where portals are open.
+Runs of one recipe differ by about 2 fps. At the game's own settings the shipped route runs at about 16 fps in the
+cell and 6 where portals are open; the lower settings give about 40 and 11.
 
-Portal uses the Steam Linux Runtime (`steamlinuxruntime`), with this launch option:
+Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or, with the shipped profile, `duodeck-linux-scout`
+([Game profiles](profiles.md)). The shipped profile sets the FEX and Mesa settings only; the game keeps its own
+resolution and graphics settings (the automatic setup chose 4x MSAA, 16x anisotropic filtering, full HDR, motion blur,
+shadow depth textures and vertical sync).
 
-```
-STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks FEX_TSOENABLED=0 mesa_glthread=true %command% -novid +exec duodeck.cfg +mat_antialias 0 +mat_forceaniso 1 +mat_hdr_level 0 +mat_picmip 2 +r_rootlod 2 +mat_reducefillrate 1 +mat_specular 0
-```
-
-A Source game's command line is limited to 512 characters, so the other cvars are in `Portal/portal/cfg/duodeck.cfg`,
-which the engine runs (`echo DUODECK_CFG_APPLIED` shows in the console log). Cvars that change how materials load
-(`mat_antialias`, `mat_hdr_level`, `mat_picmip`, `mat_forceaniso`, `mat_reducefillrate`, `mat_specular`) must stay on the
-command line. The file is not part of Steam Cloud and the game does not write it. New game reads its chapter list from the
-mod folder, so a game folder of its own needs the `cfg/chapter*.cfg` files of `portal/cfg` copied in.
-
-The game's automatic setup chose 4x MSAA, 16x anisotropic filtering, full HDR, motion blur, shadow depth textures and
-vertical sync. What helped, in order: `mat_antialias 0`, `mat_hdr_level 0`, `mat_forceaniso 1`, `mat_picmip 2`,
-`r_rootlod 2`, shadows and flashlight depth textures off, `mat_specular 0`, `mat_vsync 0`, `r_decals 0`,
-`r_drawdetailprops 0`, `cl_detaildist 0`. `r_portal_stencil_depth 1` keeps the portal view correct; `0` is faster there
-(21 fps) but draws noise.
-
-The game is CPU-bound: in the portal view the render thread is 87-91 % busy at the top CPU clock and the fragment unit
-33-38 %. A profile shows 63 % translated x86 code (the game and ToGL, the layer that turns Direct3D 9 into OpenGL), 20 %
-Mesa's `libgallium`, 10 % kernel, 2 % `panfrost`. The pass-through (+10-16 %) and the worker thread (+14 % cell closed,
+At the lower settings the game is CPU-bound: in the portal view the render thread is 87-91 % busy at the top CPU clock and
+the fragment unit 33-38 %. At the game's own settings the fragment unit is the limit: 80-91 % busy with the shipped
+settings, 62-81 % with no options, which is why the FEX settings add about 12 % cell closed and 30 % where portals
+are open there, against 55-60 % at the lower settings. A profile (lower settings) shows 63 % translated x86 code (the game and ToGL, the layer that turns Direct3D 9 into OpenGL), 20 %
+Mesa's `libgallium`, 10 % kernel, 2 % `panfrost`. At the lower settings the pass-through (+10-16 %) and the worker thread (+14 % cell closed,
 +20-25 % portal view) are the measured gains. Tried without gain: `FEX_SMCCHECKS=none`, `FEX_MULTIBLOCK=1`,
 `FEX_X87REDUCEDPRECISION=1`; fewer draws (`r_lod 1`, `r_propsmaxdist 400`, ...: worse); `mat_queue_mode 0` (worse);
 `-dxlevel 90` (stays on the main menu); `-vulkan` (aborts at start); Proton 11 ARM64 with `PROTON_USE_WINED3D=1` (3.7 / 5.8
@@ -408,25 +404,31 @@ In the game the first Start press after the map loads does nothing and the next 
 in it and in the main menu. Touch starts a new game. Save and Load work (a save is `half-life-NNN.sav`; the console prints
 `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"`, which does not stop the load). Audio plays.
 
-As a profile. The same recipe ships as `profiles/400.json` (the FEX settings, the arguments after `hl2.sh`, and
-`duodeck.cfg` placed in `portal/cfg`), on `duodeck-linux-scout`; the launch options then hold nothing but what a test
-needs. Checked on 2026-12-01 in the opening cell, A (profile, launch options `pwrap.sh %command% -condebug +map
-testchmb_a_00`) and B (the launch option above) alternating, the windows being cell closed and portals open twice:
+As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and the FEX settings only; the launch options
+hold nothing but what a test needs. Checked on 2026-12-02 in the opening cell, A (the profile) and B (no profile, Steam
+Linux Runtime), launch options `pwrap.sh %command% -condebug +map testchmb_a_00` in both, the windows being cell closed
+and portals open twice (fps, with the slowest 5 % of frames in ms):
 
 | Run | fps in the three windows | Slowest 5 % |
 |---|---|---|
-| A | 45.2, 12.7, 12.5 | 33, 110, 107 ms |
-| B | 39.6, 11.1, 11.5 | 35, 136, 117 ms |
-| B | 41.8, 11.3, 11.2 | 34, 114, 126 ms |
-| A | 36.6, 11.5, 11.4 | 46, 128, 122 ms |
+| B | 14.6, 4.6, 4.5 | 88, 285, 268 ms |
+| B | 14.6, 4.9, 4.8 | 90, 269, 286 ms |
+| A | 16.8, 6.5, 6.5 | 67, 162, 162 ms |
+| A | 16.7, 6.1, 6.2 | 63, 221, n/a |
+| A | 15.6, 5.9, 6.0 | 80, 199, 184 ms |
 
-The two routes are the same to within the run-to-run spread (about 2 fps cell closed, about 1 fps open). The
-`duodeck.cfg` the profile found was identical to the one already there and was left as it was (`unchanged`), the
-console log shows `DUODECK_CFG_APPLIED`, the game's command line carried the cvars ("ignoring `mat_forceaniso` due to
-command line override"), and `portal/save` (24 files in the guard) and the cloud copy of `config.cfg` were identical
-afterwards.
+Means: A 16.4 / 6.2 / 6.2, B 14.6 / 4.8 / 4.7, so the profile gives about 12 % more cell closed and 30 % more where
+portals are open. The runs came in two sessions: the B runs and one A, then the other two A runs about 1 h 45 min
+later. The second started with the backlight at 1002 of 1666 and showed a total CPU use about 20 points higher; its A
+runs match the first. Two more runs, the first game start after a Steam restart (one A, one B), were
+slower to load and are left out: the A caught its first window while the map was loading, and the B ran 11.9 / 5.4 /
+4.0. The third window of one A run has no frame count of the game's own, so the visible rate (6.2) is used. The launch
+records show the FEX app config (`Multiblock:1`, `ThunksDB GL:1`) and the variables from the profile
+(`FEX_THUNKHOSTLIBS`, `FEX_TSOENABLED=0`, `mesa_glthread=true`); the B runs wrote no launch record. `portal/save` (24 files in the guard)
+and the cloud copy of `config.cfg` were identical afterwards. The overlay level was not recorded in these runs; the
+capture at the start of the second session shows none in Steam's own screens.
 
-Menus, gamepad, saves (2026-12-01, the shipped route, run from `portalbench/` so the account's `portal/save` was not
+Menus, gamepad, saves (2026-12-01, the route with the lower settings, run from `portalbench/` so the account's `portal/save` was not
 written). Touch on "New game" and "Start new game" starts `testchmb_a_00`. The D-pad and A move and press in the
 main menu. In the game the first Start press after the map loads did nothing and the next one opened the game menu
 (Resume, Save, Load, New game, ...); D-pad and A moved through it. Save Game, with the new-save row tapped and then
@@ -444,6 +446,60 @@ portal`; a script in the launch option (`script %command%`) that replaces the wo
 remote storage, outside the game folder, and Steam's rules no longer match `portal/save/*.tga`, so after the first game
 exit Steam removes the thumbnails from the cloud. A test run that must leave the cloud alone has to make
 `userdata/<id>/400/remote/cfg` read-only while the game runs (`chattr +i` as root).
+
+### Lower settings (opt-in)
+
+The lower settings in the table above are not shipped: they trade picture quality for frame rate, which is your choice.
+What helped, in order: `mat_antialias 0`, `mat_hdr_level 0`, `mat_forceaniso 1`, `mat_picmip 2`, `r_rootlod 2`, shadows
+and flashlight depth textures off, `mat_specular 0`, `mat_vsync 0`, `r_decals 0`, `r_drawdetailprops 0`,
+`cl_detaildist 0`. `r_portal_stencil_depth 1` keeps the portal view correct; `0` is faster there (21 fps) but draws noise.
+
+With the shipped profile, put your own settings in your override, `~/.local/share/duodeck/profiles/400.json`:
+
+```json
+{
+  "args": {"exe": "hl2.sh", "add": ["-novid", "+exec", "duodeck.cfg", "+mat_antialias", "0", "+mat_forceaniso", "1",
+                                    "+mat_hdr_level", "0", "+mat_picmip", "2", "+r_rootlod", "2",
+                                    "+mat_reducefillrate", "1", "+mat_specular", "0"]},
+  "files": [{"path": "portal/cfg/duodeck.cfg", "source": "400/duodeck.cfg"}]
+}
+```
+
+and the file it places, `~/.local/share/duodeck/profiles/files/400/duodeck.cfg`:
+
+```
+// Lower rendering for the RG DS: run with +exec duodeck.cfg.
+mat_motion_blur_enabled 0
+mat_vsync 0
+mat_specular 0
+r_shadowrendertotexture 0
+r_flashlightdepthtexture 0
+r_shadows 0
+r_3dsky 0
+r_waterforceexpensive 0
+r_portal_stencil_depth 1
+r_portal_use_complex_frustums 0
+r_drawdetailprops 0
+r_decals 0
+cl_detaildist 0
+echo DUODECK_CFG_APPLIED
+```
+
+then `duodeck-components profile apply 400`. `profile reset 400` takes it away again. Without the profile, the same
+arguments are launch options on the Steam Linux Runtime, after these variables and `%command%`, with the file copied to
+`Portal/portal/cfg/duodeck.cfg` by hand:
+
+```
+STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks FEX_TSOENABLED=0 mesa_glthread=true %command% -novid +exec duodeck.cfg +mat_antialias 0 +mat_forceaniso 1 +mat_hdr_level 0 +mat_picmip 2 +r_rootlod 2 +mat_reducefillrate 1 +mat_specular 0
+```
+
+A Source game's command line is limited to 512 characters, so the other cvars are in the file, which the engine runs
+(`echo DUODECK_CFG_APPLIED` shows in the console log). Cvars that change how materials load (`mat_antialias`,
+`mat_hdr_level`, `mat_picmip`, `mat_forceaniso`, `mat_reducefillrate`, `mat_specular`) must stay on the command line.
+The file is not part of Steam Cloud and the game does not write it. New game reads its chapter list from the mod folder,
+so a game folder of its own needs the `cfg/chapter*.cfg` files of `portal/cfg` copied in. The recipe was checked on the
+RG DS on 2026-12-01 as a profile (45.2 / 12.7 / 12.5 and 36.6 / 11.5 / 11.4 fps in the opening cell against
+39.6 / 11.1 / 11.5 and 41.8 / 11.3 / 11.2 as launch options), before the shipped profile dropped it.
 
 ## GPU clock, memory clock and composition
 

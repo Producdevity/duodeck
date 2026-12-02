@@ -4,7 +4,10 @@ A profile holds what one game needs to run well on the RG DS: FEX settings, envi
 files, and Proton components. It replaces long launch options typed by hand. DuoDeck ships profiles for the games it
 has measured and applies them at each start, whichever way Steam runs the game.
 
-A profile never touches saves, and Steam's launch options still win over it.
+A shipped profile holds compatibility and runtime settings only: games keep their own resolution and graphics
+settings, and DuoDeck never lowers quality by default. Settings that do lower it are your own choice, set in your
+override ([Portal](games.md#lower-settings-opt-in) has an example). A profile never touches saves, and Steam's launch
+options still win over it.
 
 ## Where profiles live
 
@@ -14,18 +17,19 @@ A profile never touches saves, and Steam's launch options still win over it.
 | Yours (kept across updates) | `~/.local/share/duodeck/profiles/<appid>.json`; it holds only the keys you changed, `null` removes a shipped key |
 | Last launch of each game | `~/.local/share/duodeck/components/launches/<appid>.json`; the last 20 are in `<appid>.history.jsonl` |
 
-Shipped today: Half-Life (70) and Portal (400), both on the Linux runtime route.
+Shipped today: Half-Life (70) and Portal (400), both on the Linux runtime route, with FEX settings only. Every key,
+as an illustration:
 
 ```json
 {
-  "schema": 1, "appid": 400, "name": "Portal", "revision": 1,
+  "schema": 1, "appid": 12345, "name": "Example", "revision": 1,
   "route": {"steam_tool": "duodeck-linux-scout", "kind": "linux-runtime"},
   "components": {},
   "fex": {"tso": false, "gl_thunks": true, "glthread": true, "multiblock": true},
   "env": {},
-  "args": {"exe": "hl2.sh", "add": ["-novid", "+exec", "duodeck.cfg", "+mat_antialias", "0", "+mat_picmip", "2"]},
-  "files": [{"path": "portal/cfg/duodeck.cfg", "source": "400/duodeck.cfg"}],
-  "resolution": null, "notes": "...", "evidence": ["docs/games.md#portal-source"]
+  "args": {"exe": "hl2.sh", "add": ["-novid"]},
+  "files": [{"path": "portal/cfg/example.cfg", "source": "12345/example.cfg"}],
+  "resolution": null, "notes": "...", "evidence": ["docs/games.md"]
 }
 ```
 
@@ -106,7 +110,7 @@ know stays in the launch options and is reported. With APPIDs it looks at those 
 
 ## Files
 
-A profile may place files in a game's folder (Portal's `duodeck.cfg`). They pass a guard: a relative path inside the
+A profile may place files in a game's folder (a config file for the game's engine). They pass a guard: a relative path inside the
 install folder, no `..`, no link out; never under `userdata`, `compatdata` or `steamapps`; never a save path
 (`save/`, `*.sav`); never a file listed in the game's `remotecache.vdf`; and only a file DuoDeck placed itself, checked
 by its sha256 in `profiles/.placed.json`. An identical file already there is adopted; a different one is left and
@@ -132,17 +136,18 @@ Steam tool is not the profile's.
 - Not checked on a device: a profile's `files` under Valve's Proton, and a non-Steam shortcut's launch ID (the hooks
   take `SteamAppId`, then `STEAM_COMPAT_APP_ID`, then `SteamGameId`, and ignore `0`).
 
-## Checked on the RG DS (2026-12-01)
+## Checked on the RG DS (2026-12-01, Portal 2026-12-02)
 
 | Route | Game | Result |
 |---|---|---|
 | Linux runtime | Half-Life | The profile with no launch options: 40.4 fps on average over six tram-ride windows, against 39.1 for the launch-option recipe in alternating runs ([Half-Life](games.md#half-life-goldsrc)) |
-| Linux runtime | Portal | The same, opening cell: 45.2 / 12.7 / 12.5 and 36.6 / 11.5 / 11.4 fps against 39.6 / 11.1 / 11.5 and 41.8 / 11.3 / 11.2; `duodeck.cfg` adopted unchanged and run by the game ([Portal](games.md#portal-source)) |
+| Linux runtime | Portal | The profile (FEX settings only) against no profile, same launch options, at the game's own settings, opening cell: 16.4 / 6.2 / 6.2 fps (three runs) against 14.6 / 4.8 / 4.7 (two runs); the launch record shows the FEX config and variables, `portal/save` and the cloud `config.cfg` unchanged ([Portal](games.md#portal-source)) |
 | Valve's Proton, hook | Balatro | A profile with one variable against none: the launch record named `user_settings`; start 82 and 54 s against 55 and 48 s (the first run was the first start after a Steam restart); menu 26.8 and 26.2 fps against 30.6 and 27.7 |
 | Valve's Proton, components | TIS-100 | `profile migrate 370360 --apply` moved `duodeck-sarek %command%` into `components.dxvk`; with no launch options the game ran on Sarek (`PROTON_USE_WINED3D=0` and the profile's variable in the game's process): 58.3 and 58.7 fps against 56.6 with the launch option |
 | Native, `fex-binfmt` | Into the Breach | The profile's variable reached the game; `launches/590380.native.log` says so |
 
-Notes. One earlier TIS-100 run with the component showed no game window in eight minutes; the three that followed
+Notes. File placement (the guard, and adopting an identical file) was checked on the device on 2026-12-01 with Portal's
+`duodeck.cfg`, which is now only an opt-in; no shipped profile places files. One earlier TIS-100 run with the component showed no game window in eight minutes; the three that followed
 started in 127-137 s, the same as the launch-option runs (137 s), and the other earlier run never left a
 Steam launch dialog that waits for a press, which the later runs pressed. The cause of the slow one was not found. Balatro and Into the Breach
 rewrite their own settings and log files at each start, with or without a profile; the saves of the four games with
