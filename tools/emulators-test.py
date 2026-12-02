@@ -322,6 +322,14 @@ def nightly_tests():
     check(E.updates() == [], "nothing to update on the stable channel")
     E.configure("channel.eden", "default")
     check(E.channel("eden") == "nightly" and len(E.updates()) == 1, "back to the default channel offers the tested nightly")
+    E.install("eden", "stable")
+    check(E.settings()["channel"] == {"eden": "stable"}, "installing stable makes Eden follow the stable channel")
+    E.install("eden", "nightly")
+    check(E.settings()["channel"] == {"eden": "nightly"}, "installing nightly makes Eden follow the nightly channel")
+    E.configure("channel.eden", "default")
+    E.install("eden", "latest")
+    E.install("eden", "0.2.1")
+    check(E.settings()["channel"] == {}, "installing latest or a version leaves the channel alone")
     shutil.rmtree(work, ignore_errors=True)
 
 

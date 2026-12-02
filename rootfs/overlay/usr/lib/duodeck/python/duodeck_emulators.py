@@ -713,6 +713,8 @@ def install(emu, version="stable", file=None, sha256=None, progress=None, system
                      "name": "%s %s" % (src["name"], m.group(1))}
         else:
             entry = pick_entry(emu, version, available(emu))
+            if version in ("stable", "nightly") and len(channels(emu)) > 1:
+                configure("channel." + emu, version)
         if not verified(entry):
             raise Failure("unverified", "%s has no published sha256; refusing it" % entry["name"])
         if entry.get("zsync") and not entry.get("sha256"):
