@@ -1463,10 +1463,37 @@ def migrate_eden():
     open(stamp, "w").close()
 
 
+EDEN_DISPLAY = (("use_docked_mode", "0"), ("resolution_setup", "1"))
+
+
+def migrate_eden_display():
+    """Eden defaults to docked at 1x, 1920x1080 for a 640x360 picture. DuoDeck's settings run handheld at 0.5x,
+    640x360. A setting the user changed in Eden stays; this happens once."""
+    path = os.path.join(HOME, ".config/eden/qt-config.ini")
+    stamp = os.path.join(HOME, ".config/eden/.duodeck-handheld-half")
+    if os.path.exists(stamp) or not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    new = text
+    for key, value in EDEN_DISPLAY:
+        flag = r"^%s\\default=true$" % re.escape(key)
+        if re.search(flag, new, re.M):
+            new = re.sub(flag, lambda m, key=key: "%s\\default=false" % key, new, flags=re.M)
+            new = re.sub(r"^%s=.*$" % re.escape(key), lambda m, line="%s=%s" % (key, value): line, new, flags=re.M)
+    if new != text:
+        shutil.copy2(path, path + ".bak")
+        with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(path + ".duodeck-tmp", path)
+    open(stamp, "w").close()
+
+
 def migrate(emu):
     """One-time changes to a user's existing settings that DuoDeck's own settings have moved past."""
     if emu == "eden":
         migrate_eden()
+        migrate_eden_display()
         return
     if emu != "melonds":
         return
