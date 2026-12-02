@@ -1,0 +1,102 @@
+Subject: [PATCH] panvk: back 2x MSAA with 4x before v12
+
+Hardware before v12 has no 2x sample pattern, so panvk does not
+advertise VK_SAMPLE_COUNT_2_BIT there. Some apps create 2x images and
+pipelines anyway (Eden passes the guest's sample count straight to
+vkCreateImage). panvk accepted them and emitted a framebuffer
+descriptor with a sample count of 2: pan_sample_pattern(2) is
+unreachable below v12, and in a release build it fell through to the
+rotated 4x grid. On Mali-G52 every fragment job with that descriptor
+hung until the scheduler timed it out and reset the GPU.
+
+2x images now get 4x storage and 2x rasterization runs at 4x, with
+sample mask bits 0-1 copied to bits 2-3, so the framebuffer, the
+images and the pipelines agree on a count the hardware supports.
+Resolves average four samples instead of two.
+
+Eden on Mali-G52, a game that renders its title screen with 2x MSAA:
+before, 196 GPU scheduler timeouts in 240 s and no frames from the game
+(a grid of coloured dots on screen); after, no timeouts or faults in
+313 s and 9.0 fps on the correct title screen.
+---
+ src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c |  2 ++
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c  |  2 ++
+ src/panfrost/vulkan/panvk_cmd_draw.h        | 16 ++++++++++++++++
+ src/panfrost/vulkan/panvk_image.c           | 11 +++++++++++
+ 4 files changed, 31 insertions(+)
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index b297a09..f6f3ace 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -2850,6 +2850,8 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+ 
+    assert(vs);
+ 
++   panvk_cmd_promote_2x_msaa(&cmdbuf->vk.dynamic_graphics_state);
++
+    /* FIXME: support non-IDVS. */
+    assert(idvs);
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 7df80b3..9ada346 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1195,6 +1195,8 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+    const struct panvk_shader_variant *fs =
+       panvk_shader_only_variant(get_fs(cmdbuf));
+ 
++   panvk_cmd_promote_2x_msaa(&cmdbuf->vk.dynamic_graphics_state);
++
+    /* There are only 16 bits in the descriptor for the job ID. Each job has a
+     * pilot shader dealing with descriptor copies, and we need one
+     * <vertex,tiler> pair per draw.
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 735d1e7..610382f 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -242,6 +242,22 @@ struct panvk_cmd_graphics_state {
+    BITSET_TEST((__cmdbuf)->vk.dynamic_graphics_state.dirty,                    \
+                MESA_VK_DYNAMIC_##__name)
+ 
++/* Pair of the 2x-to-4x image promotion in panvk_image_init(). The sample
++ * mask is widened so samples 2 and 3 follow samples 0 and 1. */
++static inline void
++panvk_cmd_promote_2x_msaa(struct vk_dynamic_graphics_state *dyns)
++{
++#if PAN_ARCH < 12
++   if (dyns->ms.rasterization_samples != VK_SAMPLE_COUNT_2_BIT)
++      return;
++
++   dyns->ms.rasterization_samples = VK_SAMPLE_COUNT_4_BIT;
++   dyns->ms.sample_mask =
++      (dyns->ms.sample_mask & ~0xcu) | ((dyns->ms.sample_mask & 0x3u) << 2);
++   BITSET_SET(dyns->dirty, MESA_VK_DYNAMIC_MS_SAMPLE_MASK);
++#endif
++}
++
+ #define gfx_state_dirty(__cmdbuf, __name)                                      \
+    BITSET_TEST((__cmdbuf)->state.gfx.dirty, PANVK_CMD_GRAPHICS_DIRTY_##__name)
+ 
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 2bcd5b0..bb07d27 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -649,6 +649,17 @@ VkResult
+ panvk_image_init(struct panvk_image *image,
+                  const VkImageCreateInfo *pCreateInfo)
+ {
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(image->vk.base.device->physical);
++
++   /* Before v12 there is no 2x sample pattern and 2x is not advertised, but
++    * some apps create 2x images anyway. Back them with 4x storage, matching
++    * the 4x rasterization panvk_cmd_promote_2x_msaa() selects, instead of
++    * emitting a framebuffer descriptor that hangs the GPU. */
++   if (image->vk.samples == VK_SAMPLE_COUNT_2_BIT &&
++       pan_arch(phys_dev->kmod.dev->props.gpu_id) < 12)
++      image->vk.samples = VK_SAMPLE_COUNT_4_BIT;
++
+    /* Needs to happen early for some panvk_image_ helpers to work. */
+    image->plane_count = get_plane_count(image);
+ 
