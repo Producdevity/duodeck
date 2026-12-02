@@ -9,7 +9,7 @@ Start time: the first start records which classes the game loads; Java writes th
 itself (Mindustry: about 23 s, during which Steam shows it as running). Java then builds an AOT cache from the record
 in ~/.cache/duodeck-java, in the background and outside Steam, which later starts load from: Mindustry loads in
 35-39 s instead of 62 s. A new record is made when the game or Java changes. DUODECK_JAVA_AOT=0 turns this off.
-For Mindustry the window gets the screen's size and, once, the interface a scale that fits it (mindustry())."""
+An Arc game's window gets the screen's size."""
 import ctypes
 import glob
 import hashlib
@@ -17,15 +17,12 @@ import json
 import os
 import re
 import signal
-import struct
 import subprocess
 import sys
-import zlib
+import zipfile
 
 NATIVES = "/usr/lib/duodeck/java-natives.jar"
 AOT_MAGIC = b"\xa2\xab\x0b\xf0"
-# Arc's settings.bin value types: bool, int, long, float (fixed sizes); 4 string and 5 bytes carry a length
-FIXED = {0: 1, 1: 4, 2: 8, 3: 4}
 
 
 def config(path):
@@ -72,79 +69,15 @@ def screen():
         return None
 
 
-def arc_settings_int(path, key, value, default):
-    """Sets an int in an Arc settings.bin when it is missing or still at the game's default. False when the file
-    could not be read or written."""
-    try:
-        with open(path, "rb") as f:
-            data = f.read()
-    except FileNotFoundError:
-        data = b""
-    except OSError:
-        return False
-    packed = len(data) > 1 and data[0] == 0x78 and data[1] in (0x01, 0x5E, 0x9C, 0xDA)
-    try:
-        raw = bytearray(zlib.decompress(data) if packed else data)
-        count, pos, at = (struct.unpack_from(">i", raw)[0], 4, None) if raw else (0, 0, None)
-        for _ in range(count):
-            n = struct.unpack_from(">H", raw, pos)[0]
-            name = raw[pos + 2:pos + 2 + n].decode("utf-8", "replace")
-            pos += 2 + n
-            kind = raw[pos]
-            pos += 1
-            if name == key:
-                if kind != 1:
-                    return True
-                at = pos
-            if kind == 4:
-                pos += 2 + struct.unpack_from(">H", raw, pos)[0]
-            elif kind == 5:
-                pos += 4 + struct.unpack_from(">i", raw, pos)[0]
-            elif kind in FIXED:
-                pos += FIXED[kind]
-            else:
-                return False
-    except (zlib.error, struct.error, IndexError):
-        return False
-    if pos != len(raw):
-        return False
-    if at is None:
-        k = key.encode()
-        raw[0:4] = struct.pack(">i", count + 1)
-        raw += struct.pack(">H", len(k)) + k + b"\x01" + struct.pack(">i", value)
-    elif struct.unpack_from(">i", raw, at)[0] == default:
-        struct.pack_into(">i", raw, at, value)
-    else:
-        return True
-    try:
-        with open(path + ".duodeck", "wb") as f:
-            f.write(zlib.compress(raw) if packed else raw)
-        os.replace(path + ".duodeck", path)
-    except OSError:
-        return False
-    return True
-
-
-def mindustry(game, size):
-    # Mindustry opens 900x700 and lays out its interface for that; gamescope's X screen is 640x480. The window's edges
-    # (Back, OK) would be out of the pointer's reach, and at full scale the logo covers Play and in-game texts are cut
-    # off. So the window gets the screen's size and the interface the scale that fits the game's own 700 lines into the
-    # screen's height (70 % at 480). Done once, so a player who sets the scale back to 100 % keeps it.
-    w, h = size
-    state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "duodeck-java")
-    done = os.path.join(state, "mindustry-uiscale")
-    scale = max(25, round(h / 7 / 5) * 5)
-    if h < 700 and not os.path.exists(done) and \
-            arc_settings_int(os.path.join(game, "saves", "settings.bin"), "uiscale", scale, 100):
+def is_arc(classpath):
+    for jar in classpath:
         try:
-            os.makedirs(state, exist_ok=True)
-            open(done, "w").close()
-        except OSError:
+            with zipfile.ZipFile(jar) as z:
+                if "arc/Core.class" in z.namelist():
+                    return True
+        except (OSError, zipfile.BadZipFile):
             pass
-    return ["-width", str(w), "-height", str(h)]
-
-
-GAMES = {"mindustry.desktop.DesktopLauncher": mindustry}
+    return False
 
 
 def aot(java_bin, classpath, vm, name):
@@ -202,10 +135,10 @@ if cfg.get("useZgcIfSupportedOs"):
     vm.append("-XX:+UseZGC")
 aot_vm, build = aot(java_bin, classpath, vm, os.path.basename(arg)) if os.environ.get("DUODECK_JAVA_AOT") != "0" \
     else ([], None)
-game_args = []
-size = screen() if cfg["mainClass"] in GAMES else None
-if size:
-    game_args = GAMES[cfg["mainClass"]](game, size)
+# An Arc game opens at its own window size, which on the handheld's 640x480 screen puts the window's edges (Back, OK)
+# out of reach; Arc games take the size as arguments
+size = screen() if is_arc(classpath) else None
+game_args = ["-width", str(size[0]), "-height", str(size[1])] if size else []
 prefix = args[:i]
 # Steam can put a compatibility tool between its reaper and the game (Mindustry gets Steam Linux Runtime 1.0 through
 # FEX); Java would then run in that x86 container without its own files, so only Steam's own launch steps are kept.
