@@ -110,7 +110,7 @@ for the web helper start. With `STEAM_UI_LIGHT_EFFECTS=1` it:
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so opening
    them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade <dir>`, which
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip <dir>`, which
    opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
@@ -138,6 +138,7 @@ stylesheets. The options are listed in the script's header; the default set is:
 | `roothas` | `:root:has()` rules are matched through an attribute on the root, so DOM changes do not recheck them |
 | `blurfade` | The blurred focus glow behind capsules appears and goes without its .4 s fade, which redrew a layer scaled about 20 times every frame (60-70 ms GPU per focus frame) |
 | `heroshade` | The hero art's `brightness(50%)` filter becomes a 50 % black layer. Same look (max difference 2 of 255), one render pass less |
+| `barclip` | On a game's page, content scrolled under the 40 px status bar is clipped at the bar. The page stops scrolling when the sticky tabs reach the top, which left the Steam Cloud line behind the clock and icons. CSS scroll-driven animation: no script and no work at rest |
 
 `steam-effects` keeps reading the pipe until the browser exits, so the browser never blocks on it. If `steam-effects`
 dies, the browser keeps running and open windows keep their style; windows opened later stay stock until the next web
