@@ -16,6 +16,13 @@ of your own is left alone. A new or changed step, or a kind of step the check do
 `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in `session.conf` turns the skip off. Balatro, `RunGame` to first frame: 49.5, 60.0
 and 53.3 s without the skip, 40.6, 36.8 and 35.3 s with it.
 
+At every start Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again, about 115 MB. The SD card
+needs 15-25 s to write that back while the game starts, and any file write by the game in that time can wait seconds
+for an ext4 journal commit queued behind it. The same hook leaves a copy in place when its size and modification time
+match the source. A 32-bit Direct3D 9 test that writes a Proton log, 4 alternating starts per arm: longest frame 1.3,
+8.3, 1.5 and 6.3 s with the copies, 93, 128, 68 and 78 ms without them. Data written in the first minute fell from
+about 105 MB to 36 MB.
+
 Balatro with warm file caches starts in 29 s (46.7 s with cold caches): about 13 s in Steam's launch tasks and two
 pressure-vessel containers, 8 s in Proton and Wine's services, 8 s from the game's process to its first frame.
 

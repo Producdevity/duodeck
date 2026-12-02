@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # duodeck-proton-user-settings
 # duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports at start-up,
-# before it sets up the game's prefix. It does two things.
+# before it sets up the game's prefix. It does four things.
 #
 # 1. Direct3D 10 and 11 through DXVK-Sarek, unless DUODECK_D3D11=wined3d (docs/games.md). WineD3D runs Direct3D 9 on
 # this GPU but offers Direct3D 10 and 11 only at feature level 9_3 (shader model 4 needs GLSL 1.50, Panfrost has 1.40),
@@ -20,9 +20,15 @@
 # This skips that run when every step is a "run process" step whose value is already set in the prefix's
 # system.reg. Anything else (a first launch, a new or changed step, another kind of step, a parse error) runs the
 # evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off.
+#
+# 4. At every start Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again, about 115 MB. The
+# SD card takes 15-25 s to write that back, right while the game starts, and any file write by the game in that time
+# waits for an ext4 journal commit stuck behind it: stalls of 1.5-14 s. A copy whose size and modification time match
+# its source is left in place, and new copies get the source's modification time.
 import glob
 import os
 import shutil
+import stat
 import sys
 
 user_settings = {}
@@ -387,6 +393,45 @@ def _d3d11_split():
     target = os.path.join(farm, "proton")
     os.execv(target, [target] + argv[1:])
 
+
+def _keep_same_copies():
+    main = sys.modules["__main__"]
+    copy = getattr(main, "try_copy", None)
+    if not callable(copy) or getattr(copy, "duodeck_keeps_same", False):
+        return
+
+    def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, optional=False,
+                 follow_symlinks=True, track_file=None, link_debug=False):
+        path = os.path.join(prefix, dst) if prefix is not None else dst
+        if os.path.isdir(path):
+            path = os.path.join(path, os.path.basename(src))
+        try:
+            source = os.stat(src) if follow_symlinks or not os.path.islink(src) else None
+        except OSError:
+            source = None
+        try:
+            copied = os.lstat(path)
+        except OSError:
+            copied = None
+        if source and copied and stat.S_ISREG(copied.st_mode) and (copied.st_size, copied.st_mtime_ns) == (
+                source.st_size, source.st_mtime_ns):
+            return
+        copy(src, dst, prefix=prefix, add_write_perm=add_write_perm, copy_metadata=copy_metadata, optional=optional,
+             follow_symlinks=follow_symlinks, track_file=track_file, link_debug=link_debug)
+        if source and os.path.isfile(path) and not os.path.islink(path):
+            try:
+                os.utime(path, ns=(source.st_atime_ns, source.st_mtime_ns))
+            except OSError:
+                pass
+
+    try_copy.duodeck_keeps_same = True
+    main.try_copy = try_copy
+
+
+try:
+    _keep_same_copies()
+except Exception as e:
+    sys.stderr.write("duodeck: Proton copies its files into the prefix at every start: %r\n" % (e,))
 
 try:
     _profile()
