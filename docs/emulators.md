@@ -192,7 +192,7 @@ progress in either; its states and menu settings are in `~/.local/share/gba-ds` 
 duodeck-emulators overview              # each emulator: build in use, rollback build, newer release
 duodeck-emulators available melonds     # releases that can be installed
 duodeck-emulators install melonds latest
-duodeck-emulators rollback melonds      # back to the build used before
+duodeck-emulators rollback melonds      # back to the older build used before
 duodeck-emulators use melonds builtin   # back to the build DuoDeck shipped
 duodeck-emulators config auto_update.melonds on
 duodeck-emulators config channel.eden stable   # stable or nightly (default: the catalogue's)

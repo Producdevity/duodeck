@@ -991,15 +991,24 @@ def _mkdirs(path):
 
 
 def use(emu, version):
-    """Makes a build current. The previous current build becomes the rollback target; older store builds go."""
+    """Makes a build current. The rollback target is always older than the current build: the build this replaces
+    when it is older, else the one kept from before. A newer build comes back through the update. Other store builds
+    go."""
     b = find_build(emu, version)
     if not b:
         raise Failure("not_installed", "%s %s is not installed" % (emu, version))
+
+    def older(other):
+        return rank(other["upstream_version"], other.get("published")) < rank(b["upstream_version"], b.get("published"))
+
     with Lock(".select.lock", wait=10):
         st = state()
         old = current_build(emu)
-        if old and old["version"] != version:
+        if old and old["version"] != version and older(old):
             st["previous"][emu] = old["version"]
+        prev = st["previous"].get(emu) and find_build(emu, st["previous"][emu])
+        if not (prev and older(prev)):
+            st["previous"].pop(emu, None)
         st["current"][emu] = version
         save_state(st)
     pruned = prune(emu)
