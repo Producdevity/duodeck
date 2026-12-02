@@ -24,7 +24,7 @@ The shipped profiles are the files in `/usr/share/duodeck/profiles/`. Every key,
   "schema": 1, "appid": 12345, "name": "Example", "revision": 1,
   "route": {"steam_tool": "duodeck-linux-scout", "kind": "linux-runtime"},
   "components": {},
-  "fex": {"tso": false, "gl_thunks": true, "glthread": true, "multiblock": true},
+  "fex": {"tso": false},
   "env": {},
   "args": {"exe": "hl2.sh", "add": ["-novid"]},
   "files": [{"path": "portal/cfg/example.cfg", "source": "12345/example.cfg"}],
@@ -34,7 +34,8 @@ The shipped profiles are the files in `/usr/share/duodeck/profiles/`. Every key,
 
 `fex` keys: `tso` (`FEX_TSOENABLED`), `x87_reduced_precision`, `gl_thunks` (FEX's OpenGL pass-through to the
 handheld's driver), `glthread` (Mesa's GL worker thread), `multiblock`. How each reaches FEX depends on the route
-(below); a key a route cannot use is logged as ignored, for example `gl_thunks` under Proton. `components` takes the
+(below); a key a route cannot use is logged as ignored, for example `gl_thunks` under Proton. On Steam's runtime route
+`gl_thunks`, `glthread` and `multiblock` are on for every game without a profile; `false` opts a game out. `components` takes the
 same kinds and versions as `duodeck-components set`. `args.add` goes right after the game's executable (`args.exe`;
 the end of the command when absent), so the game's own and Steam's arguments come later and win. A Source game stops at
 512 characters of command line; `profile check` warns past about 450.
@@ -59,7 +60,7 @@ Two switches always work: the launch option `DUODECK_PROFILE=0 %command%` for on
 
 | Route | What runs | Where the settings go |
 |---|---|---|
-| Linux game on Steam's runtime (Half-Life, Portal) | the tool `duodeck-linux-scout` runs `duodeck-components launch-linux` | environment as usual; FEX's multiblock and pass-through in a FEX app config file in the game's `compatdata/<appid>/fex-emu/` (FEX ignores a file it cannot see in the container, and `fex-compat-tool` writes its own with multiblock off unless `FEX_APP_CONFIG` is set) |
+| Linux game on Steam's runtime (Half-Life, Portal) | the tool `duodeck-linux-scout` runs `duodeck-components launch-linux` | environment as usual; a profile that sets `multiblock` or `gl_thunks` gets a FEX app config file in the game's `compatdata/<appid>/fex-emu/` (it replaces the one `fex-compat-tool` writes, so it carries the defaults too); otherwise the tool writes its own with the defaults `duodeck-steam` gives it |
 | Windows game on Valve's Proton | `user_settings.py`, which Proton loads at start-up | environment and arguments set before Proton starts; components, when the profile names any, from a copy of Proton's folder |
 | Windows game on a DuoDeck tool | `duodeck-components launch` | the same, and the components' own variables |
 | Linux game with no tool (Steam's "native" setting) | `fex-binfmt`, which the kernel runs for x86 programs | reads `profiles/.rendered/<appid>.env`, which `duodeck-components profile render` writes at each Steam start and after each change |

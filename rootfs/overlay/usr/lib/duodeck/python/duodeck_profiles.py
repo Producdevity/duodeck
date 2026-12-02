@@ -429,8 +429,8 @@ def command_chars(profile):
 
 def fex_plan(fex, route):
     """Settings of the fex block for one route: {"env": {...}, "app_config": {...}, "ignored": [...]}.
-    The runtime route reads FEX's settings from a per-game app config file, because fex-compat-tool writes its own
-    and turns multiblock off (to 0) whenever STEAM_COMPAT_FEX_CONFIG is set."""
+    The runtime route reads FEX's settings from a per-game app config file. Without one, the FEX tool writes its own
+    from the defaults duodeck-steam gives it (OpenGL pass-through, multiblock, Mesa's GL thread)."""
     env, config, thunks, ignored = {}, {}, {}, []
     if fex.get("tso") is not None:
         env["FEX_TSOENABLED"] = "1" if fex["tso"] else "0"
@@ -446,13 +446,14 @@ def fex_plan(fex, route):
     elif route == "linux-runtime":
         if fex.get("multiblock") is not None:
             config["Multiblock"] = "1" if fex["multiblock"] else "0"
-        if fex.get("gl_thunks"):
-            thunks["GL"] = "1"
-            env["FEX_THUNKHOSTLIBS"] = HOST_THUNKS
-        elif fex.get("gl_thunks") is False:
-            thunks["GL"] = "0"
-        if fex.get("glthread"):
-            env["mesa_glthread"] = "true"
+        if fex.get("gl_thunks") is not None:
+            thunks["GL"] = "1" if fex["gl_thunks"] else "0"
+        if fex.get("glthread") is not None:
+            env["mesa_glthread"] = "true" if fex["glthread"] else "false"
+        if config or thunks:
+            # this file replaces the one the FEX tool would write, so the defaults of duodeck-steam go in it too
+            config.setdefault("Multiblock", "1")
+            thunks.setdefault("GL", "1")
     else:
         if fex.get("multiblock") is not None:
             env["FEX_MULTIBLOCK"] = "1" if fex["multiblock"] else "0"

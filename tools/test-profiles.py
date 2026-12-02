@@ -114,8 +114,14 @@ check(any("Proton" in w for w in P.check(under)[1]), "check warns that gl_thunks
 
 # ---- what it renders
 plan = P.fex_plan(PORTAL["fex"], "linux-runtime")
-check(plan["env"] == {"FEX_TSOENABLED": "0", "FEX_THUNKHOSTLIBS": P.HOST_THUNKS, "mesa_glthread": "true"} and
+check(plan["env"] == {"FEX_TSOENABLED": "0", "mesa_glthread": "true"} and
       plan["app_config"] == {"Config": {"Multiblock": "1"}, "ThunksDB": {"GL": "1"}}, "fex plan, runtime route")
+plan = P.fex_plan({"glthread": False, "gl_thunks": False}, "linux-runtime")
+check(plan["env"] == {"mesa_glthread": "false"} and plan["app_config"]["ThunksDB"] == {"GL": "0"},
+      "fex plan, runtime route: a profile opts out of the defaults")
+plan = P.fex_plan({"multiblock": False}, "linux-runtime")
+check(plan["app_config"] == {"Config": {"Multiblock": "0"}, "ThunksDB": {"GL": "1"}} and not plan["env"],
+      "fex plan, runtime route: an app config keeps the defaults it does not name")
 plan = P.fex_plan(PORTAL["fex"], "native")
 check(plan["env"] == {"FEX_TSOENABLED": "0", "DUODECK_FEX_GL": "1", "DUODECK_FEX_GLTHREAD": "1", "FEX_MULTIBLOCK": "1"},
       "fex plan, native route")
@@ -456,7 +462,7 @@ check("-novid +exec duodeck.cfg -game portal" in res.stdout and "/g/hl2_linux -n
       "launch-linux: the profile's arguments follow the game's executable")
 check("APPCFG: %s" % os.path.join(compat, "fex-emu/duodeck-app-config.json") in res.stdout and '"Multiblock": "1"' in res.stdout and
       '"GL": "1"' in res.stdout, "launch-linux: FEX app config written in the compat data folder")
-check("THUNK: /usr/lib/duodeck/fex/HostThunks 0 true" in res.stdout, "launch-linux: thunk libraries, TSO off, glthread")
+check("THUNK:  0 true" in res.stdout, "launch-linux: TSO off, glthread; the host thunk path is the tool default's")
 check("TOOLS: %s/SteamLinuxRuntime:%s/SteamLinuxRuntime_soldier:%s/FEX-Emu" % (common, common, common) in res.stdout,
       "launch-linux: tool paths as Steam names them")
 env2 = dict(env, STEAM_COMPAT_FEX_CONFIG="Multiblock:0", DUODECK_PROFILE="0")

@@ -97,6 +97,40 @@ proton_settings() {
       done
     done
 }
+# Steam's FEX tool (app 3127680) starts x86 Linux games that run in Steam's container runtime. DuoDeck's defaults for them
+# (OpenGL pass-through, the host library wrapper, Mesa's GL thread; docs/games.md) go at the top of the tool's script, so
+# they reach only these games: Proton reads STEAM_COMPAT_FEX_CONFIG too. Steam sets that variable empty, so an empty
+# value counts as unset; a launch option's value wins. Steam rewrites the script when it updates the tool; this puts the
+# lines back at the next start.
+fex_tool_defaults() {
+  local lib tool
+  { echo "$root"; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
+    sort -u | while IFS= read -r lib; do
+      tool=$lib/steamapps/common/FEX-Emu/fex-compat-tool
+      [ -f "$tool" ] || continue
+      python3 -I - "$tool" <<'PY'
+import os, sys
+sys.path.insert(0, "/usr/lib/duodeck/python")
+from duodeck_profiles import HOST_THUNKS
+path = sys.argv[1]
+anchor = "    os.environ[\"FEX_PORTABLE\"] = '1'\n"
+lines = """    # duodeck-fex-defaults
+    for k, v in (("STEAM_COMPAT_FEX_CONFIG", "TSOEnabled:1,Multiblock:1,ThunksDB_GL:1"),
+                 ("FEX_THUNKHOSTLIBS", "%s"), ("mesa_glthread", "true")):
+        if not os.environ.get(k):
+            os.environ[k] = v
+""" % HOST_THUNKS
+text = open(path).read()
+if "# duodeck-fex-defaults" in text or text.count(anchor) != 1:
+    sys.exit(0)
+tmp = path + ".duodeck"
+with open(tmp, "w") as f:
+    f.write(text.replace(anchor, anchor + lines))
+os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+os.replace(tmp, path)
+PY
+    done
+}
 # On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps, so it stays off. gamescope then
 # draws Night mode with the display's gamma table (packages/gamescope 0013).
 xprop -root -f GAMESCOPE_COLOR_MANAGEMENT_DISABLE 32c -set GAMESCOPE_COLOR_MANAGEMENT_DISABLE 1
@@ -154,6 +188,7 @@ while :; do
   # files the x86 handler reads
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile pending >>"$log" 2>&1
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile render >>"$log" 2>&1
+  fex_tool_defaults
   echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words
   # shellcheck disable=SC2086

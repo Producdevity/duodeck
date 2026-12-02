@@ -2,17 +2,14 @@
   "schema": 1,
   "appid": 400,
   "name": "Portal",
-  "revision": 2,
+  "revision": 3,
   "route": {
     "steam_tool": "duodeck-linux-scout",
     "kind": "linux-runtime"
   },
   "components": {},
   "fex": {
-    "tso": false,
-    "gl_thunks": true,
-    "glthread": true,
-    "multiblock": true
+    "tso": false
   },
   "env": {},
   "args": {
@@ -20,7 +17,7 @@
   },
   "files": [],
   "resolution": null,
-  "notes": "Linux game (Source 2007) through Steam's FEX tool and the scout container. TSO off: FEX's x86 memory ordering costs frame rate. OpenGL pass-through: the handheld's driver draws instead of translated x86 Mesa. Mesa's GL worker thread takes drawing off the game's thread. Multiblock on: the FEX tool turns it off otherwise. The game keeps its own resolution and graphics settings.",
+  "notes": "Linux game (Source 2007) through Steam's FEX tool and the scout container. TSO off: FEX's x86 memory ordering costs frame rate. The OpenGL pass-through, Mesa's GL worker thread and multiblock come from duodeck-steam for every Linux game. The game keeps its own resolution and graphics settings.",
   "evidence": [
     "docs/games.md#portal-source",
     "docs/profiles.md"

@@ -153,8 +153,7 @@ moves its cursor between the launcher's options and A on **Start** starts the ga
 On Proton the main menu holds the screen's 60 Hz. In the first tutorial room the game runs at 24.4-26.9 fps with the
 engine's main thread using a whole core (93 %) and the GPU 25-27 % busy, so the engine is the limit. The game is OpenGL
 (PhyreEngine), so WineD3D settings do not apply. Pausing Xalia and FEX's x86 memory ordering off (`FEX_TSOENABLED=0`)
-gave no gain. For a game in a runtime container like this one, `STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1 %command%` turns
-on FEX's OpenGL pass-through; it gained 1-3 fps in the menu, so it is not set for this game.
+gave no gain. FEX's OpenGL pass-through, which every Linux game in a runtime container gets by default ([Half-Life](#half-life-goldsrc)), gained 1-3 fps in this game's menu as a launch option.
 
 ## FEX's code cache
 
@@ -293,39 +292,45 @@ Half-Life (app 70), 640x480, from the main menu through New game to the opening 
 the same way every time, so three 20 s windows (15, 55 and 95 s after the first picture) make a fixed spot.
 
 Steam starts Half-Life through its FEX tool and the Steam Linux Runtime container (soldier, with scout's libraries), not
-through DuoDeck's x86 handler, so the handler's defaults ([Linux games](#linux-games-x86)) do not reach it. This launch
-option sets the same things:
-
-```
-STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks FEX_TSOENABLED=0 mesa_glthread=true %command%
-```
+through DuoDeck's x86 handler. At each Steam start `duodeck-steam` therefore gives the tool the handler's defaults
+(`fex_tool_defaults`), for every x86 Linux game it runs, with no launch option:
 
 - `ThunksDB_GL:1` turns on FEX's GL pass-through.
 - `Multiblock:1` keeps FEX's multiblock on; the FEX tool turns it off when `STEAM_COMPAT_FEX_CONFIG` does not name it,
-  which cost 4-8 fps here.
+  which cost 4-8 fps here. `TSOEnabled:1` keeps the memory ordering on, as the tool does by default.
 - `FEX_THUNKHOSTLIBS` names DuoDeck's wrapper of the host GL library, which the game needs to start (the `GLXBadFBConfig`
   fault above). The container's `/usr` is the handheld's own, so the path is the same inside.
+- `mesa_glthread=true` starts Mesa's GL worker thread.
+
+A launch option still wins over these defaults. Memory ordering off is the one setting that stays a launch option, because
+it is a correctness trade:
+
+```
+FEX_TSOENABLED=0 %command%
+```
+
 - `FEX_TSOENABLED=0`: FEX's x86 memory ordering costs about 45 % of the frame rate here; nine runs without it ended with
   no crash or visible fault.
-- `mesa_glthread=true` starts Mesa's GL worker thread.
 
 | Launch option | fps in the three windows | Slowest 5 % | Game's main thread |
 |---|---|---|---|
 | none (Steam's "native" setting) | 13.7, 20.4, 21.5 and 19.8, 19.3, 20.1 | 74-128 ms | 85-90 % of a core |
 | `FEX_TSOENABLED=0 %command%` | 23.3-27.8 | 50-87 ms | 32-37 ms per frame |
-| the launch option above | 36.8, 39.5, 42.9 and 36.6, 41.7, 42.5 | 32-51 ms | 12-16 ms per frame |
+| the defaults above and `FEX_TSOENABLED=0` | 36.8, 39.5, 42.9 and 36.6, 41.7, 42.5 | 32-51 ms | 12-16 ms per frame |
 
-With the launch option the worker thread (`hl_linux:gl0`) uses 41-47 % of a core and the main thread 52-58 %. Without it
+Checked on 2026-12-02 with the defaults alone (memory ordering on, no launch option, no profile), two 20 s windows of the
+tram ride per run: 52.8-59.4 fps in two runs, against 14.2-32.6 in two runs with Steam's tool as shipped. The game's
+environment had `STEAM_COMPAT_FEX_CONFIG=TSOEnabled:1,Multiblock:1,ThunksDB_GL:1`, `FEX_THUNKHOSTLIBS` and
+`mesa_glthread=true`, its FEX app config had `GL` and `Multiblock`, the `hl_linux:gl0` thread was there, and the files in
+`valve/SAVE` had the same checksums and times afterwards.
+
+With the defaults the worker thread (`hl_linux:gl0`) uses 41-47 % of a core and the main thread 52-58 %. Without them
 the game draws through its own 32-bit x86 Mesa under FEX, so the GPU driver runs as translated code and the GPU (32-43 %
 busy) is not the limit.
 
-The same settings now ship as a profile ([Game profiles](profiles.md), `profiles/70.json`), so the game needs no launch
-options. Its Steam tool is `duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own and sets
-the variables, plus a FEX app config with `Multiblock` and the pass-through. Checked on 2026-12-01 with the tram ride,
-alternating the profile (launch options only `%command% -game hlbench`) and the launch option above on Steam's tool: the
-profile averaged 40.4 fps over its six windows, the launch option 39.1, both inside the range above. The FEX processes
-had `FEX_APP_CONFIG`, `FEX_THUNKHOSTLIBS`, `FEX_TSOENABLED=0` and `mesa_glthread=true`, and every file in `valve/SAVE`
-and the `valve/*.cfg` files had the same checksums and times afterwards.
+The profile ([Game profiles](profiles.md), `profiles/70.json`) only turns the memory ordering off; its Steam tool is
+`duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own. The pass-through, the host library
+wrapper, multiblock and the worker thread are the defaults above. A profile can turn any of them off with `false`.
 
 Not worth trying: the Windows version under Proton 11.0 ARM64 (14.3 fps in the first window; Steam's install script after
 each switch of tool took 3 to 20+ minutes); `FEX_X87REDUCEDPRECISION=1` (no change); the game's software renderer `-soft`
@@ -398,7 +403,7 @@ As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and th
 2026-12-02 in the opening cell with the same launch options (`pwrap.sh %command% -condebug +map testchmb_a_00`), three
 runs with the profile against two without (Steam Linux Runtime): 16.4 / 6.2 / 6.2 fps (cell closed, portals open
 twice) against 14.6 / 4.8 / 4.7, so about 12 % more cell closed and 30 % more where portals are open. The launch
-records show the FEX app config (`Multiblock:1`, `ThunksDB GL:1`) and the variables from the profile. `portal/save` (24
+records show the variables from the profile. `portal/save` (24
 files in the guard) and the cloud copy of `config.cfg` were identical afterwards.
 
 Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
