@@ -14,13 +14,8 @@ programs use the controller.
 | `0005` (virtual-usb-rs, pinned commit) reports unlinked transfers | A held transfer can be cancelled by the host, for example when Steam closes the device. vhci-hcd detaches the device if it gets a reply to a cancelled transfer, so `take_unlinked()` tells the target which held transfers to drop. The build points Cargo at the patched copy. |
 | `0006` (virtual-usb-rs) acknowledges OUT transfers with their length | Every OUT transfer, a feature report among them, was acknowledged as 0 bytes sent, so `HIDIOCSFEATURE` returned 0. SDL's Steam Deck driver needs the full 65 bytes when it turns the controller's mouse emulation off, and otherwise leaves the controller unopened. LÖVE programs such as the first-start setup screen then saw no controller. |
 
-Why not the alternatives in stock 0.85.0:
-
-| Option | Problem |
-| --- | --- |
-| D-Bus `SendEvent` | Takes no touch values, and asks polkit on every call; the `steam` user would need extra rights. |
-| A capability map | Its value types (button, trigger, joystick axis, IMU) cannot carry a touch position. |
-| A second virtual controller | Steam would see another gamepad. |
+The stock 0.85.0 offers no other way: D-Bus `SendEvent` takes no touch values and asks polkit on every call, a
+capability map cannot carry a touch position, and a second virtual controller would show Steam another gamepad.
 
 The device configuration (`devices/anbernic-rg-ds/overlay/usr/share/inputplumber/devices/50-anbernic_rg_ds.yaml`)
 lists `DuoDeck Touchpads` as a fifth source with `touchpads: [LeftPad, RightPad]`. The capability map
@@ -42,35 +37,19 @@ The package lands in `out/packages/`. Install it on the device with `pacman -U`,
 
 Trackpads: see [docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads).
 
-`0003`, no game running, Steam at home, two 30 s samples per build:
+`0003`, no game running, Steam at home: InputPlumber's CPU went from 5.9% to 4.5-5.5% of one core and context switches
+from about 2750 to about 1430 per second. A button press reached the Deck report after 1.5 ms median (max 9.2) instead
+of 3.8 ms (max 10.7) after 2 s idle. The rest of the idle cost is the Deck target, which serves Steam's USB polling
+every 4 ms (about 84 reports/s).
 
-| | 0.85.0-1.1 | 0.85.0-1.2 (`0003`) |
-| --- | --- | --- |
-| InputPlumber CPU, % of one core | 5.9, 5.9 | 5.5, 4.5 |
-| Context switches/s | 2753, 2751 | 1435, 1422 |
-| Button press to Deck report after 2 s idle, median (max), 16 presses | 3.8 ms (10.7) | 1.5 ms (9.2) |
+`0004` and `0005`: CPU from 3.7-3.8% to 3.1-3.4%, context switches from about 1375 to about 870 per second, idle Deck
+reports from 83-85 to 54 per second, and a press reached the Deck report after 0.7-0.8 ms median (max 5.3) instead of
+1.2-1.5 ms (max 9.8). After a Steam restart, which closes and reopens the controller, the device stayed attached; the
+kernel logs `urb->status -104` for the cancelled transfers and no disconnect.
 
-All presses arrived in both builds. The rest of the idle cost is the Deck target, which serves Steam's USB polling every
-4 ms (about 84 reports/s).
-
-`0004` and `0005`, same setup, 2026-11-29. CPU and context switches: two 30 s samples per build. Latency: a D-pad press
-written into the gpio-keys device to the first Deck report that shows it, after 2 s idle, 32 presses per round,
-alternating builds:
-
-| | 0.85.0-1.2 | 0.85.0-1.3 (`0004`, `0005`) |
-| --- | --- | --- |
-| InputPlumber CPU, % of one core | 3.8, 3.7 | 3.4, 3.1 |
-| Context switches/s | 1374, 1376 | 882, 865 |
-| Deck reports/s, idle | 83-85 | 54 |
-| Press to Deck report, median (max) | 1.2 ms (9.0), 1.5 ms (9.8) | 0.7 ms (5.3), 0.8 ms (5.2) |
-
-All presses arrived. After a Steam restart, which closes and reopens the controller, the device stayed attached
-(three hidraw nodes) and InputPlumber logged no errors; the kernel logged `urb->status -104` for the cancelled
-transfers and no disconnect.
-
-`0006`, 2026-11-29: a 65-byte feature report written to the controller's hidraw node returned 65 (0 before), five
-tries out of five. The first-start setup screen listed one controller, `Steam Deck` (none before), and the D-pad, A, B,
-X, Y and Start drove its pages. Steam, restarted, moved its focus on a D-pad press.
+`0006`: a 65-byte feature report written to the controller's hidraw node returns 65 (it returned 0 before). The
+first-start setup screen lists one controller, `Steam Deck`, and the D-pad, A, B, X, Y and Start drive its pages. Steam
+moves its focus on a D-pad press.
 
 ## Restarting InputPlumber
 
