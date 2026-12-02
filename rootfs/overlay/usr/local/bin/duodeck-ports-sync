@@ -37,6 +37,8 @@ LIB = "/usr/lib/duodeck/python"
 STEAM = Path.home() / ".local/share/Steam"
 DATA = Path.home() / ".local/share/duodeck"
 STATE = DATA / "ports-sync.json"
+WEB_STATE = DATA / "ports-sync-web.json"
+FILES_STATE = DATA / "ports-sync-files.json"
 BACKUP = DATA / "ports-sync-backup"
 ART_VERSION = 4
 # Steam's custom artwork types: portrait capsule, hero, logo, wide capsule
@@ -175,8 +177,7 @@ def emulation_entries(E, create, with_covers):
                     "collection": spec["full"],
                     "needs_art": True,
                     "scrape": {"title": E.display_title(cov["name"]) if cov.get("name") else name,
-                               "system": game["system"], "file": os.path.basename(path),
-                               "libretro": bool(spec.get("libretro"))},
+                               "system": game["system"], "file": os.path.basename(path)},
                     "fingerprint": "%d:%s:%s:%s" % (ART_VERSION, spec["color"], stamp(path), cov_key),
                     "make_art": lambda name=name, spec=spec, path=path, cov=cov: art_module().cover_art(
                         E.display_title(cov["name"]) if cov.get("name") else name, spec["name"], spec["color"],
@@ -683,9 +684,53 @@ def start_art():
                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
 
 
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_sha(path):
+    try:
+        return sha(path.read_bytes())
+    except OSError:
+        return None
+
+
+def ours(path, name, record, legacy):
+    """Whether the file is absent or still what this job wrote: Steam keeps custom artwork under the same names."""
+    current = file_sha(path)
+    if current is None:
+        return True
+    stored = record.get(name)
+    return legacy if stored is None else stored == current
+
+
+def write_owned(path, name, data, record, legacy):
+    if not ours(path, name, record, legacy):
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    put_file(path, data)
+    record[name] = sha(data)
+    return True
+
+
+def remove_owned(path, name, record, legacy):
+    if ours(path, name, record, legacy):
+        path.unlink(missing_ok=True)
+        record.pop(name, None)
+
+
+def load_json(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def art_main():
-    """Writes the grid images and icons of the shortcuts whose artwork is missing or out of date. It never edits
-    shortcuts.vdf, so it runs while Steam does; one job runs at a time and at most one more waits."""
+    """Writes the grid images and icons of the shortcuts whose artwork is missing or out of date: generated art for
+    all of them first, then the scraped art over it. It never edits shortcuts.vdf, so it runs while Steam does; one job
+    runs at a time and at most one more waits."""
     DATA.mkdir(parents=True, exist_ok=True)
     waiting = open(DATA / "ports-sync-art.wait", "w")
     try:
@@ -705,59 +750,92 @@ def art_main():
         exe = unquote(get(item[2], "Exe"))
         if exe in OWNED:
             appids[(exe, get(item[2], "LaunchOptions").decode(errors="surrogateescape"))] = get(item[2], "appid", 0)
-    try:
-        state = json.loads(STATE.read_text())
-    except (OSError, ValueError):
-        state = {}
+    state = load_json(STATE)
+    web = load_json(WEB_STATE)
+    files = load_json(FILES_STATE)
+    legacy = set(state)
     grid = cfg / "grid"
     start = time.time()
     done = 0
-    scrape = scraper()
-    for p in find_ports() + (find_emulation(create=False, with_covers=True) or []):
-        appid = appids.get((p["exe"], p["args"]))
-        if appid is None:
-            continue
-        found = {}
-        if scrape and p.get("scrape"):
-            try:
-                found = scrape[1].for_entry(p["scrape"])
-            except Exception as e:  # noqa: BLE001
-                print("duodeck-ports-sync: no scraped artwork for %s: %s" % (p["name"], e))
-        fingerprint = p["fingerprint"] + (":" + scrape[0].key(found) if found else "")
-        if state.get(str(appid)) == fingerprint and (not p["needs_art"] or (grid / ("%dp.png" % appid)).exists()):
+    entries = [(p, appids[(p["exe"], p["args"])]) for p in find_ports() + (find_emulation(create=False, with_covers=True) or [])
+               if (p["exe"], p["args"]) in appids]
+    rewritten = set()
+
+    def save():
+        put_file(STATE, json.dumps(state, indent=1).encode())
+        put_file(WEB_STATE, json.dumps(web, indent=1).encode())
+        put_file(FILES_STATE, json.dumps(files, indent=1).encode())
+
+    for p, appid in entries:
+        if state.get(str(appid)) == p["fingerprint"] and (not p["needs_art"] or (grid / ("%dp.png" % appid)).exists()):
             continue
         t = time.time()
         try:
             images = p["make_art"]()
-            if found:
-                images.update(scrape[0].images(found))
         except Exception as e:  # noqa: BLE001
             print("duodeck-ports-sync: no artwork for %s: %s" % (p["name"], e))
             continue
+        record = files.setdefault(str(appid), {})
+        old = str(appid) in legacy
         grid.mkdir(parents=True, exist_ok=True)
         for kind, suffix in GRID_SUFFIX.items():
             target = grid / ("%d%s.png" % (appid, suffix))
             if kind in images:
-                put_file(target, images[kind])
+                write_owned(target, suffix or "wide", images[kind], record, old)
             else:
-                target.unlink(missing_ok=True)
-        icon = icon_path(appid)
+                remove_owned(target, suffix or "wide", record, old)
         if "icon" in images:
-            icon.parent.mkdir(parents=True, exist_ok=True)
-            put_file(icon, images["icon"])
+            write_owned(icon_path(appid), "icon", images["icon"], record, old)
         else:
-            icon.unlink(missing_ok=True)
-        state[str(appid)] = fingerprint
-        put_file(STATE, json.dumps(state, indent=1).encode())
+            remove_owned(icon_path(appid), "icon", record, old)
+        state[str(appid)] = p["fingerprint"]
+        web.pop(str(appid), None)
+        rewritten.add(appid)
+        save()
         done += 1
-        web = sorted({"%s %s" % (kind, src) for kind, (_, src) in found.items()})
-        print("%s artwork %s (%.1f s)%s" % (time.strftime("%FT%TZ", time.gmtime()), p["name"], time.time() - t,
-                                           ", from the web: " + ", ".join(web) if web else ""))
-    stale = [k for k in state if int(k) not in appids.values()]
+        print("%s artwork %s (%.1f s)" % (time.strftime("%FT%TZ", time.gmtime()), p["name"], time.time() - t))
+
+    try:
+        scrape = scraper()
+    except Exception as e:  # noqa: BLE001
+        print("duodeck-ports-sync: no scraped artwork: %s" % e)
+        scrape = None
+    for p, appid in entries if scrape else ():
+        if not p.get("scrape"):
+            continue
+        t = time.time()
+        try:
+            found = scrape[1].for_entry(p["scrape"])
+            if not found:
+                continue
+            web_key = scrape[0].key(found)
+            if web.get(str(appid)) == web_key:
+                continue
+            images = scrape[0].images(found)
+            record = files.setdefault(str(appid), {})
+            old = str(appid) in legacy
+            for kind, suffix in GRID_SUFFIX.items():
+                if kind in images:
+                    write_owned(grid / ("%d%s.png" % (appid, suffix)), suffix or "wide", images[kind], record, old)
+            if "icon" in images:
+                write_owned(icon_path(appid), "icon", images["icon"], record, old)
+            web[str(appid)] = web_key
+            save()
+        except Exception as e:  # noqa: BLE001
+            print("duodeck-ports-sync: no scraped artwork for %s: %s" % (p["name"], e))
+            continue
+        done += 1
+        sources = sorted({"%s %s" % (kind, src) for kind, (_, src) in found.items()})
+        print("%s artwork %s (%.1f s), from the web: %s" % (time.strftime("%FT%TZ", time.gmtime()), p["name"],
+                                                             time.time() - t, ", ".join(sources)))
+
+    stale = {str(i) for i in (set(state) | set(web) | set(files)) if int(i) not in appids.values()}
     for k in stale:
-        del state[k]
+        state.pop(k, None)
+        web.pop(k, None)
+        files.pop(k, None)
     if stale:
-        put_file(STATE, json.dumps(state, indent=1).encode())
+        save()
     if done:
         print("%s artwork: %d shortcuts in %.0f s" % (time.strftime("%FT%TZ", time.gmtime()), done, time.time() - start))
     return 0
