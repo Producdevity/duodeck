@@ -148,13 +148,7 @@ Steam tool is not the profile's.
 - Not checked on a device: a profile's `files` under Valve's Proton, and a non-Steam shortcut's launch ID (the hooks
   take `SteamAppId`, then `STEAM_COMPAT_APP_ID`, then `SteamGameId`, and ignore `0`).
 
-## Checked on the RG DS (2026-12-01, Portal 2026-12-02)
+## Measured profiles
 
-- Linux runtime, Half-Life: the profile with no launch options ran at 40.4 fps against 39.1 for the launch-option recipe.
-- Linux runtime, Portal: the profile against none, at the game's own settings, opening cell 16.4 / 6.2 / 6.2 fps against 14.6 / 4.8 / 4.7.
-- Valve's Proton, hook, Balatro: the launch record named `user_settings`; the profile's variable reached the game.
-- Valve's Proton, components, TIS-100: with no launch options the game ran on Sarek, 58.3 and 58.7 fps against 56.6.
-- Native, `fex-binfmt`, Into the Breach: the profile's variable reached the game.
-
-Saves of the four games that have them were unchanged afterwards. Details and numbers: [Half-Life](games.md#half-life-goldsrc),
+Half-Life and Portal ship profiles. Their numbers are in [Half-Life](games.md#half-life-goldsrc) and
 [Portal](games.md#portal-source).

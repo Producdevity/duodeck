@@ -92,7 +92,7 @@ Each started from its Steam shortcut in the Steam session (PortMaster 2026.11.17
 | Port | Result |
 |---|---|
 | PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it restarts Steam when ports changed |
-| 2048 | Installed from Ready to Run Ports; Steam came back with a **2048** shortcut in the **PortMaster** collection (artwork job 1.4 s). The libretro core runs with the system RetroArch, draws its title screen and takes Start and the D-pad |
+| 2048 | Installed from Ready to Run Ports; Steam came back with a **2048** shortcut in the **PortMaster** collection. The libretro core runs with the system RetroArch, draws its title screen and takes Start and the D-pad |
 | OpenBlok | Draws its main menu |
 | GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request` |
 | The Swapper | First-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes (see Limits) |
@@ -102,13 +102,11 @@ Stopping a port from Steam ends it, Steam shows it as no longer running, and no 
 A test port that loads Valve's `libsteam_api.so` (the x86-64 build, through FEX) found Steam and `steamclient.so` with the
 session's `HOME`; through `duodeck-port` it found neither and `SteamAPI_Init` returned false.
 
-Sound, on the internal speaker: PortMaster (menu music through SDL's PipeWire driver) and The Swapper (stream appears about
-40 s in, at its menu) play; GreenOvercast opens a stream and is silent (no menu sounds, not signed in). Every port's stream
-goes through Steam's per-game audio group (`pw-audio-namespace`) into the speaker sink, with no errors in the port logs.
-None of the launch scripts sets `SDL_AUDIODRIVER`; SDL (sdl2-compat over SDL3) picks PipeWire. A tone played as `steam`
-through ALSA's `default` and `pipewire` devices, `paplay`, and SDL with the `pipewire`, `pulseaudio` and `alsa` drivers
-reached the sink every time, so ports that bring their own audio setup are covered. Whether the speaker itself is audible
-was not checked by ear.
+Sound, on the internal speaker: PortMaster (menu music through SDL's PipeWire driver) and The Swapper play;
+GreenOvercast opens a stream and is silent (no menu sounds, not signed in). Every port's stream goes through Steam's
+per-game audio group (`pw-audio-namespace`) into the speaker sink. None of the launch scripts sets `SDL_AUDIODRIVER`;
+SDL (sdl2-compat over SDL3) picks PipeWire, and ports that bring their own audio setup (ALSA, PulseAudio, PipeWire)
+reach the sink too. Whether the speaker itself is audible was not checked by ear.
 
 ## 32-bit (armhf) ports
 
@@ -160,14 +158,11 @@ and height) on the game server's root window. gamescope 1.13 then adds a second 
 touches. The bottom-screen app gives the panel up while the window exists and takes it back when it goes. No port is
 changed. The property is removed when the port exits.
 
-Checked with an aarch64 dual-screen port (640x480 per screen) and with BioShock (32-bit), package 3.17.0-1.13:
-`xrandr --listmonitors` on the game's server shows `gamescope 640x480+0+0` and `gamescope-2 640x480+640+0`; the main panel
-scans out the main screen and the second panel the port's own second-screen art; a tap on the second panel reaches the game's
-X server as XI2 touch events at x = 1119.98 (inside the second monitor), a tap on the main panel as pointer events; after
-quitting there is one monitor again and the bottom-screen app is back on the second panel. A single-screen port started with
-the same environment (it sees two monitors) drew on the main screen and left the second panel to the bottom-screen app. Not
-checked: a touch that either game acts on (both were left at their title or menu), gameplay on the second screen, and other
-dual-screen ports.
+A tap on the second panel reaches the game's X server as touch events inside the second monitor, and after the port
+quits there is one monitor again and the bottom-screen app is back on the second panel (checked with an aarch64
+dual-screen port and BioShock). A single-screen port started with the same environment (it sees two monitors) draws on
+the main screen and leaves the second panel to the bottom-screen app. Not checked: a touch that either game acts on
+(both were left at their title or menu), gameplay on the second screen, and other dual-screen ports.
 
 ### Frame rate, RG DS and H700
 
