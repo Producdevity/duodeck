@@ -29,6 +29,8 @@ done
 export STEAM_RUNTIME=1 STEAM_STEAMRT_RECURSION_GUARD=1
 export LD_LIBRARY_PATH=$root/steamrtarm64:$root/steamrtarm64/panorama
 export SDL_VIDEO_X11_DGAMOUSE=0
+# SDL fullscreen games stay up when they briefly lose focus, as in SteamOS's session
+export SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0
 ui=()
 [ "$STEAM_UI" = gamepadui ] && ui=(-gamepadui)
 # SteamOS client mode. The steamos-* and jupiter-* helpers it calls are in steam-shims and steamos-polkit-helpers.
