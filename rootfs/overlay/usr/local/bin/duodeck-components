@@ -100,7 +100,7 @@ def write_json(path, data):
 
 def write_text(path, text, mode=0o644):
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
@@ -800,13 +800,13 @@ def remove(kind, version, force=False):
             raise Failure("in_use", "selected for %s; --force puts those back to the default" % ", ".join(users),
                           users=users)
         if users:
+            _migrate_selection_unlocked()
             sel = selection()
             for u in users:
                 if u == "global":
                     sel["global"].pop(kind, None)
                 else:
-                    sel["games"].get(u, {}).pop(kind, None)
-                    set_game_component(u, kind, "default")
+                    _set_game_component_unlocked(u, kind, "default")
             write_json(os.path.join(ROOT, "selection.json"), sel)
         tool_users = []
         for tool, apps in mapped_tools().items():
@@ -1293,7 +1293,7 @@ def apply_profile(appid, route, argv, log, hook):
     if profile.get("files"):
         try:
             log["files"] = P.place_files(appid, profile)
-        except OSError as e:
+        except (OSError, P.ProfileError) as e:
             log["files"] = {"error": str(e)}
     if warnings:
         log["warnings"] = warnings
@@ -1310,7 +1310,7 @@ def proton_profile_hook(real, argv):
     if plan is not None:
         try:
             info = {"proton": real, "preset": {}}
-            lp = launch_plan(info, appid, use_global=False)
+            lp = launch_plan(info, appid, use_global=False)  # the global choice applies only through DuoDeck's tools
             if lp["overlays"]:
                 target = os.path.join(build_farm(lp["proton"], lp["overlays"]), "proton")
                 for k, v in lp["env"].items():
@@ -1338,7 +1338,6 @@ LINUX_TOOLS = {
 RES_TOOL = os.environ.get("DUODECK_RES_TOOL", "/usr/local/bin/duodeck-res")
 
 LINUX_LAUNCHER = """#!/bin/sh
-# DuoDeck tool for Linux games: duodeck-components applies the game's profile and starts Valve's chain.
 case " $* " in *d3ddriverquery*) exit 1 ;; esac
 for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
   [ -f "$c" ] && exec python3 "$c" launch-linux --tool "${0%/*}" -- "$@"
@@ -1436,7 +1435,7 @@ def launch_linux(tool_dir, args):
     except (Failure, OSError) as e:
         print("duodeck-components: cannot build the runtime chain: %s" % getattr(e, "message", e), file=sys.stderr)
         return 1
-    # Steam names the tool folders of the chain it builds itself; pressure-vessel mounts them from these
+    # pressure-vessel mounts the folders named here
     resolution = log.get("resolution")
     if resolution and os.path.isfile(RES_TOOL):
         argv = [RES_TOOL, resolution] + argv
@@ -1648,43 +1647,51 @@ def game_components(appid):
             loaded = profiles().load(appid)
         except Exception:  # noqa: BLE001 - a broken profile must not stop a game
             return out
-        if loaded["profile"] and not loaded["disabled"]:
+        if loaded["profile"]:
             out.update({k: v for k, v in (loaded["profile"].get("components") or {}).items()})
     return out
 
 
-def migrate_selection():
+def _migrate_selection_unlocked():
     P = profiles()
-    with select_lock():
-        sel = selection()
-        if not sel["games"]:
-            return 0
-        for appid, kinds in sel["games"].items():
-            user = P.user_layer(appid)
-            comps = dict(kinds)
-            comps.update(user.get("components") or {})
-            user["components"] = comps
-            P.save_user(appid, user)
-        count = len(sel["games"])
-        sel["games"] = {}
-        write_json(os.path.join(ROOT, "selection.json"), sel)
+    sel = selection()
+    if not sel["games"]:
+        return 0
+    for appid, kinds in sel["games"].items():
+        user = P.user_layer(appid)
+        comps = dict(kinds)
+        comps.update(user.get("components") or {})
+        user["components"] = comps
+        P.save_user(appid, user)
+    count = len(sel["games"])
+    sel["games"] = {}
+    write_json(os.path.join(ROOT, "selection.json"), sel)
     return count
 
 
-def set_game_component(appid, kind, version):
-    P = profiles()
-    migrate_selection()
+def migrate_selection():
     with select_lock():
-        user = P.user_layer(appid)
-        comps = user.setdefault("components", {})
-        if version in ("default", ""):
-            comps.pop(kind, None)
-            shipped = P.shipped_data(appid)
-            if kind in (shipped.get("components") or {}):
-                comps[kind] = None
-        else:
-            comps[kind] = version
-        P.save_user(appid, user)
+        return _migrate_selection_unlocked()
+
+
+def _set_game_component_unlocked(appid, kind, version):
+    P = profiles()
+    _migrate_selection_unlocked()
+    user = P.user_layer(appid)
+    comps = user.setdefault("components", {})
+    if version in ("default", ""):
+        comps.pop(kind, None)
+        shipped = P.shipped_data(appid)
+        if kind in (shipped.get("components") or {}):
+            comps[kind] = None
+    else:
+        comps[kind] = version
+    P.save_user(appid, user)
+
+
+def set_game_component(appid, kind, version):
+    with select_lock():
+        _set_game_component_unlocked(appid, kind, version)
 
 
 def user_game_components():
@@ -1808,6 +1815,7 @@ def profile_list():
 def profile_off(appid, on):
     P = profiles()
     removed = {}
+    was_off = bool(P.user_layer(appid).get("disabled"))
 
     def change(user):
         if on:
@@ -1819,7 +1827,8 @@ def profile_off(appid, on):
         removed = P.remove_placed(appid)
     else:
         P.place_files(appid, P.load(appid)["profile"] or {})
-    return {"appid": str(appid), "disabled": not on, "files": removed}
+    return {"appid": str(appid), "disabled": not on, "files": removed,
+            "steam_tool": settle_tool(appid, force=on and was_off)}
 
 
 def profile_reset(appid):
@@ -1833,7 +1842,7 @@ def profile_reset(appid):
         P.render(appid)
     except OSError:
         pass
-    return {"appid": str(appid), "reset": True, "kept": kept}
+    return {"appid": str(appid), "reset": True, "kept": kept, "steam_tool": settle_tool(appid)}
 
 
 def profile_edit(appid):
@@ -1925,7 +1934,8 @@ def classify_options(text):
             else:
                 env[name] = value
         elif w == "duodeck-sarek":
-            comps["dxvk"] = "sarek-1.14.1"
+            sarek = resolve_version("dxvk", "sarek-latest")
+            comps["dxvk"] = sarek["version"] if sarek else "sarek-latest"
         elif w == "duodeck-res" and i + 1 < len(before) and re.fullmatch(r"[0-9]{3,5}x[0-9]{3,5}", before[i + 1]):
             resolution = before[i + 1]
             i += 1
@@ -1951,30 +1961,41 @@ def classify_options(text):
     return {"profile": profile, "keep": rest, "unknown": unknown, "clear": True}
 
 
+VDF_ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
+
+
+def vdf_unescape(text):
+    return re.sub(r"\\(.)", lambda m: VDF_ESCAPES.get(m.group(1), m.group(0)), text, flags=re.S)
+
+
+def vdf_escape(text):
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t")
+
+
 def vdf_spans(text):
-    """Blocks and string values of text KeyValues with their positions:
-    a block is {"key", "open", "close", "kids": [...]}, a value {"key", "value", "span"}."""
+    """Blocks and string values of text KeyValues with their positions: a block is {"key", "start", "open", "close",
+    "end", "kids": [...]}, a value {"key", "value" (unescaped), "span"}."""
     tokens = [(m.group(1) if m.group(1) is not None else m.group(2), m.start(), m.end(), m.group(1) is not None)
               for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|([{}])', text)]
-    root = {"key": None, "open": 0, "close": len(text), "kids": []}
+    root = {"key": None, "start": 0, "open": 0, "close": len(text), "end": len(text), "kids": []}
     stack, cur, i = [], root, 0
     while i < len(tokens):
         tok, start, end, quoted = tokens[i]
         if not quoted and tok == "}":
             if stack:
-                cur["close"] = start
+                cur["close"], cur["end"] = start, end
                 cur = stack.pop()
             i += 1
         elif quoted and i + 1 < len(tokens):
             nxt = tokens[i + 1]
             if not nxt[3] and nxt[0] == "{":
-                block = {"key": tok, "open": nxt[2], "close": len(text), "kids": []}
+                block = {"key": tok, "start": start, "open": nxt[2], "close": len(text), "end": len(text), "kids": []}
                 cur["kids"].append(block)
                 stack.append(cur)
                 cur = block
                 i += 2
             elif nxt[3]:
-                cur["kids"].append({"key": tok, "value": nxt[0], "span": (nxt[1], nxt[2])})
+                cur["kids"].append({"key": tok, "value": vdf_unescape(nxt[0]), "span": (nxt[1], nxt[2])})
                 i += 2
             else:
                 i += 1
@@ -1988,7 +2009,7 @@ def vdf_child(node, key):
 
 
 def vdf_set(text, path, value):
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = vdf_escape(value)
     for _ in range(len(path) + 1):
         node, depth = vdf_spans(text), 0
         for key in path[:-1]:
@@ -2011,6 +2032,23 @@ def vdf_set(text, path, value):
     raise Failure("vdf", "cannot set %s" % "/".join(path))
 
 
+def vdf_remove(text, path):
+    """text without the block at `path`; unchanged when there is none."""
+    node = vdf_spans(text)
+    for key in path:
+        node = vdf_child(node, key) if "kids" in node else None
+        if node is None:
+            return text
+    if "kids" not in node:
+        return text
+    start, end = node["start"], node["end"]
+    while start > 0 and text[start - 1] in "\t ":
+        start -= 1
+    if text[end:end + 1] == "\n":
+        end += 1
+    return text[:start] + text[end:]
+
+
 def account_configs():
     base = os.path.join(STEAM, "userdata")
     try:
@@ -2021,19 +2059,95 @@ def account_configs():
             if os.path.isfile(os.path.join(base, n, "config", "localconfig.vdf"))]
 
 
+def read_vdf(path):
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        return f.read()
+
+
+def options_in(text):
+    """{appid: launch options} of a localconfig.vdf."""
+    node = vdf_spans(text)
+    for key in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
+        node = vdf_child(node, key) if node else None
+    out = {}
+    for app in (node or {"kids": []})["kids"]:
+        opt = vdf_child(app, "LaunchOptions") if "kids" in app else None
+        if opt and opt.get("value"):
+            out[app["key"]] = opt["value"]
+    return out
+
+
 def launch_options():
     out = {}
     for path in account_configs():
-        with open(path, encoding="utf-8", errors="replace") as f:
-            root = vdf_spans(f.read())
-        node = root
-        for key in ("UserLocalConfigStore", "Software", "Valve", "Steam", "apps"):
-            node = vdf_child(node, key) if node else None
-        for app in (node or {"kids": []})["kids"]:
-            opt = vdf_child(app, "LaunchOptions") if "kids" in app else None
-            if opt and opt.get("value"):
-                out[(path, app["key"])] = opt["value"]
+        try:
+            options = options_in(read_vdf(path))
+        except OSError:
+            continue
+        out.update({(path, appid): text for appid, text in options.items()})
     return out
+
+
+def steam_state(change):
+    """Runs change(queue, restore) with the two files locked and writes them back, a file with nothing left is removed.
+    queue (.pending.json) holds what the next Steam start applies: {"compat_tool": {appid: tool, or null to remove},
+    "launch_options": {account: {appid: {"was", "now"}}}}. restore (.restore.json) holds what DuoDeck replaced:
+    {appid: {"compat_tool": {"was", "tool"}, "launch_options": {account: {"was", "now"}}, "profile": {...}}}."""
+    P = profiles()
+    paths = [os.path.join(P.USER_DIR, name) for name in (".pending.json", ".restore.json")]
+    with P.file_lock(os.path.join(P.USER_DIR, ".pending.lock")):
+        queue, restore = ((P.read_json(path, {}) or {}) for path in paths)
+        result = change(queue, restore)
+        for path, data in zip(paths, (queue, restore)):
+            data = P.prune(data)
+            if data:
+                P.write_json(path, data)
+            else:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+    return result
+
+
+def queue_tool(queue, restore, appid, tool):
+    """Queues `tool` as the compat tool of an app and remembers the one it replaces."""
+    old = tool_for_app(appid)
+    if old == tool and appid not in (queue.get("compat_tool") or {}):
+        return "already %s" % tool
+    rec = (restore.get(appid) or {}).get("compat_tool")
+    was = rec["was"] if rec and old == rec["tool"] else old
+    queue.setdefault("compat_tool", {})[appid] = tool
+    restore.setdefault(appid, {})["compat_tool"] = {"was": was, "tool": tool}
+    return "queued: %s at the next Steam start" % tool
+
+
+def revert_tool(queue, restore, appid):
+    """Puts back the compat tool a profile replaced; None when DuoDeck replaced none."""
+    rec = (restore.get(appid) or {}).get("compat_tool")
+    if not rec:
+        return None
+    (queue.get("compat_tool") or {}).pop(appid, None)
+    restore[appid].pop("compat_tool")
+    if tool_for_app(appid) == rec["tool"]:
+        queue.setdefault("compat_tool", {})[appid] = rec["was"]
+        return "queued: %s at the next Steam start" % (rec["was"] or "no tool (Steam's default)")
+    return "left alone: the tool was changed in Steam since"
+
+
+def settle_tool(appid, force=False):
+    """After a profile was switched or reset: queue its tool again, or put the old one back when the profile no longer
+    wants one. Does nothing for an app whose tool DuoDeck never changed, unless `force`."""
+    P = profiles()
+    loaded = P.load(appid)
+    profile = loaded["profile"]
+    wanted = None if not profile or loaded["disabled"] else (profile.get("route") or {}).get("steam_tool")
+
+    def change(queue, restore):
+        if wanted and (force or (restore.get(appid) or {}).get("compat_tool")):
+            return queue_tool(queue, restore, appid, wanted)
+        return None if wanted else revert_tool(queue, restore, appid)
+    return steam_state(change)
 
 
 def profile_migrate(apply=False, only=()):
@@ -2051,108 +2165,170 @@ def profile_migrate(apply=False, only=()):
         plans.append(plan)
     out = {"plans": plans, "applied": False}
     if apply:
-        queue = P.read_json(os.path.join(P.USER_DIR, ".pending.json"), {}) or {}
-        queue.setdefault("launch_options", {})
-        for plan in plans:
-            if not plan["clear"]:
-                continue
-
+        todo = [plan for plan in plans if plan["clear"]]
+        for plan in todo:
             def change(user, plan=plan):
                 merged = P.merge(user, plan["profile"])
                 user.clear()
                 user.update(merged)
             user_edit(plan["appid"], change)
-            queue["launch_options"].setdefault(plan["account"], {})[plan["appid"]] = {
-                "was": plan["options"], "now": plan["new_options"]}
-        P.write_json(os.path.join(P.USER_DIR, ".pending.json"), queue)
+
+        def queue_options(queue, restore):
+            for plan in todo:
+                appid, account = plan["appid"], plan["account"]
+                change = {"was": plan["options"], "now": plan["new_options"]}
+                queue.setdefault("launch_options", {}).setdefault(account, {})[appid] = change
+                rec = restore.setdefault(appid, {})
+                rec.setdefault("launch_options", {})[account] = change
+                rec["profile"] = P.merge(rec.get("profile") or {}, plan["profile"])
+        steam_state(queue_options)
         out["applied"] = True
         out["pending"] = "launch options are rewritten at the next Steam start, while Steam is stopped"
     return out
 
 
-def tool_exists(name):
-    return os.path.isdir(os.path.join(TOOLS_DIR, name)) or os.path.isdir(
-        os.path.join(STEAM, "steamapps", "common", name))
-
-
 def profile_apply(targets):
     P = profiles()
     ids = P.profiled_appids() if targets == ["--all"] else [str(t) for t in targets]
-    queue = P.read_json(os.path.join(P.USER_DIR, ".pending.json"), {}) or {}
-    out = []
+    out, errors, tools = [], [], {}
     for appid in ids:
-        loaded = P.load(appid)
-        profile = loaded["profile"]
-        if not profile or loaded["disabled"]:
-            out.append({"appid": appid, "skipped": "no active profile"})
-            continue
-        errors = P.check(profile)[0]
-        if errors:
-            raise Failure("bad_profile", "app %s: %s" % (appid, "; ".join(errors)))
-        item = {"appid": appid, "files": P.place_files(appid, profile) if profile.get("files") else {}}
-        tool = (profile.get("route") or {}).get("steam_tool")
-        if tool:
-            if tool_for_app(appid) != tool:
-                queue.setdefault("compat_tool", {})[appid] = tool
-                item["steam_tool"] = "queued: %s at the next Steam start" % tool
-            else:
-                item["steam_tool"] = "already %s" % tool
-        if profile.get("resolution"):
-            item["resolution"] = "%s at each start (Linux runtime and native routes)" % profile["resolution"]
-        out.append(item)
-    P.write_json(os.path.join(P.USER_DIR, ".pending.json"), queue)
-    return {"apply": out, "pending": {k: v for k, v in queue.items() if v}}
+        try:
+            loaded = P.load(appid)
+            profile = loaded["profile"]
+            if not profile or loaded["disabled"]:
+                out.append({"appid": appid, "skipped": "no active profile"})
+                continue
+            bad = P.check(profile)[0]
+            if bad:
+                raise Failure("bad_profile", "; ".join(bad))
+            item = {"appid": appid, "files": P.place_files(appid, profile) if profile.get("files") else {}}
+            if profile.get("resolution"):
+                item["resolution"] = "%s at each start (Linux runtime and native routes)" % profile["resolution"]
+            tool = (profile.get("route") or {}).get("steam_tool")
+            if tool:
+                tools[appid] = tool
+            out.append(item)
+        except (Failure, P.ProfileError, OSError) as e:
+            errors.append("app %s: %s" % (appid, getattr(e, "message", e)))
+            out.append({"appid": appid, "error": str(getattr(e, "message", e))})
+
+    def queue_tools(queue, restore):
+        for appid, tool in tools.items():
+            next(i for i in out if i["appid"] == appid)["steam_tool"] = queue_tool(queue, restore, appid, tool)
+        return {k: v for k, v in queue.items() if v}
+    pending = steam_state(queue_tools)
+    if errors:
+        raise Failure("apply_failed", "; ".join(errors), apply=out, pending=pending)
+    return {"apply": out, "pending": pending}
 
 
 def profile_pending():
+    """Applies the queue to Steam's files while Steam is stopped. An entry that cannot be applied for good (no file,
+    no InstallConfigStore) is reported and dropped; one that failed on a write error stays queued."""
     P = profiles()
-    path = os.path.join(P.USER_DIR, ".pending.json")
-    queue = P.read_json(path)
-    if not queue:
-        return {"done": []}
-    if steam_started() is not None:
-        raise Failure("steam_running", "Steam is running; its files change only while it is stopped")
-    done = []
-    tools = queue.get("compat_tool") or {}
-    if tools:
-        cfg = os.path.join(STEAM, "config", "config.vdf")
-        with open(cfg, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        shutil.copy2(cfg, cfg + ".duodeck.bak")
-        for appid, tool in tools.items():
-            base = ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", appid]
-            node = vdf_spans(text)
-            if vdf_child(node, "InstallConfigStore") is None:
-                raise Failure("vdf", "config.vdf has no InstallConfigStore")
-            for key, value in (("name", tool), ("config", ""), ("priority", "250")):
-                text = vdf_set(text, base + [key], value)
-            done.append("compat tool of %s: %s" % (appid, tool))
-        write_text(cfg, text)
-    for account, apps in (queue.get("launch_options") or {}).items():
-        cfg = os.path.join(STEAM, "userdata", account, "config", "localconfig.vdf")
-        with open(cfg, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        shutil.copy2(cfg, cfg + ".duodeck.bak")
-        for appid, change in apps.items():
-            current = launch_options().get((cfg, appid))
-            if current is not None and current != change["was"]:
-                done.append("launch options of %s changed since the migration plan; left alone" % appid)
-                continue
-            text = vdf_set(text, ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps", appid, "LaunchOptions"],
-                           change["now"])
-            done.append("launch options of %s" % appid)
-        write_text(cfg, text)
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-    return {"done": done}
+
+    def apply_queue(queue, restore):
+        if not queue:
+            return {"done": []}
+        if steam_started() is not None:
+            raise Failure("steam_running", "Steam is running; its files change only while it is stopped")
+        done = []
+        tools = queue.get("compat_tool") or {}
+        if tools:
+            cfg = os.path.join(STEAM, "config", "config.vdf")
+            notes = []
+            try:
+                text = read_vdf(cfg)
+                if vdf_child(vdf_spans(text), "InstallConfigStore") is None:
+                    raise Failure("vdf", "config.vdf has no InstallConfigStore")
+                shutil.copy2(cfg, cfg + ".duodeck.bak")
+                for appid, tool in tools.items():
+                    base = ["InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", appid]
+                    if tool is None:
+                        text = vdf_remove(text, base)
+                    else:
+                        # what Steam writes for a tool picked in its own settings
+                        for key, value in (("name", tool), ("config", ""), ("priority", "250")):
+                            text = vdf_set(text, base + [key], value)
+                    notes.append("compat tool of %s: %s" % (appid, tool or "removed"))
+                write_text(cfg, text)
+                done.extend(notes)
+                queue.pop("compat_tool")
+            except FileNotFoundError:
+                done.append("no config.vdf; the compat tools are dropped")
+                queue.pop("compat_tool")
+            except Failure as e:
+                done.append("compat tools dropped: %s" % e.message)
+                queue.pop("compat_tool")
+            except OSError as e:
+                done.append("compat tools kept for the next start: %s" % e)
+        for account, apps in list((queue.get("launch_options") or {}).items()):
+            cfg = os.path.join(STEAM, "userdata", account, "config", "localconfig.vdf")
+            notes = []
+            try:
+                text = read_vdf(cfg)
+                shutil.copy2(cfg, cfg + ".duodeck.bak")
+                for appid, change in apps.items():
+                    current = options_in(text).get(appid)
+                    if current is not None and current != change["was"]:
+                        notes.append("launch options of %s changed since the plan; left alone" % appid)
+                    else:
+                        path = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps", appid, "LaunchOptions"]
+                        text = vdf_set(text, path, change["now"])
+                        notes.append("launch options of %s" % appid)
+                write_text(cfg, text)
+                done.extend(notes)
+                queue["launch_options"].pop(account)
+            except FileNotFoundError:
+                done.append("account %s has no localconfig.vdf; its launch options are dropped" % account)
+                queue["launch_options"].pop(account)
+            except Failure as e:
+                done.append("account %s dropped: %s" % (account, e.message))
+                queue["launch_options"].pop(account)
+            except OSError as e:
+                done.append("account %s kept for the next start: %s" % (account, e))
+        return {"done": done}
+    return steam_state(apply_queue)
+
+
+def profile_revert(appid):
+    """Puts back what `profile migrate --apply` and `profile apply` changed in Steam's files for an app: its launch
+    options and compat tool. The profile keys the migration added are removed from the user layer."""
+    P = profiles()
+    appid = str(appid)
+    rec = P.read_json(os.path.join(P.USER_DIR, ".restore.json"), {}).get(appid) or {}
+    if not rec:
+        raise Failure("nothing_to_revert", "DuoDeck changed nothing in Steam's files for app %s" % appid)
+    added = P.flatten(rec.get("profile") or {})
+    if added:
+        def unset(user):
+            have = P.flatten(user)
+            for key, value in added.items():
+                if have.get(key) == value:
+                    unset_in(user, key)
+        user_edit(appid, unset)
+    notes = []
+
+    def queue_back(queue, restore):
+        rec = restore.pop(appid, None) or {}
+        for account, change in (rec.get("launch_options") or {}).items():
+            waiting = (queue.get("launch_options") or {}).get(account) or {}
+            if waiting.pop(appid, None) is None:
+                queue.setdefault("launch_options", {}).setdefault(account, {})[appid] = {"was": change["now"],
+                                                                                          "now": change["was"]}
+            notes.append("launch options of account %s back to %r" % (account, change["was"]))
+        restore[appid] = {"compat_tool": rec["compat_tool"]} if rec.get("compat_tool") else {}
+        note = revert_tool(queue, restore, appid)
+        if note:
+            notes.append("compat tool " + note)
+    steam_state(queue_back)
+    return {"appid": appid, "reverted": notes, "pending": "applied at the next Steam start, while Steam is stopped"}
 
 
 def profile_cmd(rest):
     P = profiles()
     if not rest:
-        raise Failure("usage", "profile list|show|set|unset|edit|reset|off|on|apply|migrate|check")
+        raise Failure("usage", "profile list|show|set|unset|edit|reset|off|on|apply|revert|migrate|check")
     sub, rest = rest[0], rest[1:]
     if sub == "list":
         return profile_list()
@@ -2194,6 +2370,8 @@ def profile_cmd(rest):
         return profile_edit(appid)
     if sub == "reset":
         return profile_reset(appid)
+    if sub == "revert":
+        return profile_revert(appid)
     if sub in ("off", "on"):
         return profile_off(appid, sub == "on")
     raise Failure("usage", "unknown profile command %r" % sub)
@@ -2315,7 +2493,10 @@ def run(argv, progress=None):
         else:
             result = status(rest[0] if rest else None)
     elif cmd == "profile":
-        result = profile_cmd(rest)
+        try:
+            result = profile_cmd(rest)
+        except profiles().ProfileError as e:
+            raise Failure(e.code, e.message)
     elif cmd == "tools":
         migrate_selection()
         with Lock():

@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OVERLAY = os.path.join(HERE, "..", "rootfs", "overlay")
@@ -99,6 +100,11 @@ errs, warns = P.check(broken)
 for what in ("fex.tso", "fex key 'bogus'", "env.PATH", "'1BAD'", "env.OK", "../x", "portal/save/a.dat",
              "userdata/1/2", "a/b.SAV", "resolution", "route.kind"):
     check(any(what in e for e in errs), "check rejects " + what)
+inject = json.loads(json.dumps(PORTAL))
+inject["args"] = {"exe": "a\nset PATH /x", "add": ["-x", "b\rset HOME /y"]}
+errs = P.check(inject)[0]
+check(any("args.exe" in e for e in errs) and any("args.add" in e for e in errs),
+      "check rejects a line break in args.add and args.exe")
 long_args = json.loads(json.dumps(PORTAL))
 long_args["args"]["add"] = ["+x" * 60] * 5
 check(any("512" in w for w in P.check(long_args)[1]), "check warns on a long command line")
@@ -155,9 +161,14 @@ with open(target, "w") as f:
 check(P.place_files(400, PORTAL)["portal/cfg/duodeck.cfg"].startswith("refused"), "a changed file is not overwritten")
 check(open(target).read() == "edited by hand\n", "the hand edit is still there")
 os.unlink(target)
+P.save_placed_db({})
 with open(target, "wb") as f:
     f.write(CFG)
-check(P.place_files(400, PORTAL)["portal/cfg/duodeck.cfg"] in ("unchanged",), "a hand copy with the same bytes is adopted")
+check(P.place_files(400, PORTAL)["portal/cfg/duodeck.cfg"] == "unchanged" and P.placed_db().get("400", {}) == {},
+      "a hand copy with the same bytes is left alone and not recorded")
+check(P.remove_placed(400) == {} and open(target, "rb").read() == CFG, "remove never deletes a file DuoDeck did not write")
+os.unlink(target)
+P.place_files(400, PORTAL)
 with open(target, "w") as f:
     f.write("edited again\n")
 check(P.remove_placed(400)["portal/cfg/duodeck.cfg"].startswith("kept"), "remove keeps an edited file")
@@ -226,6 +237,10 @@ def dc(*args, ok=(0,)):
     return p.returncode, out
 
 
+loader = importlib.machinery.SourceFileLoader("dcmod", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"))
+dcmod = importlib.util.module_from_spec(importlib.util.spec_from_loader("dcmod", loader))
+loader.exec_module(dcmod)
+
 rc, out = dc("profile", "show", "400")
 check(rc == 0 and out["profile"]["fex"]["tso"] is False and out["effective"]["fex.tso"]["from"] == "shipped",
       "profile show: values with their origin")
@@ -263,7 +278,12 @@ with open(os.path.join(cfg, "localconfig.vdf"), "w") as f:
             '\t\t\t\t\t"400"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"FEX_TSOENABLED=0 PROTON_USE_XALIA=0 %command% -novid +mat_antialias 0"\n\t\t\t\t\t}\n'
             '\t\t\t\t\t"370360"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"duodeck-sarek %command%"\n\t\t\t\t\t}\n'
             '\t\t\t\t\t"9"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"somethingelse --flag %command%"\n\t\t\t\t\t}\n'
+            '\t\t\t\t\t"77"\n\t\t\t\t\t{\n\t\t\t\t\t\t"LaunchOptions"\t\t"PROTON_USE_XALIA=0 %command% +connect \\"a b\\" ' + r'-path \"C:\\\\games\""' + '\n\t\t\t\t\t}\n'
             '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n')
+for version, source in (("sarek-1.14.1", "sarek"), ("other-1.0", "other")):
+    os.makedirs(os.path.join(home, "c/store/dxvk", version))
+    write(os.path.join(home, "c/store/dxvk", version, "component.json"),
+          {"kind": "dxvk", "version": version, "source": source, "upstream_version": version.split("-")[1], "name": version})
 rc, out = dc("profile", "migrate")
 by = {p["appid"]: p for p in out["plans"]}
 check(rc == 0 and by["400"]["profile"]["fex"] == {"tso": False} and by["400"]["profile"]["env"] == {"PROTON_USE_XALIA": "0"}
@@ -275,6 +295,130 @@ check(not os.path.exists(os.path.join(user, "400.json")), "migrate without --app
 rc, one = dc("profile", "migrate", "370360")
 check(rc == 0 and [p["appid"] for p in one["plans"]] == ["370360"], "migrate: an APPID limits the plan to that game")
 
+# ---- quotes and backslashes in launch options survive the migration and its revert
+check(by["77"]["profile"]["args"]["add"] == ["+connect", "a b", "-path", "C:\\games"] and
+      by["77"]["options"] == 'PROTON_USE_XALIA=0 %command% +connect "a b" -path "C:\\\\games"',
+      "migrate: a quoted argument stays one argument, escapes read back as typed")
+localconfig = os.path.join(cfg, "localconfig.vdf")
+original = open(localconfig).read()
+pending_file = os.path.join(user, ".pending.json")
+restore_file = os.path.join(user, ".restore.json")
+for leftover in (pending_file, restore_file):
+    if os.path.exists(leftover):
+        os.unlink(leftover)
+rc, out = dc("profile", "migrate", "--apply", "77")
+queued = json.load(open(pending_file))["launch_options"]["1000"]["77"]
+check(rc == 0 and queued == {"was": by["77"]["options"], "now": ""} and os.path.exists(restore_file),
+      "migrate --apply: queues the change and remembers the old options")
+rc, out = dc("profile", "pending")
+check(rc == 0 and open(localconfig).read() != original and "+connect" not in open(localconfig).read().split('"77"')[1] and
+      not os.path.exists(pending_file), "pending: the options are rewritten and the queue is gone")
+rc, out = dc("profile", "revert", "77")
+rc2, out2 = dc("profile", "pending")
+check(rc == 0 and rc2 == 0 and open(localconfig).read() == original and not os.path.exists(user + "/77.json") and
+      not os.path.exists(restore_file), "revert: the old options come back byte for byte, the migrated keys are gone")
+rc, out = dc("profile", "revert", "77", ok=(1,))
+check(rc == 1 and out["error"]["code"] == "nothing_to_revert", "revert: nothing left to revert")
+spans = dcmod.vdf_spans(dcmod.vdf_set('"a"\n{\n}\n', ["a", "k"], 'x "y" \\z\n\t'))
+check(dcmod.vdf_child(spans["kids"][0], "k")["value"] == 'x "y" \\z\n\t', "VDF values keep quotes, backslashes and line breaks")
+
+# ---- a queue entry that cannot be applied does not block the rest
+steam_cfg = os.path.join(steam, "config")
+os.makedirs(steam_cfg, exist_ok=True)
+with open(os.path.join(steam_cfg, "config.vdf"), "w") as f:
+    f.write('"Other"\n{\n}\n')
+write(pending_file, {"compat_tool": {"400": "duodeck-linux-scout"},
+                     "launch_options": {"2000": {"1": {"was": "a", "now": "b"}},
+                                        "1000": {"9": {"was": "somethingelse --flag %command%", "now": "x %command%"}}}})
+rc, out = dc("profile", "pending")
+check(rc == 0 and not os.path.exists(pending_file) and 'LaunchOptions"\t\t"x %command%"' in open(localconfig).read() and
+      any("InstallConfigStore" in d for d in out["done"]) and any("2000" in d for d in out["done"]),
+      "pending: no InstallConfigStore and a missing account are dropped, the next account still applies")
+with open(localconfig, "wb") as f:
+    f.write(original.encode() + b'\n"raw"\t\t"\xff\xfe"\n')
+write(pending_file, {"launch_options": {"1000": {"9": {"was": "somethingelse --flag %command%", "now": "y %command%"}}}})
+rc, out = dc("profile", "pending")
+check(rc == 0 and b"\xff\xfe" in open(localconfig, "rb").read(), "pending: bytes that are not UTF-8 are written back unchanged")
+with open(localconfig, "w") as f:
+    f.write(original)
+
+# ---- the compat tool: apply, switch off, switch on, with the old mapping put back
+with open(os.path.join(steam_cfg, "config.vdf"), "w") as f:
+    f.write('"InstallConfigStore"\n{\n\t"Software"\n\t{\n\t\t"Valve"\n\t\t{\n\t\t\t"Steam"\n\t\t\t{\n'
+            '\t\t\t\t"CompatToolMapping"\n\t\t\t\t{\n\t\t\t\t\t"123"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"keep"\n\t\t\t\t\t}\n'
+            '\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n')
+write(os.path.join(shipped, "399.json"), {"schema": 1, "appid": 399, "fex": {"tso": "x"}})
+rc, out = dc("profile", "apply", "--all", ok=(1,))
+done_400 = [i for i in out["error"].get("apply", []) if i["appid"] == "400"]
+check(rc == 1 and out["error"]["code"] == "apply_failed" and done_400 and "steam_tool" in done_400[0] and
+      os.path.exists(target), "apply --all: an app with errors is reported, the others are still applied")
+os.unlink(os.path.join(shipped, "399.json"))
+rc, out = dc("profile", "pending")
+rc, out = dc("profile", "show", "400")
+check(out["mapped_tool"] == "duodeck-linux-scout" and '"priority"\t\t"250"' in open(os.path.join(steam_cfg, "config.vdf")).read()
+      and '"keep"' in open(os.path.join(steam_cfg, "config.vdf")).read(), "pending: the tool is mapped as Steam writes it")
+rc, out = dc("profile", "set", "400", "components.dxvk", "sarek-1.14.1")
+rc, out = dc("profile", "off", "400")
+check(dcmod.game_components("400").get("dxvk") == "sarek-1.14.1", "profile off keeps the game's component choice")
+rc, out = dc("profile", "pending")
+rc, out = dc("profile", "show", "400")
+check(out["mapped_tool"] is None and '"123"' in open(os.path.join(steam_cfg, "config.vdf")).read(),
+      "profile off: the tool DuoDeck set is taken back, other mappings stay")
+rc, out = dc("profile", "on", "400")
+check(json.load(open(pending_file))["compat_tool"] == {"400": "duodeck-linux-scout"}, "profile on: the tool is queued again")
+rc, out = dc("profile", "pending")
+rc, out = dc("profile", "reset", "400")
+rc, out = dc("profile", "show", "400")
+check(out["mapped_tool"] == "duodeck-linux-scout" and not os.path.exists(pending_file),
+      "profile reset: a shipped profile keeps its tool")
+rc, out = dc("profile", "revert", "400")
+rc, out = dc("profile", "pending")
+rc, out = dc("profile", "show", "400")
+check(out["mapped_tool"] is None, "revert: the compat tool goes back to what it was")
+dc("profile", "off", "400")
+dc("profile", "on", "400")
+dc("profile", "reset", "400")
+
+# ---- a user profile that cannot be read is never overwritten
+with open(os.path.join(user, "402.json"), "w") as f:
+    f.write("{broken")
+rc, out = dc("profile", "set", "402", "fex.tso", "on", ok=(1,))
+check(rc == 1 and out["error"]["code"] == "bad_profile" and open(os.path.join(user, "402.json")).read() == "{broken",
+      "profile set refuses to overwrite an unreadable user profile")
+rc, out = dc("profile", "reset", "402")
+rc, out = dc("profile", "set", "402", "fex.tso", "on")
+check(rc == 0 and open(os.path.join(user, ".trash", os.listdir(os.path.join(user, ".trash"))[0])).read() is not None and
+      any(open(os.path.join(user, ".trash", n)).read() == "{broken" for n in os.listdir(os.path.join(user, ".trash"))),
+      "profile reset moves an unreadable profile to .trash, then the key can be set")
+dc("profile", "unset", "402", "fex.tso")
+for n in range(25):
+    with open(os.path.join(user, "403.json"), "w") as f:
+        f.write("{}")
+    P.trash(os.path.join(user, "403.json"))
+check(len([n for n in os.listdir(os.path.join(user, ".trash")) if n.startswith("403.")]) == P.TRASH_KEEP,
+      "trash: names never collide, only the newest %d of an app stay" % P.TRASH_KEEP)
+
+# ---- removing a component that games and the global choice use
+t0 = time.time()
+rc, out = dc("set", "global", "dxvk", "other-1.0")
+rc, out = dc("set", "400", "dxvk", "other-1.0")
+rc, out = dc("remove", "dxvk", "other-1.0", "--force")
+check(rc == 0 and sorted(out["reset"]) == ["400", "global"] and time.time() - t0 < 8 and
+      not os.path.exists(os.path.join(home, "c/store/dxvk/other-1.0")), "remove --force does not wait on its own lock")
+check("dxvk" not in (P.load(400)["profile"].get("components") or {}) and
+      "dxvk" not in json.load(open(os.path.join(home, "c/selection.json")))["global"],
+      "remove --force puts the game and the global choice back to the default")
+dc("profile", "reset", "400")
+
+# ---- two writers of the placed-files list wait for each other
+lock_path = os.path.join(user, ".placed.lock")
+with P.file_lock(lock_path):
+    try:
+        P.file_lock(lock_path, wait=0.3).__enter__()
+        check(False, "a held lock makes the second writer wait")
+    except P.ProfileError as e:
+        check(e.code == "busy", "a held lock makes the second writer wait")
+
 # ---- the Linux tool's chain and its launch
 common = os.path.join(steam, "steamapps/common")
 for name, line in (("FEX-Emu", "/fex-compat-tool %verb% --"), ("SteamLinuxRuntime_soldier", "/_v2-entry-point --verb=%verb% --"),
@@ -282,9 +426,6 @@ for name, line in (("FEX-Emu", "/fex-compat-tool %verb% --"), ("SteamLinuxRuntim
     os.makedirs(os.path.join(common, name))
     with open(os.path.join(common, name, "toolmanifest.vdf"), "w") as f:
         f.write('"manifest"\n{\n\t"commandline" "%s"\n}\n' % line)
-loader = importlib.machinery.SourceFileLoader("dcmod", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"))
-dcmod = importlib.util.module_from_spec(importlib.util.spec_from_loader("dcmod", loader))
-loader.exec_module(dcmod)
 dirs, argv = dcmod.linux_chain(dcmod.LINUX_TOOLS["duodeck-linux-scout"]["layers"], "waitforexitandrun", ["/g/hl.sh", "-steam"])
 check(argv == [common + "/FEX-Emu/fex-compat-tool", "waitforexitandrun", "--", common + "/SteamLinuxRuntime_soldier/_v2-entry-point",
                "--verb=waitforexitandrun", "--", common + "/SteamLinuxRuntime/scout-on-soldier-entry-point-v2", "--",
@@ -388,7 +529,7 @@ with open(P.source_file("600/x.cfg"), "rb") as f:
 check(P.shipped_data(600)["fex"] == prof["fex"] and P.shipped_data(999) == {}, "shipped_data is the merged shipped layers")
 rc, out = dc("profile", "set", "600", "fex.tso", "off")
 saved = json.load(open(os.path.join(user, "600.json")))
-check(rc == 0 and saved["base_revision"] == 2 and saved["fex"] == {"tso": False} and "env" not in saved,
+check(rc == 0 and "base_revision" not in saved and saved["fex"] == {"tso": False} and "env" not in saved,
       "profile set keeps only the difference from the merged shipped data")
 rc, out = dc("profile", "unset", "600", "fex.tso")
 check(not os.path.exists(os.path.join(user, "600.json")), "profile unset of the last override leaves no user file")
