@@ -16,17 +16,11 @@ of your own is left alone. A new or changed step, or a kind of step the check do
 `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in `session.conf` turns the skip off. Balatro, `RunGame` to first frame: 49.5, 60.0
 and 53.3 s without the skip, 40.6, 36.8 and 35.3 s with it.
 
-Where the rest of the start goes (Balatro with warm file caches, 29 s; with cold caches the start took 46.7 s): about 13 s in
-Steam's launch tasks and two pressure-vessel containers, 8 s in Proton and Wine's services, 8 s from the game's process
-to its first frame. Steam's web interface (`steamwebhelper`) uses 5-7 core-seconds in almost every step and competes
-with the rest for the 4 cores. Runs differ by 5-10 s, so only alternating pairs say anything.
+Balatro with warm file caches starts in 29 s (46.7 s with cold caches): about 13 s in Steam's launch tasks and two
+pressure-vessel containers, 8 s in Proton and Wine's services, 8 s from the game's process to its first frame.
 
 - **Xalia** lets a gamepad drive the windows of Windows launchers (Hotline Miami's, for example), so it stays on. A game
   without a launcher window starts about 3 s sooner with `PROTON_USE_XALIA=0 %command%` (8 pairs, faster in 7).
-- Tried without a worthwhile gain: Steam's web interface at idle CPU priority during the start (0.4 s);
-  `PRESSURE_VESSEL_VARIABLE_DIR` on tmpfs (1.8 s instead of 2.9 s per container start, but 300-420 MB of RAM per start);
-  `PRESSURE_VESSEL_GC_RUNTIMES=0` (2.3 s instead of 2.9 s, but a 400 MB runtime tree stays on the card per start);
-  `PRESSURE_VESSEL_GENERATE_LOCALES=0` (none).
 
 ## Direct3D 10 and 11 games (DXVK-Sarek)
 
@@ -152,8 +146,7 @@ moves its cursor between the launcher's options and A on **Start** starts the ga
 
 On Proton the main menu holds the screen's 60 Hz. In the first tutorial room the game runs at 24.4-26.9 fps with the
 engine's main thread using a whole core (93 %) and the GPU 25-27 % busy, so the engine is the limit. The game is OpenGL
-(PhyreEngine), so WineD3D settings do not apply. Pausing Xalia and FEX's x86 memory ordering off (`FEX_TSOENABLED=0`)
-gave no gain. FEX's OpenGL pass-through, which every Linux game in a runtime container gets by default ([Half-Life](#half-life-goldsrc)), gained 1-3 fps in this game's menu as a launch option.
+(PhyreEngine), so WineD3D settings do not apply. FEX's OpenGL pass-through, which every Linux game in a runtime container gets by default ([Half-Life](#half-life-goldsrc)), gained 1-3 fps in this game's menu as a launch option.
 
 ## FEX's code cache
 
@@ -265,8 +258,7 @@ Resolution) offers only preset sizes, none of them 4:3 and smaller than 640x480;
 through gamescope before the game starts and puts the old size back when the game exits. Balatro stores the size it ran
 at in its `settings.jkr` and writes it again at every start, so going back to the default restores 640x480.
 
-Lowering bloom and CRT in Balatro's own settings is the other lever. Panfrost's compressed-buffer packing
-(`PAN_MESA_DEBUG=forcepack`) did not help.
+Lowering bloom and CRT in Balatro's own settings is the other lever.
 
 ## Games tried
 
@@ -289,7 +281,7 @@ Games from the library that had never been played, installed and started. "Slowe
 ## Half-Life (GoldSrc)
 
 Half-Life (app 70), 640x480, from the main menu through New game to the opening tram ride. The ride takes no input and runs
-the same way every time, so three 20 s windows (15, 55 and 95 s after the first picture) make a fixed spot.
+the same way every time, so it makes a fixed spot.
 
 Steam starts Half-Life through its FEX tool and the Steam Linux Runtime container (soldier, with scout's libraries), not
 through DuoDeck's x86 handler. At each Steam start `duodeck-steam` therefore gives the tool the handler's defaults
@@ -312,43 +304,15 @@ FEX_TSOENABLED=0 %command%
 - `FEX_TSOENABLED=0`: FEX's x86 memory ordering costs about 45 % of the frame rate here; nine runs without it ended with
   no crash or visible fault.
 
-| Launch option | fps in the three windows | Slowest 5 % | Game's main thread |
-|---|---|---|---|
-| none (Steam's "native" setting) | 13.7, 20.4, 21.5 and 19.8, 19.3, 20.1 | 74-128 ms | 85-90 % of a core |
-| `FEX_TSOENABLED=0 %command%` | 23.3-27.8 | 50-87 ms | 32-37 ms per frame |
-| the defaults above and `FEX_TSOENABLED=0` | 36.8, 39.5, 42.9 and 36.6, 41.7, 42.5 | 32-51 ms | 12-16 ms per frame |
-
-Checked on 2026-12-02 with the defaults alone (memory ordering on, no launch option, no profile), two 20 s windows of the
-tram ride per run: 52.8-59.4 fps in two runs, against 14.2-32.6 in two runs with Steam's tool as shipped. The game's
-environment had `STEAM_COMPAT_FEX_CONFIG=TSOEnabled:1,Multiblock:1,ThunksDB_GL:1`, `FEX_THUNKHOSTLIBS` and
-`mesa_glthread=true`, its FEX app config had `GL` and `Multiblock`, the `hl_linux:gl0` thread was there, and the files in
-`valve/SAVE` had the same checksums and times afterwards.
-
-With the defaults the worker thread (`hl_linux:gl0`) uses 41-47 % of a core and the main thread 52-58 %. Without them
-the game draws through its own 32-bit x86 Mesa under FEX, so the GPU driver runs as translated code and the GPU (32-43 %
-busy) is not the limit.
+With the defaults alone (memory ordering on, no launch option, no profile) the tram ride runs at 52.8-59.4 fps, against
+14.2-32.6 fps with Steam's tool as shipped. Without the defaults the game draws through its own 32-bit x86 Mesa under
+FEX, so the GPU driver runs as translated code and the GPU (32-43 % busy) is not the limit.
 
 The profile ([Game profiles](profiles.md), `profiles/70.json`) only turns the memory ordering off; its Steam tool is
 `duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own. The pass-through, the host library
 wrapper, multiblock and the worker thread are the defaults above. A profile can turn any of them off with `false`.
 
-Not worth trying: the Windows version under Proton 11.0 ARM64 (14.3 fps in the first window; Steam's install script after
-each switch of tool took 3 to 20+ minutes); `FEX_X87REDUCEDPRECISION=1` (no change); the game's software renderer `-soft`
-(5.0 and 5.9 fps).
-
-Save files. At the first change of map (about 40 s into a new game, and at every one after it) the game writes its
-transition saves into `valve/SAVE`, a folder Steam Cloud syncs. If it cannot, the ride stops at that point. Steam Cloud
-uploads the changed files when the game exits, so a test that starts a new game should not run in `valve`. A game folder
-of its own does the same job and leaves `valve/SAVE` and the cloud alone:
-
-```
-Half-Life/hlbench/liblist.gam   game "Half-Life", startmap "c0a0", gamedll_linux "dlls/hl.so",
-                                gamedll "dlls\hl.dll", fallback_dir "valve", type "singleplayer_only"
-Half-Life/hlbench/dlls, cl_dlls copies of valve/dlls and valve/cl_dlls
-```
-
-and the launch option `-game hlbench` (after `%command%`). Its maps, models and sounds come from `valve`; its saves and
-`config.cfg` are its own. Gamepad input in the game was not tested; the main menu answers touch.
+Gamepad input in the game was not tested; the main menu answers touch.
 
 ## Portal (Source)
 
@@ -385,35 +349,19 @@ Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or, with the shipped p
 resolution and graphics settings (the automatic setup chose 4x MSAA, 16x anisotropic filtering, full HDR, motion blur,
 shadow depth textures and vertical sync).
 
-At the lower settings the game is CPU-bound: in the portal view the render thread is 87-91 % busy at the top CPU clock and
-the fragment unit 33-38 %. At the game's own settings the fragment unit is the limit: 80-91 % busy with the shipped
-settings, 62-81 % with no options, which is why the FEX settings add about 12 % cell closed and 30 % where portals
-are open there, against 55-60 % at the lower settings. A profile (lower settings) shows 63 % translated x86 code (the game and ToGL, the layer that turns Direct3D 9 into OpenGL), 20 %
-Mesa's `libgallium`, 10 % kernel, 2 % `panfrost`. At the lower settings the pass-through (+10-16 %) and the worker thread (+14 % cell closed,
-+20-25 % portal view) are the measured gains. Tried without gain: `FEX_SMCCHECKS=none`, `FEX_MULTIBLOCK=1`,
-`FEX_X87REDUCEDPRECISION=1`; fewer draws (`r_lod 1`, `r_propsmaxdist 400`, ...: worse); `mat_queue_mode 0` (worse);
-`-dxlevel 90` (stays on the main menu); `-vulkan` (aborts at start); Proton 11 ARM64 with `PROTON_USE_WINED3D=1` (3.7 / 5.8
-fps).
+At the lower settings the game is CPU-bound: in the portal view the render thread is 87-91 % busy at the top CPU clock
+and the fragment unit 33-38 %. At the game's own settings the fragment unit is the limit: 80-91 % busy with the shipped
+settings, 62-81 % with no options, which is why the FEX settings add about 12 % cell closed and 30 % where portals are
+open there, against 55-60 % at the lower settings. At the lower settings the pass-through (+10-16 %) and the worker
+thread (+14 % cell closed, +20-25 % portal view) are the measured gains.
 
 In the game the first Start press after the map loads does nothing and the next opens the game menu; the D-pad and A work
 in it and in the main menu. Touch starts a new game. Save and Load work (a save is `half-life-NNN.sav`; the console prints
 `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"`, which does not stop the load). Audio plays.
 
-As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and the FEX settings only. Checked on
-2026-12-02 in the opening cell with the same launch options (`pwrap.sh %command% -condebug +map testchmb_a_00`), three
-runs with the profile against two without (Steam Linux Runtime): 16.4 / 6.2 / 6.2 fps (cell closed, portals open
-twice) against 14.6 / 4.8 / 4.7, so about 12 % more cell closed and 30 % more where portals are open. The launch
-records show the variables from the profile. `portal/save` (24
-files in the guard) and the cloud copy of `config.cfg` were identical afterwards.
-
-Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
-`portal/gameinfo.txt` with `game+game_write portal` changed to `game portal`, so the game reads `portal/` and writes saves,
-screenshots and settings into `portalbench/`. The engine takes the first `-game` on the command line, and Steam's is `-game
-portal`; a script in the launch option (`script %command%`) that replaces the word `portal` in the arguments with
-`portalbench` did it. Two things still reach the account's Steam Cloud: the engine saves `cfg/config.cfg` through Steam's
-remote storage, outside the game folder, and Steam's rules no longer match `portal/save/*.tga`, so after the first game
-exit Steam removes the thumbnails from the cloud. A test run that must leave the cloud alone has to make
-`userdata/<id>/400/remote/cfg` read-only while the game runs (`chattr +i` as root).
+As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and the FEX settings only. In the opening cell
+the profile gives 16.4 / 6.2 / 6.2 fps (cell closed, portals open twice) against 14.6 / 4.8 / 4.7 without it (Steam
+Linux Runtime), so about 12 % more cell closed and 30 % more where portals are open.
 
 ### Lower settings (opt-in)
 
@@ -464,9 +412,7 @@ video settings.
 A Source game's command line is limited to 512 characters, so the other cvars are in the file, which the engine runs
 (`echo DUODECK_CFG_APPLIED` shows in the console log). Cvars that change how materials load (`mat_antialias`,
 `mat_hdr_level`, `mat_picmip`, `mat_forceaniso`, `mat_reducefillrate`, `mat_specular`) must stay on the command line.
-The file is not part of Steam Cloud and the game does not write it. New game reads its chapter list from the mod folder,
-so a game folder of its own needs the `cfg/chapter*.cfg` files of `portal/cfg` copied in. The recipe was checked on the
-RG DS on 2026-12-01 as a profile (last row of the table above).
+The file is not part of Steam Cloud and the game does not write it.
 
 ## GPU clock, memory clock and composition
 
