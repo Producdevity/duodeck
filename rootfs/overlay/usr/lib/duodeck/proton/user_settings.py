@@ -400,8 +400,10 @@ def _keep_same_copies():
     if not callable(copy) or getattr(copy, "duodeck_keeps_same", False):
         return
 
-    def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, optional=False,
-                 follow_symlinks=True, track_file=None, link_debug=False):
+    # any signature: Proton builds differ in try_copy's parameters
+    def try_copy(src, dst, *args, **kwargs):
+        prefix = kwargs.get("prefix", args[0] if args else None)
+        follow_symlinks = kwargs.get("follow_symlinks", True)
         path = os.path.join(prefix, dst) if prefix is not None else dst
         if os.path.isdir(path):
             path = os.path.join(path, os.path.basename(src))
@@ -416,8 +418,7 @@ def _keep_same_copies():
         if source and copied and stat.S_ISREG(copied.st_mode) and (copied.st_size, copied.st_mtime_ns) == (
                 source.st_size, source.st_mtime_ns):
             return
-        copy(src, dst, prefix=prefix, add_write_perm=add_write_perm, copy_metadata=copy_metadata, optional=optional,
-             follow_symlinks=follow_symlinks, track_file=track_file, link_debug=link_debug)
+        copy(src, dst, *args, **kwargs)
         if source and os.path.isfile(path) and not os.path.islink(path):
             try:
                 os.utime(path, ns=(source.st_atime_ns, source.st_mtime_ns))
