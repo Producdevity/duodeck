@@ -20,7 +20,7 @@
   },
   "files": [],
   "resolution": null,
-  "notes": "Linux game (GoldSrc, OpenGL) through Steam's FEX tool and the scout container. TSO off, FEX's OpenGL pass-through through DuoDeck's host wrapper, Mesa's GL worker thread and multiblock: the opening tram ride went from 23-28 fps to 37-43 fps (docs/games.md#half-life-goldsrc). The game writes transition saves into valve/SAVE, which Steam Cloud syncs; a benchmark that starts a new game uses a game folder of its own.",
+  "notes": "Linux game (GoldSrc, OpenGL) through Steam's FEX tool and the scout container. TSO off: FEX's x86 memory ordering costs about 45 % of the frame rate. OpenGL pass-through: the handheld's driver draws instead of translated x86 Mesa. Mesa's GL worker thread takes drawing off the game's thread. Multiblock on: the FEX tool turns it off otherwise (4-8 fps).",
   "evidence": [
     "docs/games.md#half-life-goldsrc",
     "docs/profiles.md"

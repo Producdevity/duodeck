@@ -20,7 +20,7 @@
   },
   "files": [],
   "resolution": null,
-  "notes": "Linux game (Source 2007) through Steam's FEX tool and the scout container: FEX pass-through, multiblock, Mesa's worker thread and TSO off, the settings measured in docs/games.md. The game keeps its own resolution and graphics settings; lower ones are an opt-in in docs/games.md. r_portal_stencil_depth 0 draws noise and is not used.",
+  "notes": "Linux game (Source 2007) through Steam's FEX tool and the scout container. TSO off: FEX's x86 memory ordering costs frame rate. OpenGL pass-through: the handheld's driver draws instead of translated x86 Mesa. Mesa's GL worker thread takes drawing off the game's thread. Multiblock on: the FEX tool turns it off otherwise. The game keeps its own resolution and graphics settings.",
   "evidence": [
     "docs/games.md#portal-source",
     "docs/profiles.md"
