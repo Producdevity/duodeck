@@ -50,6 +50,15 @@ RUN install -d -o steam -g steam /roms /roms/ports \
 RUN sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && echo LANG=en_US.UTF-8 > /etc/locale.conf && ln -sf /usr/share/zoneinfo/UTC /etc/localtime
 COPY overlay/ /
+# A package upgrade must not put back a package file the overlay replaces. Backup files (most of /etc) already keep
+# local changes, so only the others get a NoUpgrade line.
+RUN --mount=type=bind,source=overlay,target=/tmp/overlay \
+    cd /tmp/overlay && find . -type f -printf '/%P\n' | { xargs pacman -Qo 2>/dev/null || true; } \
+    | sed -n 's|^\(/.*\) is owned by \([^ ]*\) .*|\2 \1|p' | while read -r pkg f; do \
+        pacman -Qii "$pkg" | sed -n '/^Backup Files/,/^$/p' \
+          | awk -v f="$f" '{ for (i = 1; i <= NF; i++) if ($i == f) found = 1 } END { exit !found }' \
+          || sed -i "/^\[options\]/a NoUpgrade = ${f#/}" /etc/pacman.conf; \
+      done
 # DuoDeck's ScreenScraper developer ID: a build secret, never in the repository (tools/build-rootfs.sh)
 RUN --mount=type=secret,id=screenscraper,required=false \
     if [ -s /run/secrets/screenscraper ]; then \
