@@ -32,10 +32,8 @@ rebuilt when Steam adds styles. <options> is a comma list:
   shinefx   the shine sweep over a focused home capsule keeps Steam's timing and positions, but moves a wider copy
             of its gradient with a transform (compositor) instead of animating background-position, which restyles
             and repaints the capsule on every frame of the 1 s sweep
-  barclip   on a game's page, content scrolled under the 40 px status bar is clipped at the bar, as if the bar were
-            opaque: the page cannot scroll the Steam Cloud line past the sticky tabs, so it stayed behind the clock
-            and icons. Scroll-driven CSS only (0 to 40 px of clip over the first 160 px of scroll); no script, no
-            work at rest
+  barclip   on a game's page, content scrolled under the 40 px status bar is clipped at the bar; Steam's header is
+            taller than the page's scroll range, so the Steam Cloud line stopped behind the clock. Scroll-driven CSS
   focusfx   a home capsule that gains or loses focus changes look without effects that repaint it on every frame:
             no shine sweep, the 2 px ring is there at once, brightness and shadow switch at once (the .3 s lift
             stays), and a capsule label that hides skips its .5 s fade, which is invisible (visibility goes first);

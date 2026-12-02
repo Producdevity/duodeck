@@ -1,4 +1,4 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The client calls this by absolute path as the steam user with a zone name; polkit allows the change (50-duodeck-session.rules).
-exec timedatectl set-timezone "$1"
+exec timedatectl set-timezone -- "$1"
