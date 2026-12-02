@@ -6,6 +6,7 @@
 Shipped in /usr/share/duodeck/profiles/<appid>.json and, per SoC and device, in <soc>/ and <device>/ below it; the
 user's changes in ~/.local/share/duodeck/profiles/<appid>.json (null removes a shipped key). Used by duodeck-components
 and the launch hooks (user_settings.py, fex-binfmt, `duodeck-components launch-linux`)."""
+import fcntl
 import fnmatch
 import hashlib
 import json
@@ -22,11 +23,12 @@ SESSION_CONF = os.environ.get("DUODECK_SESSION_CONF", "/etc/duodeck/session.conf
 DEVICE_FILE = os.environ.get("DUODECK_DEVICE_FILE", "/etc/duodeck/device")
 STEAM = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(HOME, ".local/share/Steam")
 HISTORY = 20
+TRASH_KEEP = 20
 KINDS = ("proton", "linux-runtime", "native")
 FEX_BOOLS = ("tso", "gl_thunks", "glthread", "multiblock", "x87_reduced_precision")
 TOP_KEYS = ("schema", "appid", "name", "revision", "route", "components", "fex", "env", "args", "files",
             "resolution", "notes", "evidence", "verified", "disabled", "base_revision")
-# Variables a profile may not set: they would break the hooks or every program the launch starts
+# Set by the hooks themselves; a profile value would break the launch
 BLOCKED_ENV = ("PATH", "HOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "FEX_APP_CONFIG", "STEAM_COMPAT_DATA_PATH",
                "STEAM_COMPAT_CLIENT_INSTALL_PATH")
 HOST_THUNKS = "/usr/lib/duodeck/fex/HostThunks"
@@ -70,6 +72,30 @@ def write_bytes(path, data, mode=0o644):
         f.write(data)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+class file_lock:
+    """flock on a file next to the data it guards; waits up to `wait` seconds, then raises ProfileError("busy")."""
+
+    def __init__(self, path, wait=10):
+        self.path, self.wait = path, wait
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        deadline = time.time() + self.wait
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.time() >= deadline:
+                    os.close(self.fd)
+                    raise ProfileError("busy", "another profile change is running")
+                time.sleep(0.1)
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
 
 
 def sha256_bytes(data):
@@ -263,10 +289,14 @@ def prune(data):
     return out
 
 
-def save_user(appid, data, shipped_dir=None, user_dir=None):
+def save_user(appid, data, user_dir=None):
     """Writes the user layer; no file at all when it holds nothing. Returns the path, or None when it was removed."""
     appid = str(appid)
     path = user_path(appid, user_dir)
+    existing = file_layer(path, "user")
+    if existing is not None and existing["data"] is None:
+        raise ProfileError("bad_profile", "%s is %s; `profile reset %s` moves it to .trash" %
+                           (path, existing["error"], appid))
     data = prune({k: v for k, v in data.items() if k not in ("schema", "appid", "base_revision")})
     if not data:
         try:
@@ -274,20 +304,25 @@ def save_user(appid, data, shipped_dir=None, user_dir=None):
         except OSError:
             pass
         return None
-    shipped = shipped_data(appid, shipped_dir)
-    head = {"schema": SCHEMA, "appid": int(appid)}
-    if shipped.get("revision") is not None:
-        head["base_revision"] = shipped["revision"]
-    write_json(path, dict(head, **data))
+    write_json(path, dict(data, schema=SCHEMA, appid=int(appid)))
     return path
 
 
 def trash(path):
     folder = os.path.join(os.path.dirname(path), ".trash")
     os.makedirs(folder, exist_ok=True)
-    name = os.path.basename(path)
-    dest = os.path.join(folder, "%s.%s.json" % (name[:-5], time.strftime("%Y%m%dT%H%M%S")))
+    name = os.path.basename(path)[:-5]
+    stamp = "%s%06d" % (time.strftime("%Y%m%dT%H%M%S"), time.time_ns() // 1000 % 1000000)
+    dest, n = os.path.join(folder, "%s.%s.json" % (name, stamp)), 0
+    while os.path.exists(dest):
+        n += 1
+        dest = os.path.join(folder, "%s.%s.%d.json" % (name, stamp, n))
     os.replace(path, dest)
+    for old in sorted(f for f in os.listdir(folder) if f.startswith(name + ".") and f.endswith(".json"))[:-TRASH_KEEP]:
+        try:
+            os.unlink(os.path.join(folder, old))
+        except OSError:
+            pass
     return dest
 
 
@@ -352,20 +387,21 @@ def check(profile):
                 errors.append("env name %r is not a variable name" % (name,))
             elif name in BLOCKED_ENV:
                 errors.append("env.%s cannot be set by a profile" % name)
-            elif not isinstance(value, str) or "\0" in value or "\n" in value:
+            elif not isinstance(value, str) or any(c in value for c in "\0\n\r"):
                 errors.append("env.%s must be a one-line string" % name)
     args = profile.get("args") or {}
     if not isinstance(args, dict):
         errors.append("args must be an object")
     else:
         add = args.get("add") or []
-        if not isinstance(add, list) or not all(isinstance(a, str) and "\0" not in a for a in add):
-            errors.append("args.add must be a list of strings")
+        if not isinstance(add, list) or not all(isinstance(a, str) and not any(c in a for c in "\0\n\r") for a in add):
+            errors.append("args.add must be a list of one-line strings")
         elif sum(len(a) + 1 for a in add) > COMMAND_LIMIT:
             warnings.append("args.add is %d characters; Source games stop at 512 for the whole command line" %
                             sum(len(a) + 1 for a in add))
-        if args.get("exe") is not None and not isinstance(args.get("exe"), str):
-            errors.append("args.exe must be a string")
+        exe = args.get("exe")
+        if exe is not None and (not isinstance(exe, str) or any(c in exe for c in "\0\n\r")):
+            errors.append("args.exe must be a one-line string")
     files = profile.get("files") or []
     if not isinstance(files, list):
         errors.append("files must be a list")
@@ -589,6 +625,7 @@ def guard(appid, root, rel, steam=None):
     real_parent = os.path.realpath(os.path.dirname(target))
     if real_parent != real_root and not real_parent.startswith(real_root + os.sep):
         return None, "leaves the game's folder"
+    # Steam Cloud's remotecache.vdf only lists files it has already synced; a path it has not seen yet passes
     tracked = remote_paths(appid, steam)
     low = rel.lower()
     if any(low == t or low.endswith("/" + t) or t.endswith("/" + low) for t in tracked):
@@ -598,7 +635,15 @@ def guard(appid, root, rel, steam=None):
 
 def place_files(appid, profile, root=None, steam=None, dry_run=False):
     """Puts the profile's files into the game's folder. Returns {path: "placed"|"unchanged"|"refused: why"|"missing source"}.
-    A file DuoDeck did not create is never overwritten, except one that already holds the same bytes."""
+    A file DuoDeck did not create is never overwritten, and one that already holds the same bytes is left alone and
+    not recorded, so `remove_placed` never deletes it."""
+    if dry_run:
+        return _place_files(appid, profile, root, steam, True)
+    with file_lock(os.path.join(USER_DIR, ".placed.lock")):
+        return _place_files(appid, profile, root, steam, False)
+
+
+def _place_files(appid, profile, root, steam, dry_run):
     appid = str(appid)
     root = root or install_dir(appid, steam)
     db = placed_db()
@@ -620,7 +665,8 @@ def place_files(appid, profile, root=None, steam=None, dry_run=False):
         have = sha256_file(target) if os.path.isfile(target) else None
         if have == want:
             result[rel] = "unchanged"
-            mine[rel] = want
+            if rel in mine:
+                mine[rel] = want
         elif have is not None and mine.get(rel) != have:
             result[rel] = "refused: %s has changes DuoDeck did not make" % rel
         elif dry_run:
@@ -637,25 +683,26 @@ def place_files(appid, profile, root=None, steam=None, dry_run=False):
 def remove_placed(appid, root=None, steam=None):
     appid = str(appid)
     root = root or install_dir(appid, steam)
-    db = placed_db()
-    mine = db.get(appid, {})
-    result = {}
-    for rel, want in sorted(mine.items()):
-        target, why = guard(appid, root, rel, steam)
-        if why:
-            result[rel] = "kept: " + why
-        elif not os.path.isfile(target):
-            result[rel] = "removed"
-        elif sha256_file(target) != want:
-            result[rel] = "kept: changed since DuoDeck placed it"
-            continue
-        else:
-            os.unlink(target)
-            result[rel] = "removed"
-        mine.pop(rel, None)
-    if not mine:
-        db.pop(appid, None)
-    save_placed_db(db)
+    with file_lock(os.path.join(USER_DIR, ".placed.lock")):
+        db = placed_db()
+        mine = db.get(appid, {})
+        result = {}
+        for rel, want in sorted(mine.items()):
+            target, why = guard(appid, root, rel, steam)
+            if why:
+                result[rel] = "kept: " + why
+            elif not os.path.isfile(target):
+                result[rel] = "removed"
+            elif sha256_file(target) != want:
+                result[rel] = "kept: changed since DuoDeck placed it"
+                continue
+            else:
+                os.unlink(target)
+                result[rel] = "removed"
+            mine.pop(rel, None)
+        if not mine:
+            db.pop(appid, None)
+        save_placed_db(db)
     return result
 
 
