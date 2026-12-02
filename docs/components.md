@@ -55,7 +55,7 @@ where it came from (the profile layers are in [Game profiles](profiles.md#the-la
 
 The Mali-G52 (Bifrost) runs PanVK, which reports Vulkan 1.3 but lacks features most Vulkan translation layers require
 ([the list](panvk-dxvk.md#features-panvk-lacks-here)). Verdicts below come from test programs run under Proton 11.0
-(ARM64) on the RG DS on 2026-11-28.
+(ARM64) on the RG DS.
 
 | Build | Direct3D 11, 64-bit | Direct3D 9, 32-bit | Notes |
 | --- | --- | --- | --- |

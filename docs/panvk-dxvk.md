@@ -29,8 +29,8 @@ scene). They ran under Proton 11.0 (ARM64), 30 s each, with runs of the two back
   Its OpenGL renderer needs GLSL 1.50 for shader model 4, and Panfrost offers 1.40
   ([compatibility-parity.md](compatibility-parity.md)). Games see the same (BALLxPIT, DREDGE), so D3D10 and D3D11
   games need Sarek.
-- In D3D9 WineD3D is about 5 fps ahead, which is about as large as the drift between runs (the device warmed from
-  60 to 68 °C). Sarek's x86-64 build was slower than its ARM64EC build (36.8 against 42 fps in D3D9).
+- In D3D9 WineD3D is about 5 fps ahead, which is about as large as the drift between runs. Sarek's x86-64 build was
+  slower than its ARM64EC build (36.8 against 42 fps in D3D9).
 - The scene uses no geometry shaders or stream output, and 30 s cannot show shader-compile stutter in a game.
 
 By default DuoDeck runs D3D8 and D3D9 on WineD3D and D3D10 and D3D11 on Sarek, chosen by the Direct3D version a game
@@ -74,7 +74,7 @@ Sarek logs a "Degraded features" list at start. From its README, the expected ef
 Sarek's own copy, blit and resolve passes also used a geometry shader, to write every layer of a layered image in
 one draw, whenever the device lacks `VK_EXT_shader_viewport_index_layer`. PanVK on this GPU has neither. Its
 compiler stopped at the shader (`Unhandled intrinsic load_per_vertex_input`) and `vkCreateGraphicsPipelines`
-crashed. DREDGE hit this on its first pass after about four minutes of loading and exited with a black screen.
+crashed (DREDGE hit this).
 `tools/d3dtest/sarek-patches/0001` builds those passes without the geometry shader when the device has none: a
 single-layer pass is unchanged, a layered one writes only its first layer. With it DREDGE reached its first screen
 and ran for 10 minutes. A geometry shader in a game itself still reaches the same compiler failure.

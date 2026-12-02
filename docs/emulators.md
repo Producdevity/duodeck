@@ -249,16 +249,10 @@ melonDS, holds it at the highest clock the profile allows.
 
 ## Performance notes
 
-Measured on the device with the same game and scene for each pair of builds, runs alternated, three 20 s windows
-per run. A change is kept only if it beats the run-to-run spread. None of these beat it, so the builds and the
-launch layer are unchanged.
-
-| Change | Without | With | Spread | Kept |
-|---|---|---|---|---|
-| Dolphin built for the Cortex-A55 (`-march=armv8.2-a+fp16+rcpc+dotprod -mtune=cortex-a55`) | 20.33 fps (2 runs) | 20.39 fps (3 runs) | 20.20-20.47 | no |
-| Azahar built with `-mcpu=cortex-a55`, without frame pointers and libstdc++ assertions, with LTO | 49.7 fps (3 runs) | 50.0 fps (3 runs) | 43-55, the scene moves | no |
-| Holding `/dev/cpu_dma_latency` at 0 while melonDS runs | 60.47 fps (2 runs) | 60.10 fps (2 runs) | 60.07-60.70, capped at 60 | no |
-| Holding `/dev/cpu_dma_latency` at 0 while Dolphin runs | 20.44 fps (3 runs) | 20.54 fps (3 runs) | 20.40-20.67 | no |
+Measured on the device with the same game and scene for each pair of builds, runs alternated. A change is kept only if
+it beats the run-to-run spread. None of these beat it, so the builds and the launch layer are unchanged: Dolphin built
+for the Cortex-A55 (20.33 against 20.39 fps), Azahar built with `-mcpu=cortex-a55` and LTO (49.7 against 50.0 fps), and
+holding `/dev/cpu_dma_latency` at 0 while melonDS or Dolphin runs.
 
 - Dolphin's CMake appends `-march=armv8-a+crc` after the flags it is given, so `-mcpu=cortex-a55` alone only
   changes instruction scheduling. The ISA needs `-DFLAG_C_HAVE_ARCH_ARMV8=OFF -DFLAG_CXX_HAVE_ARCH_ARMV8=OFF`

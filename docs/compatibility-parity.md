@@ -119,21 +119,15 @@ changed. The device reports `PanVK-G52 MC1`, Mesa `27.0.0-devel (git-58f2c55854)
   `multiViewport`, `multiDrawIndirect`, `fillModeNonSolid`, `pipelineStatisticsQuery`, `vertexPipelineStoresAndAtomics`,
   `alphaToOne`, `VK_EXT_transform_feedback` and `VK_EXT/KHR_robustness2`, and removes nothing. Still missing:
   `descriptorIndexing`, `depthBounds`, `shaderFloat64`, `variableMultisampleRate`, `customBorderColors`.
-- **Correctness.** `tools/vk-gsxfb` (points expanded by a geometry shader, vertex-shader transform feedback with the
-  primitives-written query, geometry-shader strips captured as triangles, two geometry streams) passes on mali-panvk with
-  and without `PANVK_FLUSH_JOBS=1` and over 200 repeats; the system PanVK has none of the features. The memory-coherence
-  worry did not show up on Panfrost's kernel driver. D3D9 to D3D11 test programs through Sarek give the same CRC32 of the
-  read-back frame as the system PanVK. No GPU fault, job timeout or reset in `dmesg` in any run.
-- **Speed** (`d3dtest` programs through Sarek 1.14.1, average fps, system PanVK / mali-panvk): x64 D3D9 38.5 / 37.0, x64
-  D3D10 42.1 / 40.7, x64 D3D11 41.9, 41.1 / 40.3, 40.0, x86 D3D9 39.5 / 37.5, x86 D3D11 42.2 / 41.1: 2 to 4 % slower on
-  scenes that use none of its new features. One of 8 x64 D3D9 runs on mali-panvk stalled after device creation (user
-  space; did not return in 6 repeats; cause unknown). BALLxPIT's main menu: 12.6 fps on the system PanVK, 10.5 fps on
+- **Correctness.** `tools/vk-gsxfb` passes on mali-panvk with and without `PANVK_FLUSH_JOBS=1` and over 200 repeats; the
+  system PanVK has none of the features. D3D9 to D3D11 test programs through Sarek give the same CRC32 of the read-back
+  frame as the system PanVK. No GPU fault, job timeout or reset in `dmesg` in any run.
+- **Speed** (`d3dtest` programs through Sarek 1.14.1): 2 to 4 % slower than the system PanVK on scenes that use none of
+  its new features (x64 D3D9 38.5 against 37.0 fps). BALLxPIT's main menu: 12.6 fps on the system PanVK, 10.5 fps on
   mali-panvk.
-- **Memory.** DREDGE reaches its main menu on the system PanVK in under 4 minutes (5.6 fps, 2 of 2 runs) and is **killed by
-  the kernel for memory** at about 4 minutes of loading on mali-panvk (2 of 2 runs). At the same point of the load
-  mali-panvk had 794 against 683 MB of GPU memory allocated, and its runs logged `panfrost_gem_shrinker_scan` lines. A:
-  its grow-on-fault heaps (128 MB indirect/poly, 64 MB tessellation per device) and extra varyings memory push DREDGE past
-  what 3 GB holds.
+- **Memory.** DREDGE reaches its main menu on the system PanVK in under 4 minutes and is **killed by the kernel for
+  memory** at about 4 minutes of loading on mali-panvk (2 of 2 runs each). A: its grow-on-fault heaps (128 MB
+  indirect/poly, 64 MB tessellation per device) and extra varyings memory push DREDGE past what 3 GB holds.
 
 Result: it works on Panfrost's kernel driver and exposes the missing stages correctly, but it gains nothing for the games
 tested (neither needs them) and costs speed and memory, so it is not shipped.
