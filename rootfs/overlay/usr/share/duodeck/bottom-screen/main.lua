@@ -730,10 +730,15 @@ end
 
 function love.keypressed(key)
   local n = #pages.tabs
+  if S.page == DUODECK and dd.keyboard_open() then return dd.key(key, love.timer.getTime()) end
   if key == "escape" then love.event.quit() end
   if S.page == DUODECK and dd.key(key, love.timer.getTime()) then return end
   if key == "left" then set_page((S.page - 2) % n + 1) end
   if key == "right" then set_page(S.page % n + 1) end
+end
+
+function love.textinput(text)
+  if S.page == DUODECK then dd.textinput(text) end
 end
 
 function love.visible() dirty = true end

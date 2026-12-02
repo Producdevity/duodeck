@@ -3,6 +3,7 @@
 local sys = require("sys")
 local json = require("json")
 local settings = require("settings")
+local keyboard = require("keyboard")
 
 local D = {PAGE = 7}
 
@@ -16,7 +17,7 @@ local SLOP = 10
 local SETTLE = 20
 local WATTS_FILE = "power-watts"
 
-local due = {overview = 0, jobs = 0, active = 0}
+local due = {overview = 0, jobs = 0, active = 0, art = 0}
 local request
 local learn = {}
 local learn_saved = 0
@@ -110,6 +111,28 @@ local function poll_jobs(now)
   api.run(CLI .. "status", function(out) read_jobs(out, api.now()) end, LANE)
 end
 
+local function refresh_art(now)
+  due.art = now + OVERVIEW_GAP
+  api.run("duodeck-artwork --json status", function(out)
+    local data = out and json.decode(out)
+    if data and data.sources then
+      S.dd.art = data
+      dirty()
+    end
+  end, LANE)
+end
+
+local function save_field(key, text)
+  local name = "artwork-value"
+  if not love.filesystem.write(name, text) then return api.toast("Could not save") end
+  local path = love.filesystem.getSaveDirectory() .. "/" .. name
+  api.run("chmod 600 '" .. path .. "'; duodeck-artwork --json set " .. key .. " < '" .. path .. "'; rm -f '" .. path .. "'", function(out)
+    local r = out and json.decode(out)
+    api.toast(r and r.ok and (text == "" and "Cleared" or "Saved") or "Could not save")
+    refresh_art(api.now())
+  end, LANE)
+end
+
 local function load_power()
   local d = S.dd
   d.profiles = sys.power_profiles()
@@ -119,19 +142,27 @@ end
 function D.enter(now)
   S.dd.focus = nil
   load_power()
-  due.overview, due.jobs, due.active = 0, 0, now + ACTIVE_GAP
+  due.overview, due.jobs, due.active, due.art = 0, 0, now + ACTIVE_GAP, 0
   dirty()
 end
 
 function D.leave()
   local d = S.dd
+  keyboard.close()
   d.t, d.vel, d.focus = nil, 0, nil
   S.pressed = nil
 end
 
 function D.animating()
   local d = S.dd
-  return d.t ~= nil and d.t.moved or math.abs(d.vel) > 0
+  return keyboard.animating() or d.t ~= nil and d.t.moved or math.abs(d.vel) > 0
+end
+
+function D.keyboard_open() return keyboard.open end
+
+function D.textinput(text)
+  keyboard.textinput(text)
+  dirty()
 end
 
 local function save_learned(now)
@@ -184,6 +215,24 @@ local function act(id, now)
   elseif kind == "check" then
     api.sfx("activate")
     refresh_overview(now, true)
+  elseif kind == "fetch" then
+    api.sfx("activate")
+    d.fetching = true
+    api.run("duodeck-artwork --json fetch", function(out)
+      local r = out and json.decode(out)
+      api.toast(r and r.ok and "Fetching artwork in the background" or "Could not start the artwork job")
+      d.fetching = false
+      dirty()
+    end, LANE)
+  elseif kind == "field" then
+    for _, f in ipairs(settings.art_fields) do
+      if f.key == arg then
+        api.sfx("activate")
+        keyboard.start({title = f.name, secret = f.secret, hint = f.hint, on_done = function(text)
+          if text ~= "" then save_field(f.key, text) end
+        end})
+      end
+    end
   elseif not safe_id(arg) then
     return
   elseif kind == "update" then
@@ -270,6 +319,8 @@ function D.tick(now)
   if S.page == D.PAGE then
     if now >= due.overview and not api.busy(LANE) then refresh_overview(now) end
     if now >= due.jobs and (d.jobs_running or due.jobs == 0) and not api.busy(LANE) then poll_jobs(now) end
+    if now >= due.art and not api.busy(LANE) and not keyboard.open then refresh_art(now) end
+    if keyboard.tick(now) then dirty() end
     if d.jobs_running then
       for _, j in pairs(d.jobs) do
         if j.state == "running" and j.started then j.elapsed = math.max(0, os.time() - j.started) end
@@ -302,6 +353,10 @@ end
 
 function D.press(touch, x, y)
   local d = S.dd
+  if keyboard.open then
+    keyboard.press(touch, x, y)
+    return dirty()
+  end
   if d.t then return end
   d.focus, d.vel = nil, 0
   local t = hit(layout(), x, y)
@@ -312,6 +367,10 @@ end
 
 function D.move(touch, x, y)
   local d = S.dd
+  if keyboard.open then
+    keyboard.move(touch, x, y)
+    return dirty()
+  end
   local t = d.t
   if not t or t.touch ~= touch then return end
   if not t.moved and math.abs(y - t.y0) > SLOP then
@@ -329,6 +388,10 @@ end
 
 function D.release(touch)
   local d = S.dd
+  if keyboard.open then
+    if keyboard.release(touch) then api.sfx("activate") end
+    return dirty()
+  end
   local t = d.t
   if not t or t.touch ~= touch then return end
   d.t = nil
@@ -349,6 +412,11 @@ end
 
 function D.key(key, now)
   local d = S.dd
+  if keyboard.open then
+    keyboard.key(key)
+    dirty()
+    return true
+  end
   local dirs = {up = "up", down = "down", left = "left", right = "right"}
   local L = layout()
   if dirs[key] then

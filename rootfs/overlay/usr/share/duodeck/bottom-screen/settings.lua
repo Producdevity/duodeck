@@ -4,6 +4,7 @@
 -- layout(S) returns the rows in content coordinates (y from 0, the page's 416 px viewport scrolls over them) and the
 -- touch targets in tab order; main.lua and dd.lua use the same layout for drawing, touches and the D-pad.
 local ui = require("ui")
+local keyboard = require("keyboard")
 local lg = love.graphics
 local c = ui.color
 
@@ -117,7 +118,49 @@ local function emulators(S, L, y)
   return y
 end
 
-M.sections = {power, emulators}
+-- The settings file's fields: key for `duodeck-artwork set`, the field's name and whether its value is a secret.
+M.art_fields = {
+  {key = "SteamGridDBKey", name = "SteamGridDB API key", secret = true, has = "steamgriddbkey", hint = "Paste or type the key"},
+  {key = "ScreenScraperUser", name = "ScreenScraper user", has = "screenscraperuser", hint = "Your ScreenScraper login"},
+  {key = "ScreenScraperPass", name = "ScreenScraper password", secret = true, has = "screenscraperpass", hint = "Your ScreenScraper password"},
+}
+
+local function art_summary(a)
+  if not a then return "Reading the artwork settings..." end
+  local parts = {}
+  for _, s in ipairs({{"steamgriddb", "SteamGridDB"}, {"screenscraper", "ScreenScraper"}, {"steam", "Steam store"}}) do
+    local state = a.last and a.last[s[1]]
+    local word = a.sources[s[1]] and ((state == "rejected" or state == "quota" or state == "offline") and state or "on") or "off"
+    parts[#parts + 1] = s[2] .. " " .. word
+  end
+  return table.concat(parts, "  -  ") .. (a.games and a.games > 0 and ("  -  " .. a.games .. " games") or "")
+end
+
+local function artwork(S, L, y)
+  local d = S.dd
+  L.rows[#L.rows + 1] = {kind = "label", text = "ARTWORK FROM THE WEB", x = MARGIN, y = y}
+  y = y + 28
+  L.rows[#L.rows + 1] = {kind = "note", text = art_summary(d.art), x = MARGIN, y = y, w = W}
+  y = y + 24
+  for _, f in ipairs(M.art_fields) do
+    local row = {kind = "field", f = f, set = d.art and d.art.has and d.art.has[f.has], x = MARGIN, y = y, w = W, h = 60}
+    L.rows[#L.rows + 1] = row
+    L.targets[#L.targets + 1] = {id = "field:" .. f.key, x = row.x, y = y, w = W, h = 60, enabled = d.art ~= nil}
+    y = y + 68
+  end
+  local fetch = {id = "fetch", label = d.fetching and "Started" or "Fetch artwork now", x = MARGIN, y = y, w = W, h = 48, enabled = d.art ~= nil and not d.fetching}
+  L.rows[#L.rows + 1] = {kind = "button", b = fetch}
+  L.targets[#L.targets + 1] = fetch
+  y = y + 56
+  local note = "Keys and logins stay in this device's artwork.conf. Steam shows new artwork after its next start."
+  if d.art and d.art.needs_developer_id then
+    note = "ScreenScraper also needs a developer ID in artwork.conf before it is used. " .. note
+  end
+  L.rows[#L.rows + 1] = {kind = "note", text = note, x = MARGIN, y = y, w = W}
+  return y + 60
+end
+
+M.sections = {power, emulators, artwork}
 
 function M.layout(S)
   local L = {rows = {}, targets = {}}
@@ -192,6 +235,15 @@ local function draw_profile(S, r, y0)
   end
 end
 
+local function draw_field(S, r, y0)
+  local y = r.y - y0
+  local pressed = S.pressed == "field:" .. r.f.key
+  ui.shape(r.x, y, r.w, r.h, ui.radius, pressed and c.raised or c.card)
+  ui.text(r.f.name, r.x + 16, y + 10, 18, c.text, nil, nil, true)
+  ui.text(r.set and "Set" or "Not set", r.x + 16, y + 35, 14, r.set and c.green or c.dim)
+  ui.text("Change", r.x + r.w - 116, y + 20, 16, c.accent, "right", 100, true)
+end
+
 local function shift(b, dy)
   return {x = b.x, y = b.y - dy, w = b.w, h = b.h}
 end
@@ -252,6 +304,7 @@ end
 
 function M.draw(S)
   local d = S.dd
+  if keyboard.open then return keyboard.draw() end
   local L = M.layout(S)
   local y0 = d.scroll
   lg.setScissor(0, 0, 640, M.view_h)
@@ -275,6 +328,8 @@ function M.draw(S)
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_profile(S, r, y0) end
     elseif r.kind == "emulator" then
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_emulator(S, r, y0) end
+    elseif r.kind == "field" then
+      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_field(S, r, y0) end
     end
   end
   if d.focus then

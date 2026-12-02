@@ -5,7 +5,7 @@ local M = {}
 M.names = {
   "status", "status-discharging", "playing", "idle", "perf", "perf-stall", "perf-loading", "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "downloads",
   "downloads-empty", "controls", "controls-muted", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
-  "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error",
+  "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
 local function art()
@@ -80,11 +80,28 @@ local function dd_state(S, name)
     d.jobs.azahar = {state = "running", phase = "build", done = 41, total = 100, started = 0, elapsed = 13 * 60}
     d.jobs.gbads = {state = "failed", error = {message = "GBA DS 1.7 has no published sha256; refusing it"}}
   end
+  d.art = {
+    sources = {steamgriddb = false, screenscraper = false, steam = true}, last = {steam = "ok"}, games = 14,
+    has = {steamgriddbkey = false, screenscraperuser = false, screenscraperpass = false},
+  }
+  local keyboard = require("keyboard")
+  keyboard.close()
+  if name == "duodeck-artwork" or name:find("^duodeck%-keyboard") then
+    d.scroll = 1e6
+    d.art.sources.screenscraper, d.art.has.screenscraperuser, d.art.has.screenscraperpass = true, true, true
+  end
+  if name:find("^duodeck%-keyboard") then
+    local secret = name == "duodeck-keyboard-secret"
+    keyboard.start({title = secret and "ScreenScraper password" or "ScreenScraper user", secret = secret, hint = "Your ScreenScraper login",
+                    on_done = function() end})
+    keyboard.state.text = secret and "hunter22" or "retro_fan"
+    if secret then keyboard.state.symbols = true end
+  end
   if name == "duodeck-focus" then d.focus = "update:ppsspp"; d.scroll = 400 end
   if name == "duodeck-loading" then d.emu, d.profiles = nil, d.profiles end
   if name == "duodeck-error" then d.emu, d.emu_error = nil, "The emulator manager did not answer." end
   S.dd = d
-  if name == "duodeck-end" or name == "duodeck-job" or name == "duodeck-error" then
+  if name == "duodeck-end" or name == "duodeck-job" or name == "duodeck-error" or name == "duodeck-artwork" then
     d.scroll = math.min(d.scroll, require("settings").max_scroll(S))
   end
 end
