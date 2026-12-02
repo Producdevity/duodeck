@@ -1,0 +1,33 @@
+From 4f11cdbfb0a9ce009e464a516c35a7fbc5feadd9 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Wed, 2 Dec 2026 04:51:29 +0100
+Subject: [PATCH] rendervulkan: warm up the pipeline cache on idle CPU
+
+compileAllPipelines compiles every composite variant in a background thread that
+inherits gamescope's priority. On four Cortex-A55 cores PanVK keeps one core
+busy for minutes with a partly filled cache, competing with Steam's start-up and
+the first game seconds. Variants are compiled on first use anyway, so the
+warm-up only has to fill the cache. It now runs at SCHED_IDLE.
+
+Origin: SteamOSXX 8635725 (XxJSONDeruloxX).
+---
+ src/rendervulkan.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 049b4f1..e39926d 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -1224,6 +1224,9 @@ VkPipeline CVulkanDevice::compilePipeline(uint32_t layerCount, uint32_t ycbcrMas
+ void CVulkanDevice::compileAllPipelines(std::stop_token st)
+ {
+ 	pthread_setname_np( pthread_self(), "gamescope-shdr" );
++	// Every variant is also compiled on first use; this warm-up only fills the cache, so it runs on idle CPU.
++	sched_param param = {};
++	pthread_setschedparam( pthread_self(), SCHED_IDLE, &param );
+ 
+ 	std::array<PipelineInfo_t, SHADER_TYPE_COUNT> pipelineInfos;
+ #define SHADER(type, layer_count, max_ycbcr, blur_layers) pipelineInfos[SHADER_TYPE_##type] = {SHADER_TYPE_##type, layer_count, max_ycbcr, blur_layers}
+-- 
+2.54.0 (Apple Git-157)
+

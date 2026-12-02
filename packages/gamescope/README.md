@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with fourteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+Arch's gamescope 3.17.0 with sixteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
 the next two drive its second screen.
 
 | Patch | Why |
@@ -20,6 +20,7 @@ the next two drive its second screen.
 | `0013` draws Night mode with the display's gamma table | gamescope 3.17 tints only in its composite pass, so a game or Steam's UI shown straight on a plane stayed untinted, and turning the colour pass on for the tint took Quick Access over a game from 29 to 20 fps. While colour management is off, the tint goes into the main panel's CRTC `GAMMA_LUT`. A test-only commit checks each new table first, because a property the kernel rejects on a real flip would make gamescope exit. The second panel is not tinted. |
 | `0014` holds a touch click until the game has drawn the pointer move | In a click mode gamescope moved the pointer to the touch and pressed the button at once. Unity menus, such as DREDGE's title menu, act only on the item hovered in an earlier frame, so a tap did nothing. The press now waits until the focused window has committed `touch_click_frames` frames (default 4; frames already queued at the move count too) after the move, and the release as many after the press. A window that draws nothing gets the press after 300 ms, any window after 2 s. See [Touch](#touch). |
 | `0015` gives a game's Xwayland a second monitor | A dual-screen program (BioShock, for one) looks for its second screen as a second display of its X server. Under one Xwayland, SDL saw a single display and the program never opened a second window. While `GAMESCOPE_SECOND_MONITOR` (width, height) is set on a game server's root window, that server gets a second headless output to the right of the main one, so RandR and SDL report two displays, and a window the program puts there is shown on `--secondary-output`. See [Second monitor](#second-monitor). |
+| `0016` warms up the pipeline cache on idle CPU | gamescope compiles every composite variant ahead of use in a background thread at its own priority. On four Cortex-A55 cores that kept one core busy for minutes, competing with Steam's start-up. The thread now runs at `SCHED_IDLE`; variants are still compiled on first use. From SteamOSXX (`8635725`). |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
