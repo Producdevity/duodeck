@@ -1430,8 +1430,35 @@ def toml_set(text, section, key, value):
     return "\n".join(lines)
 
 
+def migrate_eden():
+    """Eden made its settings with player 1 on the keyboard before DuoDeck had a gamepad mapping for it. If player 1
+    is still on Eden's keyboard default, DuoDeck's gamepad mapping replaces it once; a mapping the user made stays."""
+    path = os.path.join(HOME, ".config/eden/qt-config.ini")
+    stamp = os.path.join(HOME, ".config/eden/.duodeck-gamepad")
+    template = os.path.join(TEMPLATES, "eden/.config/eden/qt-config.ini")
+    if os.path.exists(stamp) or not os.path.isfile(path) or not os.path.isfile(template):
+        return
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if re.search(r'^player_0_button_a="engine:keyboard,code:67,toggle:0"$', text, re.M):
+        with open(template, encoding="utf-8") as f:
+            ours = dict(line.rstrip("\n").split("=", 1) for line in f if line.startswith("player_0_"))
+        new = text
+        for key, value in ours.items():
+            new = re.sub(r"^%s=.*$" % re.escape(key), lambda m, line="%s=%s" % (key, value): line, new, flags=re.M)
+        if new != text:
+            shutil.copy2(path, path + ".bak")
+            with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
+                f.write(new)
+            os.replace(path + ".duodeck-tmp", path)
+    open(stamp, "w").close()
+
+
 def migrate(emu):
     """One-time changes to a user's existing settings that DuoDeck's own settings have moved past."""
+    if emu == "eden":
+        migrate_eden()
+        return
     if emu != "melonds":
         return
     # melonDS 1.1 switched itself to its CPU renderer for good when it could not get an OpenGL context, and
