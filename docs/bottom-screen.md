@@ -147,20 +147,14 @@ How it works:
 Off the page the bottom screen is a touchscreen for the app as before.
 
 Latency, with a finger written into the panel's event node at 125 Hz (the GT911's report rate): touch to the Deck report
-Steam reads (hidraw) 2.2 ms median, 6.1-9.3 ms p95, 122-123 reports per s; touch to the dot drawn 8.4-10 ms median, 16-29
-ms p95, 50-60 frames drawn per s while moving. The app wakes once per frame of the panel while a finger is down and is idle
-again when it lifts.
+Steam reads (hidraw) 2.2 ms median, 6.1-9.3 ms p95; touch to the dot drawn 8.4-10 ms median, 16-29 ms p95. The app wakes
+once per frame of the panel while a finger is down and is idle again when it lifts.
 
 What a pad does is up to Steam Input, as on a Deck. In Steam's own screens (`basicui_neptune.vdf`) the left pad is a d-pad
 that moves the focus when clicked, and the right pad is bound to scrolling, not to the mouse. In the Store and other web
 views the layout makes the right pad the mouse and its click the left button. In games the per-game layout applies.
 
-Checked with touches written into the panel's event node: opening the tab adds `DuoDeck Touchpads` as the composite
-device's fifth source and leaving it removes the source and leaves no helper behind; the Deck report carries the two pads
-independently over the full range (the left square's top left corner gives X -32767, Y +32767); a tap gives the click bit
-with force 32767 for about 60 ms, and a tap on the left pad's lower edge on Steam's home moved the focus down a row. Not
-confirmed: the right pad moving a mouse pointer (neither X display got pointer motion in the Store, though screenshots
-leave out the cursor); a game whose layout uses the right pad as a mouse is the test.
+Not confirmed: the right pad moving a mouse pointer. A game whose layout uses the right pad as a mouse is the test.
 
 ## Look
 
@@ -197,8 +191,7 @@ Balatro's main menu runs at 35.57 fps without the app and 35.50 with it (p95 fra
 - Memory: RSS 82-83 MB, PSS 59-61 MB once a sound has played (12-13 MB RSS of that is OpenAL and PipeWire's client
   libraries, loaded on the first sound). An empty LÖVE window on this device is 74 MB RSS, 37 MB PSS.
 - While a finger moves on a trackpad, Balatro loses about 2.3 fps (7 %): the app's frames take about 35 % of the GPU's
-  fragment time next to the game's (34.7-35.0 fps with the Status page, 32.3-32.8 with a finger moving; p95 frame time
-  31.7-33.4 ms against 39.2-39.4 ms). With the page open and no finger there is no difference.
+  fragment time next to the game's. With the page open and no finger there is no difference.
 
 The app draws only when something on the shown page changed and sleeps 50 ms between polls. While a finger holds a button,
 drags a slider or rests on a trackpad it wakes once per frame of the panel (60 Hz) instead. On the Trackpads page while a
