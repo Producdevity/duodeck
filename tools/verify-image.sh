@@ -97,6 +97,8 @@ check "repart: home" grep -q 'Label=duodeck-home' $r/etc/repart.d/60-home.conf
 check "fstab: /home" grep -q '^PARTLABEL=duodeck-home /home ext4' $r/etc/fstab
 check "steam's home on /home" grep -q '/home/steam' $r/usr/lib/tmpfiles.d/duodeck-home.conf
 check "polkit: steam may use NetworkManager" test -f $r/etc/polkit-1/rules.d/50-duodeck-networkmanager.rules
+check "Steam's time zone setting" test -x $r/usr/bin/steamos-polkit-helpers/steamos-set-timezone
+check "polkit: steam may set the time zone" grep -q timedate1.set-timezone $r/etc/polkit-1/rules.d/50-duodeck-session.rules
 check "first-start screen" test -f $r/usr/share/duodeck/setup/main.lua
 check "LÖVE" test -x $r/usr/bin/love
 check "Steam installer" test -x $r/usr/local/bin/duodeck-steam-install

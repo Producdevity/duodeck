@@ -7,3 +7,9 @@ polkit.addRule(function(action, subject) {
     return polkit.Result.YES;
   }
 });
+
+// Steam's Settings > System > Time Zone runs steamos-set-timezone as the steam user.
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.timedate1.set-timezone" && subject.user == "steam" && subject.local && subject.active)
+    return polkit.Result.YES;
+});
