@@ -522,6 +522,42 @@ def main():
     os.unlink(bios + "/My firmware.ZIP")
     sh("python3", "-I", "-c", eden_home, user="steam")
     check(os.listdir(bios + "/firmware") == [], "a zip that holds anything else is not unpacked")
+    os.unlink(bios + "/other.zip")
+    with zipfile.ZipFile(bios + "/bad.zip", "w") as z:
+        z.writestr("a.nca", b"a" * 100)
+        z.writestr("b.nca", b"b" * 100)
+    raw = open(bios + "/bad.zip", "rb").read().replace(b"b" * 100, b"X" + b"b" * 99)
+    open(bios + "/bad.zip", "wb").write(raw)
+    with zipfile.ZipFile(bios + "/locked.zip", "w") as z:
+        z.writestr("c.nca", b"c" * 100)
+    locked = bytearray(open(bios + "/locked.zip", "rb").read())
+    for sig, at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        locked[locked.index(sig) + at] |= 1
+    open(bios + "/locked.zip", "wb").write(bytes(locked))
+    open(bios + "/cut.zip", "wb").write(raw[:60])
+    sh("chown", "-R", "steam:steam", HOME)
+    rc, out = sh("python3", "-I", "-c", eden_home, user="steam")
+    check(out.count("cannot unpack") == 3 and os.listdir(bios + "/firmware") == [] and
+          not os.path.exists(bios + "/firmware.unpacking"),
+          "a damaged, locked or cut zip leaves no files behind and does not stop Eden")
+    for name in ("bad", "locked", "cut"):
+        os.unlink(bios + "/%s.zip" % name)
+    with zipfile.ZipFile(bios + "/good.zip", "w") as z:
+        z.writestr("a.nca", b"a" * 100)
+    sh("chown", "-R", "steam:steam", HOME)
+    sh("python3", "-I", "-c", eden_home, user="steam")
+    check(os.listdir(bios + "/firmware") == ["a.nca"], "a good zip is unpacked after a failed one")
+    os.unlink(bios + "/firmware/a.nca")
+    os.unlink(bios + "/good.zip")
+    os.unlink(data + "/keys")
+    os.makedirs(data + "/keys")
+    open(data + "/keys/prod.keys", "w").close()
+    sh("chown", "-R", "steam:steam", HOME)
+    rc, out = sh("python3", "-I", "-c", eden_home, user="steam")
+    check("holds Eden's own files" in out and not os.path.islink(data + "/keys"),
+          "Eden's own keys folder is kept, with a line saying so")
+    os.unlink(data + "/keys/prod.keys")
+    sh("python3", "-I", "-c", eden_home, user="steam")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/switch/Game.nsp", user="steam")
     check("/app/AppRun -f -g " in out, "a Switch game starts in Eden, fullscreen")
     lib, app = "/tmp/system-lib", "/tmp/app"

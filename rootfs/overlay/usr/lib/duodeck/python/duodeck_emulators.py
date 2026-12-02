@@ -1595,14 +1595,18 @@ def drastic_home(exe, game=None):
 
 
 def unpack_firmware():
-    """With no .nca in firmware/, a .zip of only .nca files beside the keys is unpacked into it; the zip stays."""
+    """With no .nca in firmware/, a .zip of only .nca files beside the keys is unpacked into it; the zip stays. The
+    files are unpacked beside firmware/ and moved in at the end, so a failed unpack leaves nothing behind."""
     folder = os.path.join(SWITCH_BIOS, "firmware")
     if any(f.lower().endswith(".nca") for f in os.listdir(folder)):
         return
+    tmp = folder + ".unpacking"
+    shutil.rmtree(tmp, ignore_errors=True)
     for name in sorted(os.listdir(SWITCH_BIOS)):
         path = os.path.join(SWITCH_BIOS, name)
         if not name.lower().endswith(".zip") or not os.path.isfile(path):
             continue
+        moved = []
         try:
             with zipfile.ZipFile(path) as z:
                 files = [i for i in z.infolist() if not i.is_dir()]
@@ -1611,17 +1615,20 @@ def unpack_firmware():
                 if free_bytes(folder) < sum(i.file_size for i in files) + RESERVE:
                     print("duodeck-emu: not enough space to unpack %s" % name, file=sys.stderr)
                     return
+                os.makedirs(tmp)
                 for i in files:
-                    target = os.path.join(folder, os.path.basename(i.filename))
-                    with z.open(i) as src, open(target + ".part", "wb") as dst:
+                    with z.open(i) as src, open(os.path.join(tmp, os.path.basename(i.filename)), "wb") as dst:
                         shutil.copyfileobj(src, dst)
-                    os.rename(target + ".part", target)
+            for f in os.listdir(tmp):
+                os.rename(os.path.join(tmp, f), os.path.join(folder, f))
+                moved.append(f)
             return
-        except (OSError, zipfile.BadZipFile) as e:
+        except Exception as e:
             print("duodeck-emu: cannot unpack %s: %s" % (name, e), file=sys.stderr)
-            for f in os.listdir(folder):
-                if f.endswith(".part"):
-                    os.unlink(os.path.join(folder, f))
+            for f in moved:
+                os.unlink(os.path.join(folder, f))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def eden_home():
@@ -1635,6 +1642,9 @@ def eden_home():
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if os.path.isdir(path) and not os.path.islink(path) and not os.listdir(path):
             os.rmdir(path)
+        if os.path.lexists(path) and not os.path.islink(path):
+            print("duodeck-emu: %s holds Eden's own files; leaving it, so %s is not used there" % (path, target),
+                  file=sys.stderr)
         link(target, path)
 
 
