@@ -71,7 +71,7 @@ written a minute after boot, shows why.
 - [SteamOSXX](https://github.com/xXJSONDeruloXx/SteamOSXX) (now MicroDeck) by
   [xXJSONDeruloXx](https://github.com/xXJSONDeruloXx) (GPL-3.0) showed that Valve's arm64 Steam client runs on a cheap
   handheld, and DuoDeck started from it. The Steam session and installer, the SteamOS helper stubs and the Wi-Fi
-  reconnect retry come from there. Each file taken from it names its origin in its header.
+  reconnect retry come from there, and so does the composite benchmark (`tools/vkcompbench.c`). Each file taken from it names its origin in its header.
 - [DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0): Steam's UI scaling (`duodeck-steam-ui-scale`).
 - [ROCKNIX](https://github.com/ROCKNIX/distribution): the kernel configuration and patches, device tree, panel driver
   and bootloader.
