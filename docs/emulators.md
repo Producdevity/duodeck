@@ -54,6 +54,51 @@ A `.zip` of the firmware's `.nca` files, with any name, can lie in `~/Emulation/
   the system's colour. Custom artwork set in Steam is kept.
 - Removing a game file removes its entry at the next Steam start.
 
+## Artwork from the web
+
+Beyond libretro's covers, the artwork job looks for pictures made for Steam's own library, per game and per type:
+portrait capsule, wide capsule, hero (page header), logo and icon. For each type the first source that has a picture
+of the right shape wins, in this order:
+
+1. [SteamGridDB](https://www.steamgriddb.com) (needs your API key)
+2. [ScreenScraper](https://www.screenscraper.fr) (needs your login and a developer ID, see below)
+3. Steam's own store, for games that are also sold there (no key; only an exact title match counts, and systems libretro
+   has a database for skip it, since a retro game's name is often a modern game's too)
+4. libretro's covers, then the artwork made on the device (as before)
+
+A type no source has stays as it was, so a game can get a SteamGridDB capsule and a generated hero.
+
+**Settings** are plain text in `~/.config/duodeck/artwork.conf` of the Steam user, mode 600, created with comments on
+first use (`duodeck-artwork path`). One `Key=value` per line:
+
+| Key | Value |
+| --- | --- |
+| `SteamGridDBKey` | API key from steamgriddb.com, Preferences, API |
+| `ScreenScraperUser`, `ScreenScraperPass` | your own screenscraper.fr login |
+| `ScreenScraperDevId`, `ScreenScraperDevPass` | developer ID of the software; DuoDeck has none of its own, so ScreenScraper stays off until you ask ScreenScraper for one |
+| `SteamStore` | `on` (default) or `off` |
+
+The same keys can be set on the bottom screen, DuoDeck page, "Artwork from the web": tap a field, type on the touch
+keyboard (or a keyboard plugged in), Save. The page shows which sources are on and never shows a value.
+
+**Never fetched twice.** Downloads are kept in `~/.cache/duodeck/artwork/<source>/`. A game a source does not know is
+remembered for 14 days. Each service gets one request at a time with a pause between them (0.4 to 1.2 s). A rejected
+login or an exhausted ScreenScraper quota stops that source for the rest of the run, as does being offline; none of it
+stops the others, and with no settings and no network the job behaves as before. Login values are only ever sent to
+the service they belong to.
+
+**Commands**
+
+```
+duodeck-artwork status [--json]   sources on, games with scraped artwork (never the values)
+duodeck-artwork set KEY           one setting, the value read from standard input; empty clears it
+duodeck-artwork fetch             run the artwork job now, in the background
+duodeck-artwork clear [--misses]  forget the downloads, or only the games no source knew
+duodeck-artwork path              the settings file
+```
+
+Steam shows new artwork from its next start. The job's log is `~/.local/share/duodeck/ports-sync-art.log`.
+
 ## Dual screen
 
 Nintendo DS games open with the top screen on the main display and the touch screen on the bottom display; touches
@@ -231,6 +276,8 @@ launch layer are unchanged.
 - [ROCKNIX packages](https://github.com/ROCKNIX/packages): the DraStic copy DuoDeck installs, pinned by checksum.
 - [GBA DS](https://github.com/kyannon/gba-ds) (GPL-3.0): the two-screen Game Boy Advance emulator, and the
   example of starting only the games it supports in it and the rest in RetroArch (its `banana-play.sh`).
+- [SteamGridDB](https://www.steamgriddb.com), [ScreenScraper](https://www.screenscraper.fr) and Steam's store: the
+  artwork described under "Artwork from the web", fetched with the user's own keys and logins.
 - [libretro-thumbnails](https://github.com/libretro-thumbnails) and
   [libretro-database](https://github.com/libretro/libretro-database): game covers and the names and checksums used
   to find them.

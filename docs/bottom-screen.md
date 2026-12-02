@@ -109,6 +109,16 @@ again when you come back, so you can leave the page, also for a source build tha
 message and refreshes the overview; a failed one shows its error on the card. RetroArch and DraStic come with DuoDeck and
 update with it, so their cards only show the version.
 
+### Artwork from the web
+
+Three fields (SteamGridDB API key, ScreenScraper user and password) show `Set` or `Not set` from
+`duodeck-artwork --json status`, which the page reads on entering and every 30 s; the values are never shown on the page.
+Tapping one opens a full-page touch keyboard (letters, shift, a symbols layer, Delete with repeat, Clear, Save, Cancel;
+secrets are dots with a Show button). A key acts when the finger lifts on it. A plugged-in keyboard types into the same
+line, Return saves and Escape cancels. Save writes the value through `duodeck-artwork set <Key>`, which reads it from a
+file in the app's save directory (mode 600, removed at once) so it is never in a command line. `Fetch artwork now` runs
+`duodeck-artwork fetch`. docs/emulators.md, "Artwork from the web".
+
 ## Trackpads
 
 The page draws two square pads. While it is shown, a finger that lands on the left half of the screen (above the tab strip)
