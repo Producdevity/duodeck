@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the patched mesa package for Arch Linux ARM in Docker on an arm64 host (output in out/packages/; the base rootfs is cached in cache/alarm.tar.gz).
+# Builds the patched mesa and vulkan-panfrost packages for Arch Linux ARM in Docker on an arm64 host (output in out/packages/; the base rootfs is cached in cache/alarm.tar.gz).
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,5 +35,5 @@ docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$root/out/packa
   install -d -o builder /home/builder/pkg
   install -o builder -m 644 /recipe/PKGBUILD /recipe/*.patch /home/builder/pkg/
   su builder -c "cd ~/pkg && MAKEFLAGS=-j$(nproc) makepkg --syncdeps --noconfirm --skippgpcheck"
-  cp /home/builder/pkg/mesa-1:*.pkg.tar.* /out/
+  cp /home/builder/pkg/mesa-1:*.pkg.tar.* /home/builder/pkg/vulkan-panfrost-1:*.pkg.tar.* /out/
 '

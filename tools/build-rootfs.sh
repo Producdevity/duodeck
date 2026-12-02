@@ -15,6 +15,12 @@ for name in gamescope gtk2 mangohud mesa duodeck-mesa-nollvm inputplumber duodec
   file=out/packages/$name-$version-aarch64.pkg.tar.xz
   [ -f "$file" ] || { echo "run packages/$name/build.sh first ($file is missing)"; exit 1; }
   cp "$file" "$packages/"
+  # mesa's recipe also builds PanVK, which ships as its own package
+  if [ "$name" = mesa ]; then
+    file=out/packages/vulkan-panfrost-$version-aarch64.pkg.tar.xz
+    [ -f "$file" ] || { echo "run packages/mesa/build.sh first ($file is missing)"; exit 1; }
+    cp "$file" "$packages/"
+  fi
 done
 [ -f out/fex-rootfs/fex-mesa.sqfs ] || { echo "run tools/build-fex-rootfs.sh first"; exit 1; }
 for arch in x64 x32 arm64ec; do

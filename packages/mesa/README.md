@@ -1,6 +1,7 @@
 # Mesa for the RG DS
 
-Arch Linux ARM's mesa 26.3.1-3, same source and options, with these changes:
+Arch Linux ARM's mesa 26.3.1-3, same source and options, with these changes. `build.sh` keeps two of the packages it
+builds: `mesa` and `vulkan-panfrost` (PanVK).
 
 | Change | Why |
 | --- | --- |

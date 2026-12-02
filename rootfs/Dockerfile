@@ -30,7 +30,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
       labwc waybar squeekboard foot fuzzel pcmanfm-qt wlr-randr grim \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /boot/* /var/cache/pacman/pkg/*
 # Our own builds: gamescope patched for PanVK on this GPU, gtk2, which Steam needs, MangoHud for Steam's
-# performance overlay, Mesa with Panfrost's buffer fix and without software rasterisers (packages/mesa), Mesa without
+# performance overlay, Mesa and PanVK with DuoDeck's fixes and without software rasterisers (packages/mesa), Mesa without
 # LLVM for PortMaster ports (docs/portmaster.md), InputPlumber with the bottom screen's trackpads
 # (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), DraStic (DS)
 # with its two-screen hook, melonDS (DS) with DuoDeck's patches, and the PlayStation and Sega libretro cores from
@@ -38,7 +38,7 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
 # A repository update must not replace any of these builds.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
- && sed -i '/^\[options\]/a IgnorePkg = gamescope gtk2 mangohud mesa duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar melonds drastic libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx' /etc/pacman.conf \
+ && sed -i '/^\[options\]/a IgnorePkg = gamescope gtk2 mangohud mesa vulkan-panfrost duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar melonds drastic libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx' /etc/pacman.conf \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /tmp/packages /var/cache/pacman/pkg/*
 # The tarball ships accounts with well-known passwords. Login is by SSH key only.
 RUN userdel -r alarm && usermod -p '!' root
