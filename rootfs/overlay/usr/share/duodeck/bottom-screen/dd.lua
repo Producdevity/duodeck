@@ -230,7 +230,7 @@ local function act(id, now)
       local r = out and json.decode(out)
       d.busy[arg] = nil
       api.toast(r and r.ok and ((e.name or arg) .. " follows the " .. to .. " channel") or "Could not change the channel")
-      refresh_overview(api.now(), true)
+      refresh_overview(api.now())
     end, LANE)
   elseif kind == "auto" then
     local e = emulator(arg)
