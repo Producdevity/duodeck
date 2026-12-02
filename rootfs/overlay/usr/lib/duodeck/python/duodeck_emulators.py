@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tarfile
@@ -1247,9 +1248,10 @@ def game_key(path):
 def game_emulator(game):
     """The emulator a game starts in. An emulator the user picked for the game comes first, then one picked for its
     system. A DS game with a Game Boy Advance game beside it under the same name (for the DS's Slot-2) starts in
-    the system's "slot2" emulator (melonDS), and a file type can have an emulator of its own (DSiWare, .dsi, in
-    melonDS). A system can name a two-screen emulator for the games that emulator has
-    a second screen for (GBA DS for some Game Boy Advance games); the others use the system's emulator."""
+    the system's "slot2" emulator (melonDS), a DS game that reads an SD card in the system's "dldi_emulator"
+    (melonDS, which gives it one), and a file type can have an emulator of its own (DSiWare, .dsi, in melonDS).
+    A system can name a two-screen emulator for the games that emulator has a second screen for (GBA DS for some
+    Game Boy Advance games); the others use the system's emulator."""
     system = game["system"]
     spec = systems()[system]
     conf = settings()
@@ -1262,10 +1264,25 @@ def game_emulator(game):
     slot2 = spec.get("slot2")
     if slot2 and current_build(slot2) and os.path.isfile(os.path.splitext(game["path"])[0] + ".gba"):
         return slot2
+    sd = spec.get("dldi_emulator")
+    if sd and current_build(sd) and wants_sd_card(game["path"]):
+        return sd
     dual = spec.get("two_screens")
     if dual and current_build(dual) and supports(dual, game["path"]):
         return dual
     return spec["emulator"]
+
+
+def wants_sd_card(path):
+    """A DS game with DLDI's driver stub in its ARM9 code reads its files from an SD card."""
+    try:
+        with open(path, "rb") as f:
+            header = f.read(0x30)
+            offset, size = struct.unpack_from("<I", header, 0x20)[0], struct.unpack_from("<I", header, 0x2C)[0]
+            f.seek(offset)
+            return b"\xed\xa5\x8d\xbf Chishm\x00" in f.read(min(size, 8 << 20))
+    except (OSError, struct.error):
+        return False
 
 
 def system_emulators(system):

@@ -126,7 +126,8 @@ title marks it as the second screen: `[w2] ...` (melonDS's second window) or a t
   instead (`default` goes back), and `config system_emulator.nds melonds` all of them; for example for homebrew that
   DraStic stops on. DSiWare (`.dsi`) and `.7z` files always start in melonDS.
 - Nintendo DS homebrew that reads its own files (NitroFS or the SD card) gets a virtual SD card from melonDS with the
-  game on it (`dldi.bin` in `~/.config/melonDS`). Commercial games never see it.
+  game on it (`dldi.bin` in `~/.config/melonDS`). Commercial games never see it. A game with DLDI's driver stub in
+  its ARM9 code starts in melonDS on its own; DraStic has no SD card for it.
 - A Game Boy Advance game in the DS's second slot: put the `.gba` next to the `.nds` with the same name
   (`Game.nds` and `Game.gba`). That DS game then starts in melonDS with it inserted, for the DS games that use one.
 - [GBA DS](https://github.com/kyannon/gba-ds) plays Game Boy Advance games with the game on the top screen and, for

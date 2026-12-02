@@ -268,7 +268,7 @@
           "db": "no-intro", "emulator": "retroarch", "core": "mgba", "ext": [".gba", ".zip", ".7z"], "color": "#3b2a7a",
           "two_screens": "gbads"},
   "nds": {"name": "Nintendo DS", "full": "Nintendo DS", "libretro": "Nintendo - Nintendo DS", "db": "no-intro",
-          "emulator": "drastic", "also": ["melonds"], "slot2": "melonds", "ext_emulator": {".dsi": "melonds", ".7z": "melonds"},
+          "emulator": "drastic", "also": ["melonds"], "slot2": "melonds", "dldi_emulator": "melonds", "ext_emulator": {".dsi": "melonds", ".7z": "melonds"},
           "ext": [".nds", ".dsi", ".zip", ".7z"], "color": "#7a1d2b",
           "bios": "Not needed: DraStic and melonDS boot games directly. DS BIOS and firmware files (nds_bios_arm7.bin, nds_bios_arm9.bin, nds_firmware.bin) are optional."},
   "n3ds": {"name": "Nintendo 3DS", "full": "Nintendo 3DS", "libretro": "Nintendo - Nintendo 3DS", "db": "no-intro",
