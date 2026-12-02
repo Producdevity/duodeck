@@ -1506,11 +1506,33 @@ def migrate_eden_display():
     open(stamp, "w").close()
 
 
+def migrate_drastic():
+    """DuoDeck's settings had DraStic's threaded 3D on. It shows each frame's 3D a frame late, so a game that draws 3D
+    on both screens (it swaps the screens every frame) shows them the wrong way round. Turned off once; a user who
+    turns it back on keeps it."""
+    path = os.path.join(DRASTIC_HOME, "config/drastic.cfg")
+    stamp = os.path.join(DRASTIC_HOME, "config/.duodeck-threaded-3d-off")
+    if os.path.exists(stamp) or not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    new = re.sub(r"^threaded_3d = 1$", "threaded_3d = 0", text, flags=re.M)
+    if new != text:
+        shutil.copy2(path, path + ".bak")
+        with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
+            f.write(new)
+        os.replace(path + ".duodeck-tmp", path)
+    open(stamp, "w").close()
+
+
 def migrate(emu):
     """One-time changes to a user's existing settings that DuoDeck's own settings have moved past."""
     if emu == "eden":
         migrate_eden()
         migrate_eden_display()
+        return
+    if emu == "drastic":
+        migrate_drastic()
         return
     if emu != "melonds":
         return

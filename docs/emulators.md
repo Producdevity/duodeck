@@ -117,6 +117,9 @@ DraStic draws both DS screens into one window. DuoDeck starts it with `duodeck-d
 which leaves the top screen in that window and shows the bottom screen in a second one, `[w2] DraStic`; touches on
 it move DraStic's stylus. DraStic's own menu (L3) stays on the main display and takes the controller only. The same
 library keeps DraStic's sound and frames even when a game falls behind, and stops its 3D threads from stalling.
+DraStic's threaded 3D (`threaded_3d` in `~/.config/drastic/config/drastic.cfg`) is off: it shows each frame's 3D a
+frame late, so a game that draws 3D on both screens, swapping them every frame, shows them the wrong way round. It
+is about 4% faster in such a game.
 
 An emulator shows its second screen in a window of its own. Gamescope puts a window on the bottom display when its
 title marks it as the second screen: `[w2] ...` (melonDS's second window) or a title with "secondary", "sub",
