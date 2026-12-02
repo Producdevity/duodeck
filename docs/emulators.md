@@ -62,13 +62,17 @@ of the right shape wins, in this order:
 
 1. [SteamGridDB](https://www.steamgriddb.com) (needs your API key)
 2. [ScreenScraper](https://www.screenscraper.fr) (needs your login and a developer ID, see below)
-3. Steam's own store, for games that are also sold there (no key; only an exact title match counts, and systems libretro
-   has a database for skip it, since a retro game's name is often a modern game's too)
-4. libretro's covers, then the artwork made on the device (as before)
+3. Steam's own store, for ports and other games that are also sold there (no key). It is not asked for ROM-based
+   systems, and it takes a game only when exactly one store app has the same title and the store lists it as a game. If a
+   port gets the wrong game or none, `SteamAppId.<title>=<id>` in the settings names the store app to use.
 
-A type no source has stays as it was, so a game can get a SteamGridDB capsule and a generated hero.
+Only an equal title matches in every source: "Street Fighter II" is not "Street Fighter III", and an edition or disc tag
+in a title makes it a different game. Two games of one name at a source are no match.
 
-**Settings** are plain text in `~/.config/duodeck/artwork.conf` of the Steam user, mode 600, created with comments on
+Any type no scraped source has is filled by libretro's covers and the artwork made on the device, as before. Game titles go
+to the three services, and ROM file names go to ScreenScraper.
+
+**Settings** are plain text in `~/.config/duodeck/artwork.conf` of the Steam user, created private with comments on
 first use (`duodeck-artwork path`). One `Key=value` per line:
 
 | Key | Value |
@@ -77,15 +81,20 @@ first use (`duodeck-artwork path`). One `Key=value` per line:
 | `ScreenScraperUser`, `ScreenScraperPass` | your own screenscraper.fr login |
 | `ScreenScraperDevId`, `ScreenScraperDevPass` | developer ID of the software; DuoDeck has none of its own, so ScreenScraper stays off until you ask ScreenScraper for one |
 | `SteamStore` | `on` (default) or `off` |
+| `SteamAppId.<title>` | a Steam app id to use for that title instead of searching the store |
 
-The same keys can be set on the bottom screen, DuoDeck page, "Artwork from the web": tap a field, type on the touch
-keyboard (or a keyboard plugged in), Save. The page shows which sources are on and never shows a value.
+The same keys can be set on the bottom screen, DuoDeck page, "Artwork from the web". The page shows which sources are
+on and never shows a value; saving an empty field clears the setting.
 
 **Never fetched twice.** Downloads are kept in `~/.cache/duodeck/artwork/<source>/`. A game a source does not know is
-remembered for 14 days. Each service gets one request at a time with a pause between them (0.4 to 1.2 s). A rejected
-login or an exhausted ScreenScraper quota stops that source for the rest of the run, as does being offline; none of it
-stops the others, and with no settings and no network the job behaves as before. Login values are only ever sent to
-the service they belong to.
+remembered for 14 days, and a game a source knows only in part is asked again after the same time. A rejected login, an
+exhausted ScreenScraper quota or a service that fails three times in a row stops that source for the rest of the run;
+none of it stops the others. With no settings and no network the job behaves as before, except that the Steam store is on
+by default; `SteamStore=off` turns it off. Login values are only sent to the service they belong to, and only on its API
+calls, never with a picture download.
+
+**Your own artwork is kept.** Steam keeps custom artwork under the same file names. The job records what it wrote and
+leaves a file alone when it no longer matches.
 
 **Commands**
 
