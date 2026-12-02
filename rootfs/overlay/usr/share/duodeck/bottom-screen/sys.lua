@@ -347,8 +347,8 @@ function M.power_profiles()
   local out = {}
   for line in (read(PROFILES) or ""):gmatch("[^\n]+") do
     if line:sub(1, 1) ~= "#" then
-      local id, name, cpu, gpu, summary, fps = line:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|?([^|]*)$")
-      if id then out[#out + 1] = {id = id, name = name, cpu_khz = tonumber(cpu), gpu_hz = tonumber(gpu), summary = summary, fps = tonumber(fps)} end
+      local id, name, cpu, gpu, summary = line:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+      if id then out[#out + 1] = {id = id, name = name, cpu_khz = tonumber(cpu), gpu_hz = tonumber(gpu), summary = summary} end
     end
   end
   return out

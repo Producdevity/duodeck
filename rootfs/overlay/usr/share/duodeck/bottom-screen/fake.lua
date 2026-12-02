@@ -67,9 +67,9 @@ local function dd_state(S, name)
   local d = {
     scroll = 0, vel = 0, watts = {saver = 3.1, balanced = 4.4, performance = 5.4}, jobs = {}, busy = {}, active = "balanced",
     profiles = {
-      {id = "saver", name = "Battery saver", summary = "CPU up to 1104 MHz, GPU up to 400 MHz", fps = 17.7},
-      {id = "balanced", name = "Balanced", summary = "CPU up to 1608 MHz, GPU up to 600 MHz", fps = 30.9},
-      {id = "performance", name = "Performance", summary = "CPU up to 1992 MHz, GPU up to 800 MHz", fps = 35.5},
+      {id = "saver", name = "Battery saver", summary = "CPU up to 1104 MHz, GPU up to 400 MHz"},
+      {id = "balanced", name = "Balanced", summary = "CPU up to 1608 MHz, GPU up to 600 MHz"},
+      {id = "performance", name = "Performance", summary = "CPU up to 1992 MHz, GPU up to 800 MHz"},
     },
     emu = {list = emulators(), free_bytes = 6.5 * 2 ^ 30},
   }

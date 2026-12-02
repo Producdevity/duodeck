@@ -73,18 +73,14 @@ The RK3568 has no power limit to set (no TDP setting, no RAPL), so a profile cap
 GPU. The governors stay as they are: the CPU runs `performance`, so the cap is its clock, and the GPU devfreq
 (`simple_ondemand`) picks any clock up to its cap.
 
-| Profile | CPU up to | GPU up to | Balatro's main menu: app fps, p95 frame time |
-| --- | --- | --- | --- |
-| Battery saver | 1104 MHz | 400 MHz | 16.9 fps, 67.7 ms |
-| Balanced | 1608 MHz | 600 MHz | 28.8 fps, 45.7 ms |
-| Performance (default, the SoC's full range) | 1992 MHz | 800 MHz | 32.5 fps, 40.8 ms |
+| Profile | CPU up to | GPU up to |
+| --- | --- | --- |
+| Battery saver | 1104 MHz | 400 MHz |
+| Balanced | 1608 MHz | 600 MHz |
+| Performance (default, the SoC's full range) | 1992 MHz | 800 MHz |
 
-The frame rates are one 30 s window each with the bottom app on the Perf page saving its frames. At 66 to 68 °C the
-kernel's thermal governor held the CPU at 1800 MHz under Performance, so that figure is below the 35 fps measured without
-the frame-saving wrapper.
-
-The table is `/usr/share/duodeck/power-profiles` (`id|name|CPU kHz|GPU Hz|summary|frame rate`); the last column is the
-frame rate of Balatro's main menu at that profile.
+The table is `/usr/share/duodeck/power-profiles` (`id|name|CPU kHz|GPU Hz|summary`). The page shows no frame rate: it
+depends on the game.
 
 - A touch on a profile writes its id to `/run/duodeck-power/request` (the directory is `root:steam`, mode 0775, from
   `tmpfiles.d`). `duodeck-power.path` starts `duodeck-power.service` when the file appears; the service,

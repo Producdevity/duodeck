@@ -187,7 +187,6 @@ local function draw_profile(S, r, y0)
   if w then
     ui.text(string.format("%.1f W", w), right - 120, y + 10, 18, c.text, "right", 120, true)
   end
-  if p.fps then ui.text(string.format("%.0f fps", p.fps), right - 120, y + 37, 14, c.dim, "right", 120) end
   if r.active and S.battery and S.battery.watts and S.battery.out and not w then
     ui.text(string.format("%.1f W now", S.battery.watts), right - 120, y + 10, 18, c.green, "right", 120, true)
   end
