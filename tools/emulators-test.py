@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run by tools/test-emulators.sh inside the test container, as root."""
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -174,6 +175,156 @@ def steam_state():
     return shortcuts, collections
 
 
+class FakeResponse(io.BytesIO):
+    def __init__(self, data):
+        super().__init__(data)
+        self.headers = {"Content-Length": str(len(data))}
+
+    def geturl(self):
+        return "https://example.test/"
+
+
+def fake_appimage(version):
+    return ("#!/bin/sh\nif [ \"$1\" = --appimage-extract ]; then mkdir squashfs-root && "
+            "printf '#!/bin/sh\\necho Eden %s\\n' > squashfs-root/AppRun && chmod +x squashfs-root/AppRun; exit 0; fi\n"
+            % version).encode()
+
+
+def zsync_file(name, data, length=None):
+    head = "zsync: 0.6.2\nFilename: %s\nLength: %d\nSHA-1: %s\n\n" % (
+        name, len(data) if length is None else length, hashlib.sha1(data).hexdigest())
+    return head.encode() + b"\0" * 64
+
+
+def nightly_tests():
+    """The nightly channel with the network replaced: listing, pinned and unpinned checksums, channel switching."""
+    import copy
+    work = "/tmp/nightly-test"
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    os.environ["DUODECK_EMULATORS_DIR"] = work
+    loader = importlib.machinery.SourceFileLoader("emu_nightly", "/usr/lib/duodeck/python/duodeck_emulators.py")
+    spec = importlib.util.spec_from_loader("emu_nightly", loader)
+    E = importlib.util.module_from_spec(spec)
+    loader.exec_module(E)
+
+    base = "https://nightly.eden-emu.dev/v-%s/Eden-Linux-%s-aarch64-gcc-standard.AppImage"
+
+    def url(commit):
+        return base % (commit, commit)
+
+    def zsync_url(commit):
+        return url(commit).rsplit("/", 1)[0] + "/Eden-Linux-aarch64-gcc-standard.AppImage.zsync"
+    files = {}
+    pinned_image = fake_appimage("pinned")
+    other_image = fake_appimage("other")
+    stable_image = fake_appimage("0.2.1")
+    for commit, image in (("aaaaaaaaaa", pinned_image), ("bbbbbbbbbb", other_image), ("cccccccccc", other_image + b"#")):
+        files[url(commit)] = image
+        files[zsync_url(commit)] = zsync_file(os.path.basename(url(commit)), image)
+    stable_url = "https://git.eden-emu.dev/eden-emu/eden/releases/download/v0.2.1/Eden-Linux-v0.2.1-aarch64-clang-pgo.AppImage"
+    files[stable_url] = stable_image
+
+    cat = copy.deepcopy(E.catalog())
+    src = [s for s in cat["emulators"]["eden"]["sources"] if s["type"] == "forgejo-nightly"][0]
+    src["tested"] = dict(src["tested"], version="aaaaaaaaaa", url=url("aaaaaaaaaa"), size=len(pinned_image),
+                         sha256=hashlib.sha256(pinned_image).hexdigest(), published="2026-11-30T01:00:00+01:00")
+    stable_src = [s for s in cat["emulators"]["eden"]["sources"] if s["type"] == "forgejo"][0]
+    stable_src["sha256"] = {"0.2.1": hashlib.sha256(stable_image).hexdigest()}
+    E._catalog = cat
+
+    def note(commit):
+        return "Nightly.\n\n| ARM | [PGO](https://nightly.eden-emu.dev/v-%s/Eden-Linux-%s-aarch64-clang-pgo.AppImage) | [Standard AppImage](%s) |" % (
+            commit, commit, url(commit))
+    releases = {
+        "eden-ci/nightly": [
+            {"tag": "v3", "published": "2026-12-01T01:00:00+01:00", "prerelease": False, "assets": [], "body": note("cccccccccc")},
+            {"tag": "v2", "published": "2026-11-30T01:00:00+01:00", "prerelease": False, "assets": [], "body": note("aaaaaaaaaa")},
+            {"tag": "v1", "published": "2026-11-26T01:00:00+01:00", "prerelease": False, "assets": [], "body": note("bbbbbbbbbb")},
+            {"tag": "v0", "published": "2026-11-20T01:00:00+01:00", "prerelease": False, "assets": [], "body": "no link here"}],
+        "eden-emu/eden": [
+            {"tag": "v0.2.1", "published": "2026-06-01T00:00:00+02:00", "prerelease": False,
+             "assets": [{"name": "Eden-Linux-v0.2.1-aarch64-clang-pgo.AppImage", "size": len(stable_image), "url": stable_url,
+                         "digest": None}]}]}
+    listing_up = [True]
+
+    def fake_releases(repo, refresh=False, host=None, body=False):
+        if repo == "eden-ci/nightly" and not listing_up[0]:
+            raise E.Failure("network", "down")
+        return releases.get(repo, [])
+
+    def fake_get(url, accept=None, timeout=30):
+        if url not in files:
+            raise E.urllib.error.URLError("not found: " + url)
+        return FakeResponse(files[url])
+    E.github_releases, E.http_get, E.github_tags = fake_releases, fake_get, lambda *a, **k: []
+
+    entries = E.available("eden")
+    nightly = [e for e in entries if e["channel"] == "nightly"]
+    check([e["version"] for e in nightly] == ["nightly-cccccccccc", "nightly-aaaaaaaaaa", "nightly-bbbbbbbbbb"],
+          "nightlies are listed newest first, from the link in each release's notes")
+    check(all("clang-pgo" not in e["url"] for e in nightly), "only the GCC arm64 AppImage is taken from the notes")
+    check(E.pick_entry("eden", "latest", entries)["version"] == "nightly-aaaaaaaaaa", "the nightly channel offers the tested build")
+    check(E.pick_entry("eden", "stable", entries)["version"] == "0.2.1", "the stable channel offers the release")
+    check(E.rank("nightly-x", "2026-12-01T02:00:00+01:00") > E.rank("nightly-y", "2026-11-30T23:00:00+00:00") > E.rank("9.9.9"),
+          "a nightly outranks every release, a newer nightly an older one")
+    listing_up[0] = False
+    check(E.pick_entry("eden", "latest", E.available("eden"))["version"] == "nightly-aaaaaaaaaa",
+          "the tested nightly is still offered when the release listing is unreachable")
+    listing_up[0] = True
+
+    res = E.install("eden", "latest")
+    info = E.read_json(work + "/eden/nightly-aaaaaaaaaa/build.json")
+    check(res["current"] == "nightly-aaaaaaaaaa" and info["channel"] == "nightly" and
+          info["sha256"] == hashlib.sha256(pinned_image).hexdigest() and info["smoke"] == "Eden pinned",
+          "the tested nightly installs by its pinned sha256 and is recorded as nightly")
+    check(E.updates() == [], "nothing to update while the tested nightly is current")
+
+    try:
+        E.install("eden", "nightly-cccccccccc")
+        check(E.current_build("eden")["version"] == "nightly-cccccccccc",
+              "an untested nightly installs by version, checked against its zsync SHA-1")
+    except E.Failure as e:
+        check(False, "an untested nightly installs by version: %s" % e.message)
+    check(E.updates() == [], "a nightly newer than the tested one is not offered as an update")
+
+    old = other_image + b"#"
+    for bad, what in ((zsync_file(os.path.basename(url("bbbbbbbbbb")), old), "a checksum that does not match the download"),
+                      (zsync_file(os.path.basename(url("bbbbbbbbbb")), other_image, length=3), "a length that does not match"),
+                      (zsync_file("Other.AppImage", other_image), "a checksum file for another file"),
+                      (b"not a zsync file", "a checksum file that is not one")):
+        files[zsync_url("bbbbbbbbbb")] = bad
+        try:
+            E.install("eden", "nightly-bbbbbbbbbb")
+            check(False, "refused: " + what)
+        except E.Failure as e:
+            check(e.code in ("checksum", "unverified") and not os.path.isdir(work + "/eden/nightly-bbbbbbbbbb"),
+                  "refused: %s (%s)" % (what, e.code))
+    del files[zsync_url("bbbbbbbbbb")]
+    try:
+        E.install("eden", "nightly-bbbbbbbbbb")
+        check(False, "refused: no checksum file")
+    except E.Failure as e:
+        check(e.code == "unverified", "refused: a nightly with no checksum file")
+
+    try:
+        E.configure("channel.ppsspp", "nightly")
+        check(False, "an emulator without nightlies cannot follow that channel")
+    except E.Failure as e:
+        check(e.code == "bad_value", "an emulator without nightlies cannot follow that channel")
+    E.configure("channel.eden", "stable")
+    ups = E.updates()
+    check(len(ups) == 1 and ups[0]["emulator"] == "eden" and ups[0]["version"] == "0.2.1",
+          "switching to stable offers the release although a nightly is installed")
+    res = E.install("eden", "latest")
+    check(res["current"] == "0.2.1" and E.read_json(work + "/eden/0.2.1/build.json")["channel"] == "stable",
+          "installing on the stable channel gives the release")
+    check(E.updates() == [], "nothing to update on the stable channel")
+    E.configure("channel.eden", "default")
+    check(E.channel("eden") == "nightly" and len(E.updates()) == 1, "back to the default channel offers the tested nightly")
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     install_overlay()
 
@@ -317,9 +468,17 @@ def main():
     check(rc == 0, "nothing left to sync after the rename")
 
     res = jcall("available", "eden")
-    check(res["releases"] and res["releases"][0]["verified"] == "sha256" and res["releases"][0]["format"] == "appimage"
-          and res["releases"][0]["url"].startswith("https://") and "aarch64" in res["releases"][0]["url"],
+    stable = [r for r in res["releases"] if r["channel"] == "stable"]
+    check(stable and stable[0]["verified"] == "sha256" and stable[0]["format"] == "appimage"
+          and stable[0]["url"].startswith("https://") and "aarch64" in stable[0]["url"],
           "Eden's Linux arm64 release is listed with a pinned sha256")
+    nightly = [r for r in res["releases"] if r["channel"] == "nightly"]
+    check(nightly and nightly[0]["tested"] and nightly[0]["verified"] == "pinned sha256"
+          and all("aarch64-gcc-standard" in r["url"] and r["url"].startswith("https://nightly.eden-emu.dev/")
+                  for r in nightly), "Eden's tested nightly is listed first, with the GCC arm64 AppImage of the others")
+    ov = {e["emulator"]: e for e in jcall("overview")["emulators"]}["eden"]
+    check(ov["channel"] == "nightly" and ov["channels"] == ["stable", "nightly"] and
+          ov["latest"]["version"] == nightly[0]["version"], "Eden follows its tested nightly by default")
     check("switch" not in os.listdir(ROMS), "no Switch folder before Eden is installed")
     build = HOME + "/.local/share/duodeck/emulators/eden/0.2.1"
     os.makedirs(build + "/app", exist_ok=True)
@@ -382,6 +541,8 @@ def main():
     for name in ("Tool", "Game"):
         check(all(os.path.getsize("%s/%d%s.png" % (CFG + "/grid", shortcuts[name]["appid"], s)) > 1000
                   for s in ("p", "", "_hero", "_logo")), "artwork for the Switch file %s" % name)
+
+    nightly_tests()
 
     if os.path.isdir("/art"):
         for name, s in shortcuts.items():

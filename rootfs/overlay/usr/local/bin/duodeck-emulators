@@ -5,12 +5,13 @@
   duodeck-emulators [--json] overview [--refresh]            every emulator: current build, previous, newest (for the UI)
   duodeck-emulators [--json] list [EMULATOR]                 installed builds
   duodeck-emulators [--json] available [EMULATOR] [--refresh] releases that can be installed
-  duodeck-emulators [--json] install EMULATOR VERSION|stable [--file PATH --sha256 HEX] [--progress|--background]
+  duodeck-emulators [--json] install EMULATOR VERSION|latest|stable|nightly [--file PATH --sha256 HEX] [--progress|--background]
   duodeck-emulators [--json] use EMULATOR VERSION|builtin    switch builds; the one it replaces stays as the rollback
   duodeck-emulators [--json] rollback EMULATOR               go back to the build used before
   duodeck-emulators [--json] remove EMULATOR VERSION [--force]
   duodeck-emulators [--json] update [--auto]                 newer releases; --auto installs them where enabled
-  duodeck-emulators [--json] config [KEY VALUE]              auto_update.EMULATOR on|off, system_emulator.SYSTEM EMULATOR|default
+  duodeck-emulators [--json] config [KEY VALUE]              auto_update.EMULATOR on|off, channel.EMULATOR stable|nightly|default
+                                                             system_emulator.SYSTEM EMULATOR|default
                                                              game_emulator.GAME EMULATOR|default (GAME: path under ~/Emulation/roms)
   duodeck-emulators [--json] status [--job ID]               running jobs
   duodeck-emulators [--json] cancel JOB                      stop a running job; a source build resumes next time
@@ -20,6 +21,8 @@
   duodeck-emulators build-tools EMULATOR                     as root: install the packages a source build needs
   duodeck-emulators [--json] pack EMULATOR VERSION FOLDER    a store build as a .tar.xz release asset (not published)
   duodeck-emulators [--json] reset-settings EMULATOR         DuoDeck's settings again; the user's stay as .bak
+
+latest is the recommended build of the channel the emulator follows (stable or nightly); only Eden has a nightly channel.
 
 Azahar and Dolphin publish no Linux aarch64 builds, so installing one of their releases builds it from the official
 source on this device, at the lowest priority; an interrupted build resumes on the next install.
@@ -71,8 +74,9 @@ def human(obj, command):
             cur = e["current"] or "not installed"
             if cur == "builtin" and e.get("builtin"):
                 cur = "builtin (%s)" % e["builtin"]["upstream_version"]
-            print("%-10s %-26s auto %-3s%s%s" % (e["emulator"], cur, "on" if e["auto_update"] else "off",
-                                                 "  rollback: %s" % e["previous"] if e["previous"] else "", new))
+            print("%-10s %-26s auto %-3s%s%s%s" % (e["emulator"], cur, "on" if e["auto_update"] else "off",
+                                                   "  channel: %s" % e["channel"] if len(e["channels"]) > 1 else "",
+                                                   "  rollback: %s" % e["previous"] if e["previous"] else "", new))
             if e.get("error"):
                 print("           %s" % e["error"]["message"])
     elif command == "list":
@@ -81,8 +85,9 @@ def human(obj, command):
                                                "current" if b.get("current") else "", b.get("source") or ""))
     elif command == "available":
         for r in obj["releases"]:
-            print("%-10s %-10s %8s %s" % (r["emulator"], r["version"], mb(r.get("size")),
-                                          "installed" if r["installed"] else "built in" if r["builtin"] else ""))
+            print("%-10s %-20s %-8s %8s %s" % (r["emulator"], r["version"], r.get("channel", "stable"), mb(r.get("size")),
+                                               "installed" if r["installed"] else "built in" if r["builtin"] else
+                                               "tested" if r.get("tested") else ""))
     elif command == "games":
         for s in obj["systems"]:
             print("%-13s %-10s %3d  %s" % (s["system"], s["emulator"], len(s["games"]), s["folder"]))
@@ -184,7 +189,7 @@ def run(argv, progress=None):
         system = bool(take(rest, "--system"))
         file, sha = take(rest, "--file", True), take(rest, "--sha256", True)
         if len(rest) != 2:
-            raise E.Failure("usage", "install EMULATOR VERSION|stable")
+            raise E.Failure("usage", "install EMULATOR VERSION|latest|stable|nightly")
         result = E.install(rest[0], rest[1], file, sha, progress, system)
     elif cmd == "use":
         if len(rest) != 2:

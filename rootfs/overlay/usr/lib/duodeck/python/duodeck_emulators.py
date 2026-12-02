@@ -7,6 +7,7 @@ Used by duodeck-emulators (install, update, roll back), duodeck-emu (starts an e
 duodeck-ports-sync (Steam shortcuts). Everything a user installs lives in ~/.local/share/duodeck/emulators of the
 steam user; builds that come with DuoDeck are the system packages or /usr/lib/duodeck/emulators. docs/emulators.md."""
 import contextlib
+import datetime
 import errno
 import fcntl
 import hashlib
@@ -104,6 +105,20 @@ def version_key(text):
     return [(1, int(p)) if p.isdigit() else (0, p) for p in re.findall(r"[0-9]+|[a-z]+", (text or "").lower())]
 
 
+def iso_epoch(text):
+    try:
+        return int(datetime.datetime.fromisoformat((text or "").replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0
+
+
+def rank(upstream, published=None):
+    """Orders releases; a nightly has no version number, so it is ordered by the day it was published."""
+    if (upstream or "").startswith("nightly-"):
+        return [(2, iso_epoch(published))]
+    return version_key(upstream)
+
+
 class Lock:
     """One change at a time across this CLI, the bottom screen and the update timer."""
 
@@ -168,6 +183,7 @@ def save_state(data):
 def settings():
     data = read_json(os.path.join(ROOT, "settings.json"), {}) or {}
     data.setdefault("auto_update", {})
+    data.setdefault("channel", {})
     data.setdefault("system_emulator", {})
     data.setdefault("game_emulator", {})
     return data
@@ -224,7 +240,7 @@ def store_builds(emu):
             continue
         path = os.path.join(folder, name, "app")
         out.append(dict(info, emulator=emu, builtin=False, path=path, exe=os.path.join(path, spec.get("exe", "AppRun"))))
-    out.sort(key=lambda b: version_key(b["upstream_version"]), reverse=True)
+    out.sort(key=lambda b: rank(b["upstream_version"], b.get("published")), reverse=True)
     return out
 
 
@@ -267,8 +283,8 @@ def http_get(url, accept=None, timeout=30):
     return r
 
 
-def github_releases(repo, refresh=False, host=None):
-    """Releases of a GitHub repository, or of a Forgejo one on host."""
+def github_releases(repo, refresh=False, host=None, body=False):
+    """Releases of a GitHub repository, or of a Forgejo one on host; body keeps the release notes."""
     cache = os.path.join(ROOT, "cache", "%s-%s.json" % ("forgejo-" + host if host else "github", repo.replace("/", "_")))
     data = read_json(cache)
     if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
@@ -289,6 +305,8 @@ def github_releases(repo, refresh=False, host=None):
         keep.append({"tag": rel["tag_name"], "published": rel.get("published_at"), "prerelease": rel.get("prerelease"),
                      "assets": [{"name": a["name"], "size": a["size"], "url": a["browser_download_url"],
                                  "digest": a.get("digest")} for a in rel.get("assets", [])]})
+        if body:
+            keep[-1]["body"] = rel.get("body") or ""
     write_json(cache, {"fetched": time.time(), "releases": keep})
     return keep
 
@@ -321,6 +339,9 @@ def available(emu=None, refresh=False):
             if src["type"] == "git-tag":
                 out += tag_entries(e, src, have, builtin, refresh)
                 continue
+            if src["type"] == "forgejo-nightly":
+                out += nightly_entries(e, src, have, builtin, refresh)
+                continue
             if src["type"] not in ("github", "forgejo"):
                 continue
             pattern = re.compile(src["asset"])
@@ -339,13 +360,48 @@ def available(emu=None, refresh=False):
                     out.append({"emulator": e, "version": upstream, "upstream_version": upstream, "source": src["id"],
                                 "name": "%s %s" % (src["name"], upstream), "url": asset["url"], "size": asset["size"],
                                 "sha256": sha, "verified": "sha256" if sha else None, "format": src["format"],
-                                "folder": src.get("folder"),
+                                "folder": src.get("folder"), "channel": "stable",
                                 "published": rel["published"], "tag": rel["tag"], "repo": src["repo"],
                                 "installed": upstream in have,
                                 "builtin": bool(builtin and builtin["upstream_version"] == upstream),
                                 "build": src["format"] == "source"})
                     break
-    out.sort(key=lambda x: (x["emulator"], version_key(x["upstream_version"])), reverse=True)
+    out.sort(key=lambda x: (x["emulator"], rank(x["upstream_version"], x.get("published"))), reverse=True)
+    return out
+
+
+def nightly_entries(emu, src, have, builtin, refresh):
+    """Nightlies of a CI repository whose releases carry no files: the download link is in each release's notes. The
+    build DuoDeck tested comes from the catalogue, so it installs when the listing is unreachable or has moved on."""
+    pattern, out, seen = re.compile(src["link"]), [], set()
+
+    def entry(commit, url, published, tag, tested=None):
+        version = "nightly-" + commit
+        zsync = url.rsplit("/", 1)[0] + "/" + src["zsync"]
+        item = {"emulator": emu, "version": version, "upstream_version": version, "source": src["id"],
+                "name": "%s %s" % (src["name"], commit), "url": url, "size": 0, "sha256": None, "zsync": zsync,
+                "verified": "upstream sha1", "format": src["format"], "folder": src.get("folder"), "channel": "nightly",
+                "published": published, "tag": tag, "repo": src["repo"], "installed": version in have,
+                "builtin": False, "build": False, "tested": False}
+        if tested:
+            item.update(sha256=tested["sha256"], size=tested.get("size", 0), verified="pinned sha256", tested=True)
+        return item
+    pin = src.get("tested")
+    if pin:
+        out.append(entry(pin["version"], pin["url"], pin["published"], pin.get("tag"), pin))
+        seen.add(pin["version"])
+    try:
+        releases = github_releases(src["repo"], refresh, src.get("host"), body=True)
+    except Failure:
+        if not pin:
+            raise
+        releases = []
+    for rel in releases:
+        m = pattern.search(rel.get("body") or "")
+        if not m or m.group(2) in seen:
+            continue
+        seen.add(m.group(2))
+        out.append(entry(m.group(2), m.group(1), rel["published"], rel["tag"]))
     return out
 
 
@@ -372,15 +428,31 @@ def tag_entries(emu, src, have, builtin, refresh):
 
 
 def verified(entry):
-    return bool(entry.get("sha256") or entry.get("commit"))
+    return bool(entry.get("sha256") or entry.get("commit") or entry.get("zsync"))
+
+
+def channels(emu):
+    """The release channels an emulator has; every emulator has a stable one."""
+    found = {s.get("channel", "stable") for s in emulator(emu).get("sources", [])}
+    return ["stable"] + (["nightly"] if "nightly" in found else [])
+
+
+def channel(emu):
+    """The channel installs and updates follow: the user's choice, else the catalogue's, else stable."""
+    chosen = settings()["channel"].get(emu) or emulator(emu).get("channel")
+    return chosen if chosen in channels(emu) else "stable"
 
 
 def pick_entry(emu, version, entries):
+    """stable and nightly are those channels' recommended builds (a nightly channel offers the one DuoDeck tested);
+    latest is the recommended build of the channel the user follows."""
     entries = [e for e in entries if e["emulator"] == emu]
-    if version in ("stable", "latest"):
-        ok = [e for e in entries if verified(e)]
+    if version in ("stable", "latest", "nightly"):
+        want = channel(emu) if version == "latest" else version
+        ok = [e for e in entries if verified(e) and e.get("channel", "stable") == want]
+        ok = [e for e in ok if e.get("tested")] or ok
         if not ok:
-            raise Failure("not_available", "no verified release of %s is available" % emu)
+            raise Failure("not_available", "no verified %s release of %s is available" % (want, emu))
         return ok[0]
     for e in entries:
         if e["version"] == version:
@@ -439,7 +511,7 @@ def download(entry, folder, progress):
     name = os.path.basename(entry["url"].split("?")[0])
     path = os.path.join(folder, name)
     part = path + ".part"
-    h = hashlib.sha256()
+    h, h1 = hashlib.sha256(), hashlib.sha1(usedforsecurity=False)
     total, done = entry.get("size") or 0, 0
     try:
         with http_get(entry["url"], timeout=60) as r, open(part, "wb") as f:
@@ -450,6 +522,7 @@ def download(entry, folder, progress):
                     break
                 f.write(chunk)
                 h.update(chunk)
+                h1.update(chunk)
                 done += len(chunk)
                 progress.update("download", done, total)
     except (urllib.error.URLError, OSError) as e:
@@ -459,11 +532,31 @@ def download(entry, folder, progress):
             pass
         raise Failure("network", "download of %s failed: %s" % (entry["url"], e))
     progress.update("download", done, total, force=True)
-    if h.hexdigest() != entry["sha256"]:
+    if entry.get("sha256"):
+        good = h.hexdigest() == entry["sha256"]
+    else:
+        good = bool(entry.get("sha1")) and h1.hexdigest() == entry["sha1"] and (not entry.get("size") or done == entry["size"])
+    if not good:
         os.unlink(part)
-        raise Failure("checksum", "%s does not match its published sha256" % name)
+        raise Failure("checksum", "%s does not match its published checksum" % name)
     os.replace(part, path)
     return path
+
+
+def read_zsync(entry):
+    """A nightly with no pinned sha256 is checked against the SHA-1 and length in the .zsync file beside it on
+    the same host: it catches a damaged or truncated download, it does not prove who built it."""
+    try:
+        with http_get(entry["zsync"], timeout=30) as r:
+            head = r.read(4096).split(b"\n\n", 1)[0].decode("latin-1")
+    except (urllib.error.URLError, OSError) as e:
+        raise Failure("unverified", "cannot read the checksum of %s: %s" % (entry["name"], e))
+    fields = dict(l.split(": ", 1) for l in head.splitlines() if ": " in l)
+    sha1, length = fields.get("SHA-1", ""), fields.get("Length", "")
+    if fields.get("Filename") != os.path.basename(entry["url"]) or not re.fullmatch(r"[0-9a-f]{40}", sha1) or \
+            not length.isdigit():
+        raise Failure("unverified", "the checksum file of %s does not describe it" % entry["name"])
+    return dict(entry, sha1=sha1, size=int(length))
 
 
 def sha256_file(path):
@@ -620,6 +713,8 @@ def install(emu, version="stable", file=None, sha256=None, progress=None, system
             entry = pick_entry(emu, version, available(emu))
         if not verified(entry):
             raise Failure("unverified", "%s has no published sha256; refusing it" % entry["name"])
+        if entry.get("zsync") and not entry.get("sha256"):
+            entry = read_zsync(entry)
         if entry["format"] in ("source", "source-git"):
             return build_install(emu, entry, progress, file)
     with (contextlib.nullcontext() if system else Lock()):
@@ -633,13 +728,15 @@ def install(emu, version="stable", file=None, sha256=None, progress=None, system
         try:
             archive = file or download(entry, os.path.join(staging, "download"), progress)
             progress.update("check", force=True)
+            digest = entry.get("sha256") or sha256_file(archive)
             unpack(archive, entry["format"], staging, progress, entry.get("folder"))
             remove_tree(os.path.join(staging, "download"))
             progress.update("test", force=True)
             smoke_out = None if system else smoke(emu, os.path.join(staging, "app"))
             info = {"version": entry["version"], "upstream_version": entry["upstream_version"], "source": entry["source"],
-                    "name": entry["name"], "sha256": entry["sha256"], "installed": time.time(),
-                    "url": entry.get("url"), "smoke": smoke_out, "size": tree_size(staging)}
+                    "name": entry["name"], "sha256": digest, "installed": time.time(),
+                    "url": entry.get("url"), "smoke": smoke_out, "size": tree_size(staging),
+                    "channel": entry.get("channel", "stable"), "published": entry.get("published")}
             if system:
                 write_json(os.path.join(staging, "build.json"), info)
                 remove_tree(target)
@@ -948,6 +1045,15 @@ def remove(emu, version, force=False):
     return {"emulator": emu, "removed": version, "current": (current_build(emu) or {}).get("version")}
 
 
+def is_newer(entry, cur):
+    """An entry is an update when it is newer than the current build, or when the user follows another channel."""
+    if not cur:
+        return True
+    if cur.get("channel", "stable") != entry.get("channel", "stable") and not cur.get("builtin"):
+        return True
+    return rank(entry["upstream_version"], entry.get("published")) > rank(cur["upstream_version"], cur.get("published"))
+
+
 def updates(auto=False):
     out = []
     conf = settings()
@@ -955,11 +1061,11 @@ def updates(auto=False):
         if not spec.get("sources") or (auto and not conf["auto_update"].get(emu)):
             continue
         try:
-            newest = pick_entry(emu, "stable", available(emu))
+            newest = pick_entry(emu, "latest", available(emu))
         except Failure:
             continue
         cur = current_build(emu)
-        if cur and version_key(cur["upstream_version"]) >= version_key(newest["upstream_version"]):
+        if not is_newer(newest, cur):
             continue
         item = {"emulator": emu, "version": newest["version"], "name": newest["name"],
                 "current": cur and cur["version"], "build": bool(newest.get("build"))}
@@ -993,10 +1099,11 @@ def configure(key=None, value=None):
         with Lock(".select.lock", wait=10):
             write_json(os.path.join(ROOT, "settings.json"), conf)
         return conf
-    m = re.match(r"(auto_update)\.([a-z0-9]+)$", key) or re.match(r"(system_emulator)\.([a-z0-9]+)$", key) or \
-        re.match(r"(game_emulator)\.(.+)$", key)
+    m = re.match(r"(auto_update)\.([a-z0-9]+)$", key) or re.match(r"(channel)\.([a-z0-9]+)$", key) or \
+        re.match(r"(system_emulator)\.([a-z0-9]+)$", key) or re.match(r"(game_emulator)\.(.+)$", key)
     if not m:
-        raise Failure("bad_key", "keys: auto_update.EMULATOR, system_emulator.SYSTEM, game_emulator.GAME, build_jobs")
+        raise Failure("bad_key", "keys: auto_update.EMULATOR, channel.EMULATOR, system_emulator.SYSTEM, "
+                                 "game_emulator.GAME, build_jobs")
     table, name = m.groups()
     if table == "game_emulator":
         # GAME is the file's path under ~/Emulation/roms, or a full path to it
@@ -1012,6 +1119,14 @@ def configure(key=None, value=None):
                 raise Failure("bad_value", "%s games play in %s" % (systems()[system]["name"],
                                                                    ", ".join(system_emulators(system))))
             conf["game_emulator"][game_key(path)] = value
+    elif table == "channel":
+        emulator(name)
+        if value == "default":
+            conf["channel"].pop(name, None)
+        elif value in channels(name):
+            conf["channel"][name] = value
+        else:
+            raise Failure("bad_value", "%s has the channels: %s" % (name, ", ".join(channels(name))))
     elif table == "auto_update":
         emulator(name)
         if value not in ("on", "off"):
@@ -1073,7 +1188,8 @@ def pid_alive(pid):
 
 
 def public(b):
-    return b and {k: b.get(k) for k in ("version", "upstream_version", "builtin", "source", "name", "installed", "size")}
+    return b and {k: b.get(k) for k in ("version", "upstream_version", "builtin", "source", "name", "installed", "size",
+                                        "channel")}
 
 
 def overview(refresh=False):
@@ -1086,6 +1202,7 @@ def overview(refresh=False):
                 "installed": [public(b) for b in builds(emu)], "current": cur and cur["version"],
                 "current_version": cur and cur["upstream_version"], "previous": st["previous"].get(emu),
                 "builtin": public(builtin_build(emu)), "auto_update": bool(conf["auto_update"].get(emu)),
+                "channel": channel(emu), "channels": channels(emu),
                 "updatable": bool(spec.get("sources")),
                 "optional": bool(spec.get("optional")), "has_settings": os.path.isdir(os.path.join(TEMPLATES, emu)),
                 "builds_from_source": any(s.get("format") in ("source", "source-git") or s["type"] == "git-tag"
@@ -1094,10 +1211,9 @@ def overview(refresh=False):
                 "systems": [s for s, v in systems().items() if system_emulator(s) == emu], "latest": None}
         if spec.get("sources"):
             try:
-                e = pick_entry(emu, "stable", available(emu, refresh))
+                e = pick_entry(emu, "latest", available(emu, refresh))
                 item["latest"] = {"version": e["version"], "name": e["name"], "size": e.get("size"),
-                                  "installed": e["installed"] or e["builtin"],
-                                  "newer": not cur or version_key(e["upstream_version"]) > version_key(cur["upstream_version"])}
+                                  "installed": e["installed"] or e["builtin"], "newer": is_newer(e, cur)}
             except Failure as e:
                 item["error"] = {"code": e.code, "message": e.message}
         out.append(item)
@@ -1377,7 +1493,7 @@ def command(emu, game=None):
     """argv and extra environment that start an emulator, or a game in it."""
     b = current_build(emu)
     if not b:
-        raise Failure("not_installed", "%s is not installed (duodeck-emulators install %s stable)" % (emu, emu))
+        raise Failure("not_installed", "%s is not installed (duodeck-emulators install %s latest)" % (emu, emu))
     exe = b["exe"]
     env = {}
     if emu == "retroarch":

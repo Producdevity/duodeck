@@ -137,10 +137,11 @@ progress in either; its states and menu settings are in `~/.local/share/gba-ds` 
 ```
 duodeck-emulators overview              # each emulator: build in use, rollback build, newer release
 duodeck-emulators available melonds     # releases that can be installed
-duodeck-emulators install melonds stable
+duodeck-emulators install melonds latest
 duodeck-emulators rollback melonds      # back to the build used before
 duodeck-emulators use melonds builtin   # back to the build DuoDeck shipped
 duodeck-emulators config auto_update.melonds on
+duodeck-emulators config channel.eden stable   # stable or nightly (default: the catalogue's)
 ```
 
 - Releases come from the emulator's official release page: GitHub (PPSSPP, GBA DS) or, for Eden, the project's own
@@ -148,6 +149,14 @@ duodeck-emulators config auto_update.melonds on
   the sha256 of each Eden release it has checked, and a newer release is installable once the catalogue names it.
   GBA DS's own update check is off; DuoDeck installs its releases. RetroArch and its cores come with DuoDeck's
   system packages and update with DuoDeck.
+- An emulator can have a nightly channel next to its releases; only Eden does (the others publish no Linux arm64
+  nightlies). `config channel.<emulator> stable|nightly` chooses what `install <emulator> latest`, the bottom-screen
+  page and automatic updates follow. Eden's 0.2.1 release crashes on more than one core, so Eden follows the
+  nightly channel by default: the nightly DuoDeck tested, GCC arm64 AppImage, pinned by sha256 in the catalogue,
+  which a DuoDeck update moves forward. The nightlies named in the release notes of `git.eden-emu.dev/eden-ci/nightly`
+  (files on `nightly.eden-emu.dev`) are listed by `available` and installed by version, for example
+  `install eden nightly-ef22d01ad2`. Upstream publishes no checksum for them but the SHA-1 and length in the `.zsync`
+  file beside each one, which DuoDeck checks: that catches a damaged download, it does not prove who built it.
 - Azahar, melonDS and Dolphin are built from the project's own source on the device: Azahar and Dolphin have no
   Linux arm64 releases, and DuoDeck's melonDS carries patches. A DuoDeck patch that a newer melonDS no longer
   needs, or that no longer fits, is left out; the build's `build.json` lists which went in. Azahar uses the source archive attached to its GitHub release, checked against its

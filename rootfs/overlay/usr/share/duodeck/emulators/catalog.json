@@ -211,12 +211,13 @@
   "eden": {
    "name": "Eden",
    "tagline": "Nintendo Switch",
-   "description": "Nintendo Switch. Optional: not installed by default; installing downloads Eden's own Linux arm64 release. Needs the keys and firmware of your own console.",
+   "description": "Nintendo Switch. Optional: not installed by default. Installs the nightly build DuoDeck tested; Eden's 0.2.1 release crashes on more than one core. Needs the keys and firmware of your own console.",
    "icon": "dev.eden_emu.eden.svg",
    "color": "#2a4a7f",
    "exe": "AppRun",
    "process": ["eden"],
    "optional": true,
+   "channel": "nightly",
    "smoke": {"args": ["eden-cli", "--version"]},
    "sources": [
     {
@@ -229,6 +230,25 @@
      "format": "appimage",
      "min": "0.2.1",
      "sha256": {"0.2.1": "b64f926cbf74fd870a39b144971084323d895d51919b91e906328e7f81bea087"}
+    },
+    {
+     "id": "eden-nightly",
+     "name": "Eden nightly",
+     "channel": "nightly",
+     "type": "forgejo-nightly",
+     "host": "git.eden-emu.dev",
+     "repo": "eden-ci/nightly",
+     "link": "(https://nightly\\.eden-emu\\.dev/[^\\s)]+/Eden-Linux-([0-9a-f]{10})-aarch64-gcc-standard\\.AppImage)",
+     "zsync": "Eden-Linux-aarch64-gcc-standard.AppImage.zsync",
+     "format": "appimage",
+     "tested": {
+      "version": "ef22d01ad2",
+      "tag": "v1795995219.ef22d01ad2",
+      "published": "2026-11-30T01:37:58+01:00",
+      "url": "https://nightly.eden-emu.dev/v1795995219.ef22d01ad2/Eden-Linux-ef22d01ad2-aarch64-gcc-standard.AppImage",
+      "size": 71329721,
+      "sha256": "b778b3c2e47a9db0905bc2dec1db9e0cf0039f96c3f8512751676653adce3cc6"
+     }
     }
    ]
   }
