@@ -277,7 +277,7 @@ Games from the library that had never been played, installed and started. "Slowe
 |---|---|---|---|
 | VVVVVV | Linux x86-64, FEX (Steam Linux Runtime 3.0) | Gamepad works. 60.1 fps in the menu and first room; GPU 18 % at 200 MHz | As installed |
 | Into the Breach | Linux x86-64 (OpenGL), FEX through DuoDeck's x86 handler | Menu 59.1-59.3 fps (draws at 1280x720, its smallest size); GPU 37 % | As installed |
-| TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Play needs the on-screen keyboard (Steam + X). 3.6-4.1 fps with WineD3D (its command thread at 72-83 % of a core), 54.0-58.3 fps with Sarek | `duodeck-sarek %command%` |
+| TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Play needs the on-screen keyboard (Steam + X). 3.6-4.1 fps with WineD3D (its command thread at 72-83 % of a core), 54.0-58.3 fps with Sarek, the default for Direct3D 11 | As installed |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Gamepad works. 44.3-45.7 fps at the title, 36.4 fps in the first area; main thread 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title |
 | Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The shipped profile, no launch options |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | The gamepad does not move the main menu, touch does. Menu 41.2 fps; 11.4 fps on the opening tram ride before pass-through | Pass-through, on by default: menu 49.2 against 43.9 fps |
