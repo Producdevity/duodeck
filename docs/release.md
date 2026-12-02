@@ -35,6 +35,10 @@ cleanly if space runs low. `--no-sources` skips it; run it later with the same v
 
 `build-rootfs.sh` tags its result `duodeck-rootfs`, so a release build replaces the development one.
 
+DuoDeck's ScreenScraper developer ID is a build secret, never in the repository: `ScreenScraperDevId=` and
+`ScreenScraperDevPass=` lines in `~/.config/duodeck-build/screenscraper-developer` (or the file named by
+`DUODECK_SCREENSCRAPER_DEVELOPER`). Without it the build warns and ScreenScraper is off in the image.
+
 ## 2. Test
 
 Write the `.img.xz` to a fresh card and follow [the install guide](install.md) from start to finish on an RG DS

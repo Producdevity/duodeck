@@ -50,6 +50,10 @@ RUN install -d -o steam -g steam /roms /roms/ports \
 RUN sed -i 's/^#en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && echo LANG=en_US.UTF-8 > /etc/locale.conf && ln -sf /usr/share/zoneinfo/UTC /etc/localtime
 COPY overlay/ /
+# DuoDeck's ScreenScraper developer ID: a build secret, never in the repository (tools/build-rootfs.sh)
+RUN --mount=type=secret,id=screenscraper,required=false \
+    if [ -s /run/secrets/screenscraper ]; then \
+      install -Dm644 /run/secrets/screenscraper /usr/share/duodeck/artwork/screenscraper-developer; fi
 # x86 userspace for Steam's FEX tool, and the list of the Arch packages (with versions and licences) inside it
 COPY --from=fexroot fex-mesa.sqfs fex-mesa.packages.txt /usr/share/duodeck/
 COPY --from=tools /duodeck-screenshot /usr/local/bin/

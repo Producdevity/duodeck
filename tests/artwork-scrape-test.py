@@ -167,6 +167,7 @@ base = "http://127.0.0.1:%d" % server.server_port
 tmp = tempfile.mkdtemp()
 S.CACHE = os.path.join(tmp, "cache")
 S.CONF = os.path.join(tmp, "config", "artwork.conf")
+S.DEVELOPER = os.path.join(tmp, "screenscraper-developer")
 S.SGDB_API, S.SGDB_HOSTS = base + "/sgdb", ()
 S.SS_API, S.SS_HOSTS = base + "/ss", ()
 S.STEAM_SEARCH, S.STEAM_ASSETS = base + "/steam/search", base + "/steam/apps/%d/%s"
@@ -198,6 +199,21 @@ check(open(S.CONF).read().count("SteamGridDBKey"), 1, "a setting stays one line"
 check(stat.S_IMODE(os.stat(S.CONF).st_mode), 0o600, "settings file stays private after a write")
 S.set_value("SteamAppId.Some Game", "123")
 check(S.read_config()["steamappid.some game"], "123", "a store app id can be set for a title")
+
+# DuoDeck's own ScreenScraper developer ID
+check(S.status()["screenscraper_in_build"], False, "a build without the developer ID says so")
+with open(S.DEVELOPER, "w") as f:
+    f.write("ScreenScraperDevId=builtin\nScreenScraperDevPass=builtinpass\nSteamGridDBKey=not-taken\n")
+conf = S.read_config()
+check((conf["screenscraperdevid"], conf["screenscraperdevpass"], conf["steamgriddbkey"]), ("builtin", "builtinpass", "abc123"),
+      "the built-in developer ID fills in, and nothing else is taken from that file")
+check(S.status()["screenscraper_in_build"], True, "status sees the built-in developer ID")
+check("screenscraperdevid" in S.read_config(S.CONF), False, "reading one file does not merge the built-in ID")
+S.set_value("ScreenScraperDevId", "own")
+check(S.read_config()["screenscraperdevid"], "own", "the user's own developer ID wins")
+S.set_value("ScreenScraperDevId", "")
+check(S.read_config()["screenscraperdevid"], "builtin", "an empty value falls back to the built-in ID")
+os.unlink(S.DEVELOPER)
 for bad in (("nothing", "x"), ("SteamAppId.", "1"), ("SteamGridDBKey", "a\nb")):
     try:
         S.set_value(*bad)

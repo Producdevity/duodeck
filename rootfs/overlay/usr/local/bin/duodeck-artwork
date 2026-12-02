@@ -5,8 +5,7 @@
   duodeck-artwork [--json] status           which sources are on and how many games have scraped artwork
   duodeck-artwork set KEY                   one setting, its value read from standard input (so it is never in a
                                             command line); an empty value clears it. KEY: SteamGridDBKey,
-                                            ScreenScraperUser, ScreenScraperPass, ScreenScraperDevId,
-                                            ScreenScraperDevPass, SteamStore
+                                            ScreenScraperUser, ScreenScraperPass, SteamStore
   duodeck-artwork fetch                     starts the artwork job (duodeck-ports-sync --art) in the background; Steam
                                             shows the result from its next start
   duodeck-artwork clear [--misses]          forgets the downloads (or only the games no source knew)
@@ -36,8 +35,8 @@ def main(argv):
             print("sources on: %s; games with scraped artwork: %d" % (", ".join(on) or "none", data["games"]))
             for k, v in sorted(data["last"].items()):
                 print("%-14s last run: %s" % (k, v))
-            if data["needs_developer_id"]:
-                print("ScreenScraper needs a developer ID in %s" % S.CONF)
+            if not data["screenscraper_in_build"]:
+                print("ScreenScraper is not available in this build of DuoDeck")
     elif cmd == "set" and len(argv) >= 2:
         S.ensure_config()
         S.set_value(argv[1], sys.stdin.read().rstrip("\r\n"))

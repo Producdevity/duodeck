@@ -152,8 +152,8 @@ local function artwork(S, L, y)
   L.targets[#L.targets + 1] = fetch
   y = y + 56
   local note = "Keys and logins stay in this device's artwork.conf. Steam shows new artwork after its next start."
-  if d.art and d.art.needs_developer_id then
-    note = "ScreenScraper also needs a developer ID in artwork.conf before it is used. " .. note
+  if d.art and d.art.screenscraper_in_build == false then
+    note = "ScreenScraper is not available in this build of DuoDeck. " .. note
   end
   L.rows[#L.rows + 1] = {kind = "note", text = note, x = MARGIN, y = y, w = W}
   return y + 60

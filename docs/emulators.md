@@ -61,7 +61,7 @@ portrait capsule, wide capsule, hero (page header), logo and icon. For each type
 of the right shape wins, in this order:
 
 1. [SteamGridDB](https://www.steamgriddb.com) (needs your API key)
-2. [ScreenScraper](https://www.screenscraper.fr) (needs your login and a developer ID, see below)
+2. [ScreenScraper](https://www.screenscraper.fr) (needs your login; DuoDeck's own developer ID is built into the image)
 3. Steam's own store, for ports and other games that are also sold there (no key). It is not asked for ROM-based
    systems, and it takes a game only when exactly one store app has the same title and the store lists it as a game. For any
    other title, `SteamAppId.<title>=<id>` in the settings names the store app to use.
@@ -79,7 +79,7 @@ first use (`duodeck-artwork path`). One `Key=value` per line:
 | --- | --- |
 | `SteamGridDBKey` | API key from steamgriddb.com, Preferences, API |
 | `ScreenScraperUser`, `ScreenScraperPass` | your own screenscraper.fr login |
-| `ScreenScraperDevId`, `ScreenScraperDevPass` | developer ID of the software; DuoDeck has none of its own, so ScreenScraper stays off until you ask ScreenScraper for one |
+| `ScreenScraperDevId`, `ScreenScraperDevPass` | not needed: DuoDeck's developer ID comes with the image. Set only to use a developer ID of your own |
 | `SteamStore` | `on` (default) or `off` |
 | `SteamAppId.<title>` | a Steam app id to use for that title instead of searching the store |
 

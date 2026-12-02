@@ -20,7 +20,15 @@ done
 for arch in x64 x32 arm64ec; do
   [ -f out/d3dtest/sarek/$arch/dxgi.dll ] || { echo "run tools/build-d3dtests.sh first (out/d3dtest/sarek/$arch is missing)"; exit 1; }
 done
-docker build --platform linux/arm64 --build-arg BASE="$base" --build-context packages="$packages" \
+# ScreenScraperDevId=... and ScreenScraperDevPass=... lines; without the file ScreenScraper is off in the image
+screenscraper=${DUODECK_SCREENSCRAPER_DEVELOPER:-$HOME/.config/duodeck-build/screenscraper-developer}
+secret=()
+if [ -s "$screenscraper" ]; then
+  secret=(--secret "id=screenscraper,src=$screenscraper")
+else
+  echo "warning: $screenscraper is missing; ScreenScraper will be off in this image"
+fi
+docker build --platform linux/arm64 --build-arg BASE="$base" --build-context packages="$packages" ${secret[@]+"${secret[@]}"} \
   --build-context fexroot=out/fex-rootfs --build-context sarek=out/d3dtest/sarek -t duodeck-rootfs rootfs
 rm -rf "$packages"
 id=$(docker create --platform linux/arm64 duodeck-rootfs /bin/true)

@@ -15,6 +15,9 @@ import duodeck_emulator_covers as C
 
 CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
 CONF = os.path.join(CONFIG_HOME, "duodeck", "artwork.conf")
+# ScreenScraper gives each program a developer ID; DuoDeck's is put here at build time (tools/build-rootfs.sh)
+DEVELOPER = os.environ.get("DUODECK_ARTWORK_DEVELOPER", "/usr/share/duodeck/artwork/screenscraper-developer")
+DEVELOPER_KEYS = ("screenscraperdevid", "screenscraperdevpass")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "duodeck", "artwork")
 SGDB_API = "https://www.steamgriddb.com/api/v2"
 SGDB_HOSTS = ("steamgriddb.com",)
@@ -44,12 +47,9 @@ KEYS = {"steamgriddbkey": "SteamGridDBKey", "screenscraperuser": "ScreenScraperU
 TEMPLATE = """# DuoDeck artwork settings: one Key=value per line, nothing else. Only this user can read the file.
 # SteamGridDB: your API key (steamgriddb.com, Preferences, API).
 SteamGridDBKey=
-# ScreenScraper: your own login (screenscraper.fr). Its API also wants a developer ID for the software; DuoDeck has
-# none of its own, so ScreenScraper stays off until you ask them for one and enter it here.
+# ScreenScraper: your own login (screenscraper.fr).
 ScreenScraperUser=
 ScreenScraperPass=
-ScreenScraperDevId=
-ScreenScraperDevPass=
 # Steam's own artwork for games that are also on Steam: on or off.
 SteamStore=on
 # A Steam store app to use for one title, when the search cannot find it or it is a game for an emulator:
@@ -74,10 +74,20 @@ class NotFound(Exception):
 
 
 def read_config(path=None):
-    """{lower-case key: value} from the settings file; values are kept byte for byte."""
+    """{lower-case key: value} from the settings file; values are kept byte for byte. Without a path, DuoDeck's
+    ScreenScraper developer ID fills in where the user's file has none."""
+    out = read_file(path or CONF)
+    if path is None:
+        for key, value in read_file(DEVELOPER).items():
+            if key in DEVELOPER_KEYS and not out.get(key):
+                out[key] = value
+    return out
+
+
+def read_file(path):
     out = {}
     try:
-        with open(path or CONF, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
             for raw in f:
                 line = raw.rstrip("\r\n")
                 if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
@@ -329,8 +339,7 @@ class ScreenScraper(Source):
 
     def enabled(self):
         c = self.conf
-        return all(c.get(k) for k in ("screenscraperuser", "screenscraperpass", "screenscraperdevid",
-                                      "screenscraperdevpass"))
+        return all(c.get(k) for k in ("screenscraperuser", "screenscraperpass") + DEVELOPER_KEYS)
 
     def auth(self):
         c = self.conf
@@ -617,9 +626,8 @@ def status():
         except OSError:
             pass
     return {"sources": sources, "last": {k: v.get("state") for k, v in last.items()}, "games": len(games),
-            "has": {k: bool(conf.get(k)) for k in KEYS}, "needs_developer_id": bool(
-                conf.get("screenscraperuser") and conf.get("screenscraperpass") and not (
-                    conf.get("screenscraperdevid") and conf.get("screenscraperdevpass")))}
+            "has": {k: bool(conf.get(k)) for k in KEYS},
+            "screenscraper_in_build": all(conf.get(k) for k in DEVELOPER_KEYS)}
 
 
 def clear_cache(misses_only=False):
