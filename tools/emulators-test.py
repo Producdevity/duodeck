@@ -524,6 +524,23 @@ def main():
     check(os.listdir(bios + "/firmware") == [], "a zip that holds anything else is not unpacked")
     rc, out = sh("/usr/local/bin/duodeck-emu", "command", ROMS + "/switch/Game.nsp", user="steam")
     check("/app/AppRun -f -g " in out, "a Switch game starts in Eden, fullscreen")
+    lib, app = "/tmp/system-lib", "/tmp/app"
+    os.makedirs(lib)
+    os.makedirs(app)
+    for name in ("libvulkan_panfrost.so", "libvulkan_lvp.so", "libvulkan.so.1", "libGL.so"):
+        open(lib + "/" + name, "w").close()
+    vk = ("import sys; sys.path.insert(0, '/usr/lib/duodeck/python'); import duodeck_emulators as E; "
+          "print(E.host_vulkan(sys.argv[1]).get('SHARUN_EXTRA_LIBRARY_PATH'))")
+    _, out = sh("python3", "-I", "-c", vk, app + "/AppRun", env={"DUODECK_SYSTEM_LIB": lib})
+    check(out.strip() == "None", "an emulator that is not a sharun AppImage keeps its own Vulkan")
+    open(app + "/sharun", "w").close()
+    _, out = sh("python3", "-I", "-c", vk, app + "/AppRun", env={"DUODECK_SYSTEM_LIB": lib})
+    vk_dir = out.strip()
+    check(sorted(os.listdir(vk_dir)) == ["libvulkan_lvp.so", "libvulkan_panfrost.so"] and
+          os.readlink(vk_dir + "/libvulkan_panfrost.so") == lib + "/libvulkan_panfrost.so",
+          "a sharun AppImage loads the system's Vulkan drivers")
+    shutil.rmtree(lib)
+    shutil.rmtree(app)
     sh("/usr/local/bin/duodeck-ports-sync", user="steam")
     shortcuts, collections = steam_state()
     check("Eden" in shortcuts and "Game" in shortcuts and "Tool" in shortcuts and

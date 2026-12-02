@@ -42,6 +42,8 @@ DRASTIC_HOME = os.path.join(HOME, ".config/drastic")
 EDEN_DATA = os.path.join(HOME, ".local/share/eden")
 SWITCH_BIOS = os.path.join(BIOS, "switch")
 GPU_CLOCK = os.environ.get("DUODECK_GPU_CLOCK_DIR", "/run/duodeck-gpu-clock")
+SYSTEM_LIB = os.environ.get("DUODECK_SYSTEM_LIB", "/usr/lib")
+HOST_VULKAN = os.path.join(ROOT, "host-vulkan")
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
 USER_AGENT = "duodeck-emulators/1"
@@ -1652,10 +1654,24 @@ def request_gpu_clock(emu):
         pass
 
 
+def host_vulkan(exe):
+    """A sharun AppImage loads the Mesa it bundles, which lacks DuoDeck's Panfrost fixes and on this GPU offers only
+    Vulkan 1.0. Its ICD files name the driver without a path, so a folder of links to the system's drivers, searched
+    first, makes it use the system Mesa."""
+    if not os.path.exists(os.path.join(os.path.dirname(exe), "sharun")):
+        return {}
+    os.makedirs(HOST_VULKAN, exist_ok=True)
+    for name in os.listdir(SYSTEM_LIB):
+        if name.startswith("libvulkan_") and name.endswith(".so"):
+            link(os.path.join(SYSTEM_LIB, name), os.path.join(HOST_VULKAN, name))
+    return {"SHARUN_EXTRA_LIBRARY_PATH": HOST_VULKAN}
+
+
 def exec_emulator(emu, game=None):
     seed(emu)
     migrate(emu)
     argv, env = command(emu, game)
+    env.update(host_vulkan(argv[0]))
     if emu == "drastic":
         drastic_home(argv[0], game)
     elif emu == "eden":
