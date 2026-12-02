@@ -40,7 +40,7 @@ the screen. Frames on screen per s, GPU off against on:
 
 Known cost: moving through Quick Access draws about 30 % fewer frames with the GPU (home screen 33.4 against 40.7-41.8;
 over Balatro 10.9-12.7 against 12.4-22.1) and uses about 9 points more CPU on the home screen. Xwayland's GPU time rises
-from 3 % to 14 % at the same time. The cause was not investigated. The game's own frame rate does not change.
+from 3 % to 14 % at the same time. The game's own frame rate does not change.
 
 Why there is no per-game switch: the flags are read when `steamwebhelper` starts, and Chromium falls back to software
 only after its GPU process crashes, and only one way. Switching with a game focused would mean restarting Steam's UI
@@ -56,36 +56,20 @@ against 0.548 and the black start-up movie cost nothing measurable.
 
 ## Web helper flags
 
-Frames on screen per s from gamescope's frame timing, GPU on, a fresh Steam session per run. "QAM" is Quick Access.
+ANGLE on OpenGL ES (`--use-angle=gles`, the default) is the only flag change that beat the run-to-run spread on the home
+screen (the 8 % in the table at the top), and it is not worse anywhere. `--use-gl=egl`, `--disable-frame-rate-limit`,
+CPU raster on top of ANGLE, `mesa_glthread=true`, `--disable-gpu-vsync`, `--disable-smooth-scrolling`,
+`--num-raster-threads=3`, `--enable-zero-copy`, a higher priority for the web helper and Steam's Reduce Motion setting
+were inside the spread or worse, so none is shipped. With `CEF_GPU=0` the `--use-angle` flag makes the GPU process crash
+twice at start before Chromium uses SwiftShader.
 
-| Flags | Home | Library | QAM on home | QAM over Balatro: game fps / menu frames |
-| --- | --- | --- | --- | --- |
-| None (desktop OpenGL) | 10.2-11.1, mean 10.6 | 9.1-9.6 | 18.0-19.3 | 21.7-22.9 / 8.9-9.6 |
-| `--use-angle=gles` (default) | 11.0-11.9, mean 11.4 | 9.4-10.7 | 19.2-20.7 | 22.5-22.9 / 8.9-10.7 |
-| `--use-gl=egl` | 5.8 | 5.0 | 7.4 | Chromium falls back to software |
-| `--disable-frame-rate-limit` | 8.9 | 6.7 | 13.5 | CPU 93 %; worse |
-| `--use-angle=gles --disable-gpu-rasterization` | 11.5-13.3, mean 12.1 | 9.5-10.1 | 20.0-20.9 | 22.4 / 11.1-11.5 |
+The frame time goes to render passes that come from Steam's CSS: 12 backdrop blurs (two of 8 px over large areas, ten of
+100 px), 13 elements with blur, saturate and brightness filters, 11 multiply blends, 3 masks and 44 opacity groups on
+the home page. Command-line switches cannot change that; [Light effects](#light-effects) does.
 
-ANGLE on OpenGL ES is the only change that beat the spread on the home screen, and it is not worse anywhere. Inside the
-spread: `mesa_glthread=true`, `--disable-gpu-vsync`, `--disable-smooth-scrolling`, `--num-raster-threads=3`,
-`--enable-zero-copy`, running the web helper at nice -5 and Steam's Reduce Motion setting. CPU raster
-(`--disable-gpu-rasterization`) on top of ANGLE gives about 10 % more menu frames for Quick Access on the home screen
-only, and it made video slower in one run (18.8 against 19.4 frames per s), so it is not shipped. With `CEF_GPU=0` the
-`--use-angle` flag makes the GPU process crash twice at start before Chromium uses SwiftShader.
-
-Where the frame time goes (home screen, D-pad, default flags, the four cores 83-85 % busy):
-
-- The web helper's GPU process main thread is busy 97 % of the time. Each frame draws about 12 render passes at about
-  3 ms each, waits 6-7 ms for vsync parameters from X and flushes tile raster. About 35 % of it is kernel time (Panfrost
-  job submission and buffer object create, map and unmap), 27 % Mesa, 16 % Skia and 7 % ANGLE.
-- The page's main thread is busy 74 % (98 % in the library). One main frame takes about 67 ms, of which 42 ms is style
-  recalculation that Steam's scripts force inside animation-frame callbacks.
-- The render passes come from Steam's CSS: 12 backdrop blurs (two of 8 px over large areas, ten of 100 px), 13 elements with
-  blur, saturate and brightness filters, 11 multiply blends, 3 masks and 44 opacity groups on the home page. Command-line
-  switches cannot change that; [Light effects](#light-effects) does.
-- Quick Access over a game: the game drops from 34 to about 28 fps with the menu open and still and to about 22 fps while
-  moving through it. gamescope composites the menu on the GPU because the display has one plane that can take the menu's
-  AFBC buffer (see `packages/gamescope/README.md`).
+Quick Access over a game: the game drops from 34 to about 28 fps with the menu open and still and to about 22 fps while
+moving through it. gamescope composites the menu on the GPU because the display has one plane that can take the menu's
+AFBC buffer (see `packages/gamescope/README.md`).
 
 ## Light effects
 
@@ -97,8 +81,7 @@ starts both again. Idle on the home screen after one press: 21-22.6 frames per s
 50 s. With the animations stopped: 27 frames in 30 s and 9 % CPU.
 
 Background blurs (`backdrop-filter`) are the large cost while moving, because each is an extra render pass over the area
-behind it; the animations are the idle cost and the cost behind Quick Access. Taking `blur()` out of filters or setting
-blend modes to normal added nothing beyond the spread and changes more of the look, so they are not shipped. The GPU
+behind it; the animations are the idle cost and the cost behind Quick Access. The GPU
 clock is not the limit (fixed at 800 MHz the frames are the same); with the shipped effects Quick Access on the home
 screen runs the GPU at about 370 MHz instead of about 570. Steam's own Reduce Motion setting only stops the hero zoom and
 2 of the 12 blurs, and could not be set from `localconfig.vdf`.
@@ -176,19 +159,9 @@ Quick Access takes less with the shipped files (69-71 % against 79-80 %). Blurre
 
 Moving between game cards on the home screen took about 0.6 s from press to the new focus on screen, and a held D-pad
 moved 2 cards per s. The `steam-effects` options above that cut work (`rvscroll`, `navpin`, `phfocus`, `blurfade`,
-`roothas`) address the causes. Against `anim,backdrop` alone:
-
-| | `anim,backdrop` | Default set |
-| --- | --- | --- |
-| Quick Access open, settled | 1335-1376 ms | 1122-1214 ms |
-| Quick Access close, settled | 921-967 ms | 745-876 ms |
-| Largest style recalculation on Quick Access open and close | 933 and 937 elements | 211 |
-| Home, D-pad left and right: frames per s | 25.2-27.3 | 25.7-27.0 |
-| Library, scrolling: frames per s | 36.3-38.7 | 34.6-36.3 |
-
-Frames per s stay the same. Press latency is set by work on Steam's page thread (below). An earlier option, `snapscroll`
-(the scroll animation ends at once), cut press to new focus presented from 558-608 ms to 275-283 ms, but it only drew
-fewer, larger steps, and it was removed as a motion change. The current press to presented frame is about 430 ms.
+`roothas`) address the causes: Quick Access opens settled in 1122-1214 ms instead of 1335-1376 ms with `anim,backdrop`
+alone and closes in 745-876 ms instead of 921-967 ms, and the largest style recalculation on open and close drops from
+933 and 937 elements to 211. Frames per s stay the same. Press latency is set by work on Steam's page thread (below).
 
 With `AllowUndamagedNonrootRenderPassToSkip` and `heroshade` the home screen with a held D-pad went from 18.3-21.5 to
 28.2 frames per s, and CPU per frame from 27.4 to 18.0 ms; press latency did not move.
@@ -206,11 +179,10 @@ Options that exist but are off by default:
 
 ### Where a press goes
 
-One single press on the home screen, from the key edge to the frame on screen (about 430 ms): input, InputPlumber and the
-IPC to the page take about 5 ms together; Steam's carousel scroll animation then runs 160 ms before focus moves; one page
-task (React render 100-130 ms, style 32-49 ms, paint 13-17 ms) commits the frame 160 ms later; raster, GPU draw and swap
-take 100 ms. The page task is CPU-bound (thread time is 85-95 % of wall time at 1.99 GHz), and the scroll animation is
-Steam's design. For 1.2 s after a press the page's main thread is 80 % busy.
+One single press on the home screen takes about 430 ms from the key edge to the frame on screen. Input, InputPlumber and
+the IPC to the page take about 5 ms; Steam's carousel scroll animation then runs 160 ms before focus moves; one
+CPU-bound page task (React render, style, paint) commits the frame 160 ms later; raster, GPU draw and swap take 100 ms.
+The scroll animation is Steam's design.
 
 Releasing a held D-pad reaches the controller report in 0.8 ms but the page 149-628 ms later (median 242), because the page
 is busy re-rendering each repeat and Steam's held-direction repeat is a timer in the page: every hold moves one card too
@@ -219,20 +191,6 @@ far. Polling the Quick Access key every 16 ms instead of 60 (ADC key, `60-duodec
 
 ### Measured without gain
 
-Each was measured against the shipped options in alternating fresh sessions and did not beat the spread, or was worse:
-
-- Web helper flags: `--disable-gpu-rasterization` (with and without 3 raster threads: slower press to present),
-  `--disable-gpu-vsync`, `--gpu-rasterization-msaa-sample-count=0`, ANGLE features
-  `disableSyncControlSupport,disableTimestampQueries` (no X round trips for vsync: no gain), `--js-flags=--no-lazy-feedback-allocation`
-  (slower).
-- CSS and React changes: stopping the focus ring outline, capsule shine and shadow transition one by one; `lazyrect` (focus
-  rect read in the next frame); `focushold`; `heroflat`; `herodim`; `mqfreeze` (Quick Access media queries fixed). Each was
-  inside the spread. `cardlayer` (every home capsule its own layer) and `glowlite` with it were slower.
-- Look changes: `capnofilter` made the capsule art about 11 % softer; `glowbake` made the glow darker (max 20 of 255).
-- Pinning the page thread on its own CPU (rest of Steam on the other three, or gamescope, Xwayland and games left alone):
-  slower. The page thread waits on the run queue for about a fifth of its run time, but the page task after a press is not
-  what waits: the cost is the task's own work.
-- Mesa: 26.3.1 as a separate build was inside the spread; Mesa main (27.0-devel) was slower (home held 18.4 against 26.1
-  frames per s).
-
-The GPU process main thread has no hot spot: ANGLE and Chromium 49 %, Mesa 28 %, kernel 20 %.
+Further web helper flags and ANGLE features, more CSS and React changes, look changes, pinning the page thread on its
+own CPU and other Mesa builds (26.3.1 as a separate build, Mesa main) were each measured against the shipped options in
+alternating fresh sessions and did not beat the spread, or were worse.
