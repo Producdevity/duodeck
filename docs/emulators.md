@@ -150,7 +150,10 @@ melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screen
 and Panfrost offers 3.1, which has everything melonDS uses, so DuoDeck starts it with `MESA_GL_VERSION_OVERRIDE=3.2`.
 DuoDeck builds melonDS from its release source with a few patches (`packages/melonds`): texture memory goes to the GPU
 only when it changed, both screens go up in one upload, the 3D frame a game captures is read back in the GPU's own
-pixel order, and debug messages from the emulated console stay out of the log. Upstream melonDS switches itself to its
+pixel order, and debug messages from the emulated console stay out of the log. A fix in the JIT makes homebrew built
+with current devkitPro libnds (calico) start: when it returns from an interrupt with `ldm sp!, {..., pc}^`, upstream's
+JIT writes the stack pointer back after switching modes, so the interrupted code gets a wrong stack and the game shows
+two white screens. Upstream melonDS switches itself to its
 CPU renderer for good when it cannot get an OpenGL context; DuoDeck's build shows an error and quits instead, and the
 first start after an update moves settings left on the CPU renderer back to OpenGL. The emulation waits for every 3D
 frame that the GPU draws, so while melonDS runs the GPU stays at its highest clock (`duodeck-gpu-clock`); the clock

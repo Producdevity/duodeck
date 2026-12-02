@@ -1,0 +1,53 @@
+--- a/src/ARMJIT_A64/ARMJIT_Compiler.h	2026-12-02 23:14:19
++++ b/src/ARMJIT_A64/ARMJIT_Compiler.h	2026-12-02 23:14:19
+@@ -186,7 +186,7 @@
+     void T_Comp_BL_LONG_2();
+     void T_Comp_BL_Merged();
+ 
+-    s32 Comp_MemAccessBlock(int rn, BitSet16 regs, bool store, bool preinc, bool decrement, bool usermode, bool skipLoadingRn);
++    s32 Comp_MemAccessBlock(int rn, BitSet16 regs, bool store, bool preinc, bool decrement, bool usermode, bool skipLoadingRn, bool writebackBeforeJump = false);
+ 
+     void Comp_Mul_Mla(bool S, bool mla, Arm64Gen::ARM64Reg rd, Arm64Gen::ARM64Reg rm, Arm64Gen::ARM64Reg rs, Arm64Gen::ARM64Reg rn);
+ 
+--- a/src/ARMJIT_A64/ARMJIT_LoadStore.cpp	2026-12-02 23:14:19
++++ b/src/ARMJIT_A64/ARMJIT_LoadStore.cpp	2026-12-02 23:14:19
+@@ -465,7 +465,7 @@
+     Comp_MemAccess(CurInstr.T_Reg(8), 13, Op2(offset), 32, load ? 0 : memop_Store);
+ }
+ 
+-s32 Compiler::Comp_MemAccessBlock(int rn, BitSet16 regs, bool store, bool preinc, bool decrement, bool usermode, bool skipLoadingRn)
++s32 Compiler::Comp_MemAccessBlock(int rn, BitSet16 regs, bool store, bool preinc, bool decrement, bool usermode, bool skipLoadingRn, bool writebackBeforeJump)
+ {
+     IrregularCycles = true;
+ 
+@@ -780,6 +780,16 @@
+ 
+     if (!store && regs[15])
+     {
++        // LDM with PC and S restores CPSR and switches register banks, so the base has to be written back first
++        if (writebackBeforeJump)
++        {
++            ARM64Reg base = MapReg(rn);
++            if (decrement)
++                SUB(base, base, regsCount * 4);
++            else
++                ADD(base, base, regsCount * 4);
++        }
++
+         ARM64Reg mapped = MapReg(15);
+         Comp_JumpTo(mapped, Num == 0, usermode);
+     }
+@@ -803,9 +813,11 @@
+         writeback = Num == 0
+             && (!(regs & ~BitSet16(1 << CurInstr.A_Reg(16)))) || (regs & ~BitSet16((2 << CurInstr.A_Reg(16)) - 1));
+ 
+-    s32 offset = Comp_MemAccessBlock(CurInstr.A_Reg(16), regs, !load, pre, !add, usermode, load && writeback);
++    bool exceptionReturn = load && usermode && regs[15];
++    s32 offset = Comp_MemAccessBlock(CurInstr.A_Reg(16), regs, !load, pre, !add, usermode, load && writeback,
++        exceptionReturn && writeback);
+ 
+-    if (writeback && offset)
++    if (writeback && offset && !exceptionReturn)
+     {
+         if (offset > 0)
+             ADD(rn, rn, offset);
