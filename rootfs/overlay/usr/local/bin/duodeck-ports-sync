@@ -85,9 +85,10 @@ def find_ports():
         image = images.get(script.name)
         cover = first(directory, ["cover.png", "cover.jpg"]) or (image if image and image.is_file() else None)
         screenshot = first(directory, ["screenshot.png", "screenshot.jpg"])
-        ports.append({"name": titles.get(script.name, script.stem), "exe": PORT_EXE, "args": quote(str(script)),
+        name = titles.get(script.name, script.stem)
+        ports.append({"name": name, "exe": PORT_EXE, "args": quote(str(script)),
                       "start": str(PORTS), "cover": cover or screenshot, "screenshot": screenshot or cover,
-                      "logo": first(directory, ["logo.png"])})
+                      "logo": first(directory, ["logo.png"]), "scrape": {"title": name, "system": "ports"}})
     pm = PORTS / "PortMaster"
     shot = first(pm, ["screenshot.png"])
     ports.append({"name": "PortMaster", "exe": PM_EXE, "args": "", "start": str(PORTS), "cover": shot,
@@ -173,6 +174,9 @@ def emulation_entries(E, create, with_covers):
         out.append({"name": name, "exe": EMU_EXE, "args": "play " + quote(path), "start": os.path.dirname(path),
                     "collection": spec["full"],
                     "needs_art": True,
+                    "scrape": {"title": E.display_title(cov["name"]) if cov.get("name") else name,
+                               "system": game["system"], "file": os.path.basename(path),
+                               "libretro": bool(spec.get("libretro"))},
                     "fingerprint": "%d:%s:%s:%s" % (ART_VERSION, spec["color"], stamp(path), cov_key),
                     "make_art": lambda name=name, spec=spec, path=path, cov=cov: art_module().cover_art(
                         E.display_title(cov["name"]) if cov.get("name") else name, spec["name"], spec["color"],
@@ -648,6 +652,17 @@ def icon_path(appid):
     return DATA / "icons" / ("%d.png" % appid)
 
 
+def scraper():
+    """The artwork scraper, or None when its module is missing (an image without it keeps the generated art)."""
+    if LIB not in sys.path:
+        sys.path.insert(0, LIB)
+    try:
+        import duodeck_art_scrape as S
+    except ImportError:
+        return None
+    return S, S.Scraper()
+
+
 def put_file(path, data):
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
@@ -697,14 +712,25 @@ def art_main():
     grid = cfg / "grid"
     start = time.time()
     done = 0
+    scrape = scraper()
     for p in find_ports() + (find_emulation(create=False, with_covers=True) or []):
         appid = appids.get((p["exe"], p["args"]))
-        if appid is None or state.get(str(appid)) == p["fingerprint"] and \
-                (not p["needs_art"] or (grid / ("%dp.png" % appid)).exists()):
+        if appid is None:
+            continue
+        found = {}
+        if scrape and p.get("scrape"):
+            try:
+                found = scrape[1].for_entry(p["scrape"])
+            except Exception as e:  # noqa: BLE001
+                print("duodeck-ports-sync: no scraped artwork for %s: %s" % (p["name"], e))
+        fingerprint = p["fingerprint"] + (":" + scrape[0].key(found) if found else "")
+        if state.get(str(appid)) == fingerprint and (not p["needs_art"] or (grid / ("%dp.png" % appid)).exists()):
             continue
         t = time.time()
         try:
             images = p["make_art"]()
+            if found:
+                images.update(scrape[0].images(found))
         except Exception as e:  # noqa: BLE001
             print("duodeck-ports-sync: no artwork for %s: %s" % (p["name"], e))
             continue
@@ -721,10 +747,12 @@ def art_main():
             put_file(icon, images["icon"])
         else:
             icon.unlink(missing_ok=True)
-        state[str(appid)] = p["fingerprint"]
+        state[str(appid)] = fingerprint
         put_file(STATE, json.dumps(state, indent=1).encode())
         done += 1
-        print("%s artwork %s (%.1f s)" % (time.strftime("%FT%TZ", time.gmtime()), p["name"], time.time() - t))
+        web = sorted({"%s %s" % (kind, src) for kind, (_, src) in found.items()})
+        print("%s artwork %s (%.1f s)%s" % (time.strftime("%FT%TZ", time.gmtime()), p["name"], time.time() - t,
+                                           ", from the web: " + ", ".join(web) if web else ""))
     stale = [k for k in state if int(k) not in appids.values()]
     for k in stale:
         del state[k]
