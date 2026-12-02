@@ -1369,8 +1369,8 @@ def clean_title(path):
 
 
 def display_title(name):
-    """A No-Intro or Redump style name as people say it: no tags, and "Legend of Zelda, The - X" as
-    "The Legend of Zelda - X"."""
+    """A No-Intro or Redump style name as people say it: no tags, and "Example Quest, The - X" as
+    "The Example Quest - X"."""
     name = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", name).replace("_", " ").strip()
     head, sep, tail = name.partition(" - ")
     m = re.match(r"(.+), (The|A|An)$", head)

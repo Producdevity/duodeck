@@ -50,7 +50,7 @@ def nds_info(path):
     lines = [l.strip() for l in text.split("\n") if l.strip()]
     if not lines:
         return {"icon": icon}
-    # three lines are the name split in two ("The Legend of Zelda:" / "Spirit Tracks") and the publisher
+    # three lines are the name split in two ("The Example Quest:" / "Second Part") and the publisher
     return {"title": " ".join(lines[:-1]) if len(lines) > 2 else lines[0],
             "publisher": lines[-1] if len(lines) > 1 else None, "icon": icon}
 
