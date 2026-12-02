@@ -1,0 +1,44 @@
+Subject: [PATCH] panvk: clamp JM fragment job bounds to the framebuffer
+
+The tiling area can reach past the framebuffer: AFBC alignment widens
+it, and so does a render area larger than the attachments. The
+framebuffer descriptor's bounds are clamped to the framebuffer, as is
+the fragment job payload gallium builds from them, but panvk's JM
+fragment job took its tile bounds from the unclamped tiling area. Tiles
+outside the framebuffer make the job fail with TILE_RANGE_FAULT and the
+render pass is lost.
+
+Eden on Mali-G52 at 0.5x resolution (640x360), same game: 2
+TILE_RANGE_FAULTs about 35 s after launch in each of two runs before,
+none in a run after.
+---
+ src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c | 16 +++++++++++-----
+ 1 file changed, 11 insertions(+), 5 deletions(-)
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 09cbf4a..7eaf574 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -45,12 +45,18 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
+    if (!job_ptr.gpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
++   /* The tiling area can reach past the framebuffer (render area, AFBC
++    * alignment). The framebuffer descriptor bounds are clamped, and tiles
++    * outside them make the job fail with TILE_RANGE_FAULT. */
++   assert(pan_fb_bbox_is_valid(fb->tiling_area_px));
++   const struct pan_fb_bbox bbox_px = pan_fb_bbox_clamp(
++      fb->tiling_area_px, pan_fb_bbox_from_xywh(0, 0, fb->width_px, fb->height_px));
++
+    pan_section_pack(job_ptr.cpu, FRAGMENT_JOB, PAYLOAD, payload) {
+-      assert(pan_fb_bbox_is_valid(fb->tiling_area_px));
+-      payload.bound_min_x = fb->tiling_area_px.min_x >> MALI_TILE_SHIFT;
+-      payload.bound_min_y = fb->tiling_area_px.min_y >> MALI_TILE_SHIFT;
+-      payload.bound_max_x = fb->tiling_area_px.max_x >> MALI_TILE_SHIFT;
+-      payload.bound_max_y = fb->tiling_area_px.max_y >> MALI_TILE_SHIFT;
++      payload.bound_min_x = bbox_px.min_x >> MALI_TILE_SHIFT;
++      payload.bound_min_y = bbox_px.min_y >> MALI_TILE_SHIFT;
++      payload.bound_max_x = bbox_px.max_x >> MALI_TILE_SHIFT;
++      payload.bound_max_y = bbox_px.max_y >> MALI_TILE_SHIFT;
+ 
+       payload.framebuffer = fbd;
+    }
