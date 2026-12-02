@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Steam artwork for emulators and games, made on the device from what is already there: an emulator's own icon,
-and for games the icon and title inside the game file (DS banner, 3DS SMDH, Switch homebrew NACP, PSP ICON0/PIC1/PARAM.SFO), otherwise a
-card in the system's colour with the game's name. cover_art lays out the libretro covers that
-duodeck_emulator_covers fetched; this module downloads nothing."""
+and for games the icon and title inside the game file (DS banner, 3DS SMDH, Switch homebrew NACP, PSP
+ICON0/PIC1/PARAM.SFO), otherwise a card in the system's colour with the game's name. cover_art lays out the libretro
+covers that duodeck_emulator_covers fetched; this module downloads nothing."""
 import functools
 import io
 import os

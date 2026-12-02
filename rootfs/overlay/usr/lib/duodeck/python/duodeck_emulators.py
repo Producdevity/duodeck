@@ -117,6 +117,7 @@ def iso_epoch(text):
 def rank(upstream, published=None):
     """Orders releases; a nightly has no version number, so it is ordered by the day it was published."""
     if (upstream or "").startswith("nightly-"):
+        # A nightly always outranks a stable.
         return [(2, iso_epoch(published))]
     return version_key(upstream)
 
@@ -373,8 +374,8 @@ def available(emu=None, refresh=False):
 
 
 def nightly_entries(emu, src, have, builtin, refresh):
-    """Nightlies of a CI repository whose releases carry no files: the download link is in each release's notes. The
-    build DuoDeck tested comes from the catalogue, so it installs when the listing is unreachable or has moved on."""
+    """Nightlies of a CI repository whose releases carry no files; the link is in each release's notes. The catalogue's
+    tested build installs even when the listing is unreachable."""
     pattern, out, seen = re.compile(src["link"]), [], set()
 
     def entry(commit, url, published, tag, tested=None):
@@ -434,20 +435,19 @@ def verified(entry):
 
 
 def channels(emu):
-    """The release channels an emulator has; every emulator has a stable one."""
     found = {s.get("channel", "stable") for s in emulator(emu).get("sources", [])}
     return ["stable"] + (["nightly"] if "nightly" in found else [])
 
 
 def channel(emu):
-    """The channel installs and updates follow: the user's choice, else the catalogue's, else stable."""
+    """User's choice, else the catalogue's, else stable."""
     chosen = settings()["channel"].get(emu) or emulator(emu).get("channel")
     return chosen if chosen in channels(emu) else "stable"
 
 
 def pick_entry(emu, version, entries):
-    """stable and nightly are those channels' recommended builds (a nightly channel offers the one DuoDeck tested);
-    latest is the recommended build of the channel the user follows."""
+    """stable and nightly pick that channel's recommended build; latest picks the one the user follows. A nightly
+    channel's recommended build is the one DuoDeck tested."""
     entries = [e for e in entries if e["emulator"] == emu]
     if version in ("stable", "latest", "nightly"):
         want = channel(emu) if version == "latest" else version
@@ -1667,9 +1667,9 @@ def request_gpu_clock(emu):
 
 
 def host_vulkan(exe):
-    """A sharun AppImage loads the Mesa it bundles, which lacks DuoDeck's Panfrost fixes and on this GPU offers only
-    Vulkan 1.0. Its ICD files name the driver without a path, so a folder of links to the system's drivers, searched
-    first, makes it use the system Mesa."""
+    """sharun AppImages load their bundled Mesa, which lacks the Panfrost fixes and offers only Vulkan 1.0 here. Its
+    ICD files give no driver path, so a folder of links to the system drivers on SHARUN_EXTRA_LIBRARY_PATH makes it
+    use them."""
     if not os.path.exists(os.path.join(os.path.dirname(exe), "sharun")):
         return {}
     os.makedirs(HOST_VULKAN, exist_ok=True)

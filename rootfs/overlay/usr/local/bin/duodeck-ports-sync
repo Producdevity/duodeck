@@ -31,7 +31,6 @@ PM_EXE = "/usr/local/bin/duodeck-portmaster"
 EMU_EXE = "/usr/local/bin/duodeck-emu"
 OWNED = (PORT_EXE, PM_EXE, EMU_EXE)
 PORTS_COLLECTION, EMULATORS_COLLECTION = "PortMaster", "Emulators"
-# Former collection names
 RENAMED_COLLECTIONS = {"Nintendo GameCube (Experimental)": "Nintendo GameCube",
                        "Nintendo Wii (Experimental)": "Nintendo Wii"}
 LIB = "/usr/lib/duodeck/python"
@@ -472,8 +471,8 @@ def create_cloud_collection(cfg, name, write):
 
 
 def edit_cloud_collection(cfg, cid, write, name=None):
-    """Renames a collection in Steam's cloud storage copy, or with no name deletes it (the entry keeps only key, time
-    and version), and lists its key as modified so Steam uploads the change."""
+    """Renames a collection in Steam's cloud storage copy, or with no name marks it deleted, and lists its key as
+    modified so Steam uploads the change."""
     storage = cfg / "cloudstorage"
     path, modified = storage / "cloud-storage-namespace-1.json", storage / "cloud-storage-namespace-1.modified.json"
     entries = json.loads(path.read_text())

@@ -23,7 +23,7 @@ new games the next time it starts (or run `duodeck-ports-sync` while Steam is st
 | `psx` | PlayStation | RetroArch (SwanStation with a BIOS, PCSX ReARMed without) | `.cue .chd .pbp .m3u` |
 | `megadrive`, `mastersystem`, `gamegear`, `segacd` | Sega | RetroArch (Genesis Plus GX) | `.md .bin .sms .gg .cue .chd` |
 | `gc`, `wii` | GameCube, Wii | Dolphin, once installed | `.iso .rvz .gcz .wbfs .ciso .dol` |
-| `switch` | Nintendo Switch | Eden, once installed | `.nsp .xci .nro .nso .nca` |
+| `switch` | Nintendo Switch | Eden, once installed | `.nsp .xci .nro .nso .nca .nsz .xcz` |
 
 The `_readme.txt` in each folder is the complete list. Multi-disc games: list the `.cue` files in an `.m3u`; Steam
 then shows one entry for the game.
@@ -50,7 +50,7 @@ A `.zip` of the firmware's `.nca` files, with any name, can lie in `~/Emulation/
   start. Its log is `~/.local/share/duodeck/ports-sync-art.log`. `duodeck-emulators covers` fetches all covers at
   once.
 - Games the database does not know (most homebrew), and all games while offline, get artwork made on the device: the
-  icon and title inside the game file where the format has them (DS, 3DS, PSP), otherwise a card with the title in
+  icon and title inside the game file where the format has them (DS, 3DS, PSP, Switch homebrew `.nro`), otherwise a card with the title in
   the system's colour. Custom artwork set in Steam is kept.
 - Removing a game file removes its entry at the next Steam start.
 
@@ -146,7 +146,7 @@ duodeck-emulators config channel.eden stable   # stable or nightly (default: the
 
 - Releases come from the emulator's official release page: GitHub (PPSSPP, GBA DS) or, for Eden, the project's own
   server, `git.eden-emu.dev`. A release without a sha256 is refused. Eden publishes none, so DuoDeck's catalogue pins
-  the sha256 of each Eden release it has checked, and a newer release is installable once the catalogue names it.
+  the sha256 of each Eden release it has checked; a newer stable release is installable once the catalogue names it.
   GBA DS's own update check is off; DuoDeck installs its releases. RetroArch and its cores come with DuoDeck's
   system packages and update with DuoDeck.
 - An emulator can have a nightly channel next to its releases; only Eden does (the others publish no Linux arm64
