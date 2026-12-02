@@ -42,16 +42,16 @@ if [ -d "$scout" ]; then
   [ -d "$legacy" ] && export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$legacy/x86_64:$legacy/i386"
 fi
 
-# The game's profile (docs/profiles.md), rendered per app into lines "set NAME VALUE" (after "session NAME VALUE" when
-# session.conf sets it too), "resolution WxH", "exe NAME", "arg WORD" and "device NAME". A variable set by a launch
-# option wins; one that only holds session.conf's value gives way to the profile.
-# DUODECK_PROFILE=0 as a launch option and DUODECK_PROFILES=0 in session.conf switch it off.
+# Profile: rendered per app by "duodeck-components profile render" (docs/profiles.md); a launch option wins; DUODECK_PROFILE=0 / DUODECK_PROFILES=0 switch it off.
+profiles_off() {
+  [ "$(sed -n 's/^[[:space:]]*DUODECK_PROFILES=\([^#]*\).*/\1/p' /etc/duodeck/session.conf 2>/dev/null | tail -n 1 | tr -d "\"' \t")" = 0 ]
+}
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 resolution=
 appid=${SteamAppId:-${STEAM_COMPAT_APP_ID:-${SteamGameId:-}}}
 case $appid in '' | *[!0-9]* | 0) appid= ;; esac
 rendered=$HOME/.local/share/duodeck/profiles/.rendered/$appid.env
-if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:-1}" != 0 ] && [ -r "$rendered" ] &&
-  ! grep -qx 'DUODECK_PROFILES=0' /etc/duodeck/session.conf 2>/dev/null; then
+if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:-1}" != 0 ] && [ -r "$rendered" ] && ! profiles_off; then
   launches=$HOME/.local/share/duodeck/components/launches
   mkdir -p "$launches" 2>/dev/null
   note=$launches/$appid.native.log
@@ -70,7 +70,7 @@ if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:
         fi
         pn= pv=
         ;;
-      exe) exe=$name ;;
+      exe) exe=$(lower "$name") ;;
       device) echo "device $name" >>"$note" 2>/dev/null ;;
       resolution) resolution=$name ;;
       arg) [ -n "$extra" ] && printf '%s\n' "${name}${value:+ $value}" >>"$extra" ;;
@@ -84,7 +84,8 @@ if [ -n "$appid" ] && [ -z "$DUODECK_PROFILE_APPLIED" ] && [ "${DUODECK_PROFILE:
       shift
       set -- "$@" "$word"
       i=$((i + 1))
-      if [ "${word##*/}" = "$exe" ]; then
+      base=${word##*/}
+      if [ "$(lower "${base##*\\}")" = "$exe" ]; then
         while IFS= read -r word; do set -- "$@" "$word"; done <"$extra"
         while [ "$i" -lt "$total" ]; do
           word=$1
