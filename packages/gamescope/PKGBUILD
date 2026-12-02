@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.14
+pkgrel=1.15
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -90,6 +90,7 @@ source=(
   0014-wlserver-touch-click-waits-for-the-app-to-draw.patch
   0015-xwayland-second-monitor-for-dual-screen-clients.patch
   0016-rendervulkan-warm-up-the-pipeline-cache-on-idle-cpu.patch
+  0017-steamcompmgr-report-native-wayland-windows-to-steam.patch
 )
 b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff03d0a73d75cbc76f15198ba19d8c0185e676aa27fa8b3dfba576ae0278'
         'SKIP'
@@ -114,7 +115,8 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         'bb1ba758f32e65789549759ff11051f4f2e4e5926925b798f6e97ecc2bea8176da67772539df3ae5a4f8d1c82998e4bb378407d5842843b94ee56ace6f8376e6'
         'f0d43d967253cb3fbf0d0d11e79892f5b4741bb2ae3c6e40d97b7d54b5151b296b8fb737e6096a7d139951a4212adc43f85826bd2cec9857d00c83c62ed2f063'
         '3ea21917871e2e098e73edd99a2a64bf54b684bd4e83fccc3f1ca5179e30f997a17759d98a92b31307c8706463eab042c45ca29e00ca1f7fbc7ea393ab33ebac'
-        '6d12979aa66c289f02091821ae05cd88ed8ecab5b6e15b9a09b8ad12f24f9c21fa495d4dc2eeffd0b47842a25671062899b9a743ff0f5dfb10f966bb3c460278')
+        '6d12979aa66c289f02091821ae05cd88ed8ecab5b6e15b9a09b8ad12f24f9c21fa495d4dc2eeffd0b47842a25671062899b9a743ff0f5dfb10f966bb3c460278'
+        '8ff61174008d104bd9b9db957b8e694f0405a33f26c535d7e4daa5abea9f158f78e1da2822d2a7bc9883957033538be1df61a37be733ae35c65c63b4d0273d12')
 
 prepare() {
   cd gamescope
@@ -135,6 +137,7 @@ prepare() {
   patch -Np1 -i ../0014-wlserver-touch-click-waits-for-the-app-to-draw.patch
   patch -Np1 -i ../0015-xwayland-second-monitor-for-dual-screen-clients.patch
   patch -Np1 -i ../0016-rendervulkan-warm-up-the-pipeline-cache-on-idle-cpu.patch
+  patch -Np1 -i ../0017-steamcompmgr-report-native-wayland-windows-to-steam.patch
 
   meson subprojects download
 

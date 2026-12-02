@@ -1,0 +1,169 @@
+From ee0e1f9327b5a22798bdcaecbed03e8af0ab0d9e Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Wed, 2 Dec 2026 22:23:23 +0100
+Subject: [PATCH] steamcompmgr: report native Wayland windows to Steam
+
+A native Wayland client started by Steam gets its app ID from the reaper like an
+X11 game, but the loop that fills GAMESCOPE_FOCUSABLE_APPS and
+GAMESCOPE_FOCUSABLE_WINDOWS skipped every window that is not an Xwayland one.
+Steam keeps a starting game's app ID behind its own (769) in
+GAMESCOPECTRL_BASELAYER_APPID until the game's window is listed there, so the
+game ran behind Steam's launch spinner.
+
+Mapped xdg toplevels are now reported. Their window IDs carry the top bit, which
+X11 window IDs never set, so GAMESCOPECTRL_BASELAYER_WINDOW and
+GAMESCOPE_FOCUSED_WINDOW can name them without a collision. XDG windows also
+carry their client's pid. A mixed X11/XDG focus comparison no longer reads
+Xwayland state from the XDG window.
+
+Origin: ValveSoftware/gamescope pull request 2314 (open, first commit and the
+pid from the second), with the comparison guard from pull request 2506.
+---
+ src/steamcompmgr.cpp        | 47 +++++++++++++++++++++++++++++--------
+ src/steamcompmgr_shared.hpp |  1 +
+ src/wlserver.cpp            |  6 +++++
+ 3 files changed, 44 insertions(+), 10 deletions(-)
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 13a1e77..27b7462 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4218,6 +4218,11 @@ is_focus_priority_greater( steamcompmgr_win_t *a, steamcompmgr_win_t *b )
+ 		a->is_dialog != b->is_dialog )
+ 		return !a->is_dialog;
+ 
++	// Mixed X11/XDG comparison: prefer the XDG window. The tie-breaks below
++	// read xwayland() state and must not run with an XDG window on either side.
++	if ( a->type != b->type )
++		return a->type != steamcompmgr_win_type_t::XWAYLAND;
++
+ 	if (a->type != steamcompmgr_win_type_t::XWAYLAND)
+ 	{
+ 		return true;
+@@ -4372,6 +4377,19 @@ static bool win_treat_as_per_window( steamcompmgr_win_t *w, gamescope::VirtualCo
+ static void
+ handle_desktop_window(steamcompmgr_win_t *w);
+ 
++// X11 window IDs never set the top 3 bits, so XDG windows get IDs in that
++// range when they are reported to Steam. Steam can then hand them back through
++// GAMESCOPECTRL_BASELAYER_WINDOW without colliding with an X11 window.
++static constexpr uint32_t k_unXdgSteamWindowIdFlag = 0x80000000;
++
++static uint32_t
++steam_window_id( steamcompmgr_win_t *w )
++{
++	if ( w->type == steamcompmgr_win_type_t::XDG )
++		return k_unXdgSteamWindowIdFlag | w->xdg().id;
++	return w->id();
++}
++
+ static bool
+ pick_primary_focus_and_override(
+ 	focus_t *out,
+@@ -4394,10 +4412,11 @@ pick_primary_focus_and_override(
+ 			{
+ 				for ( steamcompmgr_win_t *focusable_window : vecPossibleFocusWindows )
+ 				{
+-					if ( focusable_window->type != steamcompmgr_win_type_t::XWAYLAND )
++					if ( focusable_window->type != steamcompmgr_win_type_t::XWAYLAND &&
++					     focusable_window->type != steamcompmgr_win_type_t::XDG )
+ 						continue;
+ 
+-					if ( focusable_window->xwayland().id == focusControlWindow )
++					if ( steam_window_id( focusable_window ) == focusControlWindow )
+ 					{
+ 						focus = focusable_window;
+ 						localGameFocused = true;
+@@ -5054,6 +5073,13 @@ steamcompmgr_xdg_get_possible_focus_windows()
+ 			continue;
+ 		}
+ 
++		// Only mapped toplevels are focus candidates: popups and
++		// not-yet-mapped surfaces must not be reported to Steam.
++		if ( !win->xdg().surface.bIsToplevel || !win->xdg().surface.mapped )
++		{
++			continue;
++		}
++
+ 		windows.emplace_back( win.get() );
+ 	}
+ 	return windows;
+@@ -5510,14 +5536,15 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 
+ 	for ( steamcompmgr_win_t *focusable_window : vecPossibleFocusWindows )
+ 	{
+-		if ( focusable_window->type != steamcompmgr_win_type_t::XWAYLAND )
+-			continue;
++		const bool bIsXWayland = focusable_window->type == steamcompmgr_win_type_t::XWAYLAND;
+ 
+ 		// Exclude windows that are useless (1x1), skip taskbar + pager or override redirect windows
+-		// from the reported focusable windows to Steam.
+-		if ( win_is_useless( focusable_window ) ||
+-			win_skip_and_not_fullscreen( focusable_window ) ||
+-			focusable_window->xwayland().a.override_redirect )
++		// from the reported focusable windows to Steam. These are all XWayland concepts, so they
++		// do not apply to XDG windows.
++		if ( bIsXWayland &&
++			( win_is_useless( focusable_window ) ||
++			  win_skip_and_not_fullscreen( focusable_window ) ||
++			  focusable_window->xwayland().a.override_redirect ) )
+ 			continue;
+ 
+ 		unsigned int unAppID = focusable_window->appID;
+@@ -5538,7 +5565,7 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 		}
+ 
+ 		// list of [window, appid, pid] triplets
+-		focusable_windows.push_back( focusable_window->xwayland().id );
++		focusable_windows.push_back( steam_window_id( focusable_window ) );
+ 		focusable_windows.push_back( focusable_window->appID );
+ 		focusable_windows.push_back( focusable_window->pid );
+ 	}
+@@ -5818,7 +5845,7 @@ determine_and_apply_focus( global_focus_t *pFocus )
+ 
+ 	if ( pFocus->focusWindow )
+ 	{
+-		focusedWindow = (unsigned long)pFocus->focusWindow->id();
++		focusedWindow = (unsigned long)steam_window_id( pFocus->focusWindow );
+ 		focusedBaseAppId = pFocus->focusWindow->appID;
+ 		// A focus window does not guarantee an input focus window.
+ 		if ( pFocus->inputFocusWindow )
+diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
+index 1c6b31b..3a86fd6 100644
+--- a/src/steamcompmgr_shared.hpp
++++ b/src/steamcompmgr_shared.hpp
+@@ -57,6 +57,7 @@ struct wlserver_xdg_surface_info
+ 	struct wlr_layer_surface_v1 *layer_surface = nullptr;
+ 	steamcompmgr_win_t *win = nullptr;
+ 	bool bDoneConfigure = false;
++	std::atomic<bool> bIsToplevel = { false };
+ 
+ 	std::atomic<bool> mapped = { false };
+ 
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 92c55a2..05aace4 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -2269,6 +2269,11 @@ static void waylandy_surface_destroy(struct wl_listener *listener, void *data) {
+ 
+ void xdg_toplevel_new(struct wl_listener *listener, void *data)
+ {
++	struct wlr_xdg_toplevel *toplevel = (struct wlr_xdg_toplevel *)data;
++
++	wlserver_wl_surface_info *wlserver_surface = get_wl_surface_info( toplevel->base->surface );
++	if ( wlserver_surface && wlserver_surface->xdg_surface )
++		wlserver_surface->xdg_surface->bIsToplevel = true;
+ }
+ 
+ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, struct wlr_surface *surface)
+@@ -2293,6 +2298,7 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ 		pid_t nPid = 0;
+ 		wl_client_get_credentials( client, &nPid, nullptr, nullptr );
+ 		window->appID = gamescope::Process::GetAppIdFromPid( nPid );
++		window->pid = nPid;
+ 	}
+ 	window->_window_types.emplace<steamcompmgr_xdg_win_t>();
+ 
+-- 
+2.54.0 (Apple Git-157)
+
