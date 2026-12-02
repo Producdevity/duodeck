@@ -124,12 +124,16 @@ end
 
 local function save_field(key, text)
   local name = "artwork-value"
-  if not love.filesystem.write(name, text) then return api.toast("Could not save") end
-  local path = love.filesystem.getSaveDirectory() .. "/" .. name
-  api.run("chmod 600 '" .. path .. "'; duodeck-artwork --json set " .. key .. " < '" .. path .. "'; rm -f '" .. path .. "'", function(out)
-    local r = out and json.decode(out)
-    api.toast(r and r.ok and (text == "" and "Cleared" or "Saved") or "Could not save")
-    refresh_art(api.now())
+  local dir = love.filesystem.getSaveDirectory()
+  local path = dir .. "/" .. name
+  -- created private before the value is written; an empty value clears the setting
+  api.run("umask 077; chmod 700 '" .. dir .. "'; : > '" .. path .. "'", function()
+    if not love.filesystem.write(name, text) then return api.toast("Could not save") end
+    api.run("duodeck-artwork --json set " .. key .. " < '" .. path .. "'; rm -f '" .. path .. "'", function(out)
+      local r = out and json.decode(out)
+      api.toast(r and r.ok and (text == "" and "Cleared" or "Saved") or "Could not save")
+      refresh_art(api.now())
+    end, LANE)
   end, LANE)
 end
 
@@ -229,7 +233,7 @@ local function act(id, now)
       if f.key == arg then
         api.sfx("activate")
         keyboard.start({title = f.name, secret = f.secret, hint = f.hint, on_done = function(text)
-          if text ~= "" then save_field(f.key, text) end
+          save_field(f.key, text)
         end})
       end
     end

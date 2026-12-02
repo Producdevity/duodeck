@@ -118,7 +118,6 @@ local function emulators(S, L, y)
   return y
 end
 
--- The settings file's fields: key for `duodeck-artwork set`, the field's name and whether its value is a secret.
 M.art_fields = {
   {key = "SteamGridDBKey", name = "SteamGridDB API key", secret = true, has = "steamgriddbkey", hint = "Paste or type the key"},
   {key = "ScreenScraperUser", name = "ScreenScraper user", has = "screenscraperuser", hint = "Your ScreenScraper login"},
