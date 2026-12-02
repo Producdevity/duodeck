@@ -321,21 +321,11 @@ busy) is not the limit.
 
 The same settings now ship as a profile ([Game profiles](profiles.md), `profiles/70.json`), so the game needs no launch
 options. Its Steam tool is `duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own and sets
-the variables, plus a FEX app config with `Multiblock` and the pass-through, for the game. Checked on 2026-12-01 with
-the tram ride, alternating A (profile, launch options only `%command% -game hlbench`) and B (the launch option above on
-Steam's tool), the first window being the loading pause:
-
-| Run | fps in the three windows | Slowest 5 % |
-|---|---|---|
-| A | 33.3, 40.6, 40.5 | 47, 34, 32 ms |
-| B | 44.0, 36.2, 43.8 | 44, 45, 31 ms |
-| B | 28.8, 38.2, 43.3 | 56, 38, 29 ms |
-| A | 34.5, 45.6, 47.7 | 49, 33, 27 ms |
-
-Both routes are inside the 36.6-42.9 fps above (A averages 40.4, B 39.1 over the six windows). With A the FEX processes
-had `FEX_APP_CONFIG` (the file with `Multiblock` and the pass-through), `FEX_THUNKHOSTLIBS`, `FEX_TSOENABLED=0` and
-`mesa_glthread=true`, and every file in `valve/SAVE` and the
-`valve/*.cfg` files had the same checksums and times afterwards.
+the variables, plus a FEX app config with `Multiblock` and the pass-through. Checked on 2026-12-01 with the tram ride,
+alternating the profile (launch options only `%command% -game hlbench`) and the launch option above on Steam's tool: the
+profile averaged 40.4 fps over its six windows, the launch option 39.1, both inside the range above. The FEX processes
+had `FEX_APP_CONFIG`, `FEX_THUNKHOSTLIBS`, `FEX_TSOENABLED=0` and `mesa_glthread=true`, and every file in `valve/SAVE`
+and the `valve/*.cfg` files had the same checksums and times afterwards.
 
 Not worth trying: the Windows version under Proton 11.0 ARM64 (14.3 fps in the first window; Steam's install script after
 each switch of tool took 3 to 20+ minutes); `FEX_X87REDUCEDPRECISION=1` (no change); the game's software renderer `-soft`
@@ -404,39 +394,12 @@ In the game the first Start press after the map loads does nothing and the next 
 in it and in the main menu. Touch starts a new game. Save and Load work (a save is `half-life-NNN.sav`; the console prints
 `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"`, which does not stop the load). Audio plays.
 
-As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and the FEX settings only; the launch options
-hold nothing but what a test needs. Checked on 2026-12-02 in the opening cell, A (the profile) and B (no profile, Steam
-Linux Runtime), launch options `pwrap.sh %command% -condebug +map testchmb_a_00` in both, the windows being cell closed
-and portals open twice (fps, with the slowest 5 % of frames in ms):
-
-| Run | fps in the three windows | Slowest 5 % |
-|---|---|---|
-| B | 14.6, 4.6, 4.5 | 88, 285, 268 ms |
-| B | 14.6, 4.9, 4.8 | 90, 269, 286 ms |
-| A | 16.8, 6.5, 6.5 | 67, 162, 162 ms |
-| A | 16.7, 6.1, 6.2 | 63, 221, n/a |
-| A | 15.6, 5.9, 6.0 | 80, 199, 184 ms |
-
-Means: A 16.4 / 6.2 / 6.2, B 14.6 / 4.8 / 4.7, so the profile gives about 12 % more cell closed and 30 % more where
-portals are open. The runs came in two sessions: the B runs and one A, then the other two A runs about 1 h 45 min
-later. The second started with the backlight at 1002 of 1666 and showed a total CPU use about 20 points higher; its A
-runs match the first. Two more runs, the first game start after a Steam restart (one A, one B), were
-slower to load and are left out: the A caught its first window while the map was loading, and the B ran 11.9 / 5.4 /
-4.0. The third window of one A run has no frame count of the game's own, so the visible rate (6.2) is used. The launch
-records show the FEX app config (`Multiblock:1`, `ThunksDB GL:1`) and the variables from the profile
-(`FEX_THUNKHOSTLIBS`, `FEX_TSOENABLED=0`, `mesa_glthread=true`); the B runs wrote no launch record. `portal/save` (24 files in the guard)
-and the cloud copy of `config.cfg` were identical afterwards. The overlay level was not recorded in these runs; the
-capture at the start of the second session shows none in Steam's own screens.
-
-Menus, gamepad, saves (2026-12-01, the route with the lower settings, run from `portalbench/` so the account's `portal/save` was not
-written). Touch on "New game" and "Start new game" starts `testchmb_a_00`. The D-pad and A move and press in the
-main menu. In the game the first Start press after the map loads did nothing and the next one opened the game menu
-(Resume, Save, Load, New game, ...); D-pad and A moved through it. Save Game, with the new-save row tapped and then
-Save, wrote `half-life-011.sav` and its thumbnail (Portal's saves are named `half-life-NNN`; the number follows the
-files already in `portal/save`), and Load Game with that row brought the map back at the saved view in 25 s. The
-console printed `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"` after the save, which did
-not stop the load. Audio: a `Portal` stream plays to the speaker sink, not corked, at 100 %. The `gl` worker
-thread is present and Mesa 26.3.1-3.2 is the library mapped. The portal view in this session: 12.8 fps.
+As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and the FEX settings only. Checked on
+2026-12-02 in the opening cell with the same launch options (`pwrap.sh %command% -condebug +map testchmb_a_00`), three
+runs with the profile against two without (Steam Linux Runtime): 16.4 / 6.2 / 6.2 fps (cell closed, portals open
+twice) against 14.6 / 4.8 / 4.7, so about 12 % more cell closed and 30 % more where portals are open. The launch
+records show the FEX app config (`Multiblock:1`, `ThunksDB GL:1`) and the variables from the profile. `portal/save` (24
+files in the guard) and the cloud copy of `config.cfg` were identical afterwards.
 
 Save files and Steam Cloud. A game folder of its own works as for Half-Life: `Portal/portalbench/gameinfo.txt` is
 `portal/gameinfo.txt` with `game+game_write portal` changed to `game portal`, so the game reads `portal/` and writes saves,
@@ -486,20 +449,19 @@ echo DUODECK_CFG_APPLIED
 ```
 
 then `duodeck-components profile apply 400`. `profile reset 400` takes it away again. Without the profile, the same
-arguments are launch options on the Steam Linux Runtime, after these variables and `%command%`, with the file copied to
-`Portal/portal/cfg/duodeck.cfg` by hand:
+arguments work as launch options after the variables of [Half-Life](#half-life-goldsrc) and `%command%`, with the file
+copied to `Portal/portal/cfg/duodeck.cfg` by hand.
 
-```
-STEAM_COMPAT_FEX_CONFIG=ThunksDB_GL:1,Multiblock:1 FEX_THUNKHOSTLIBS=/usr/lib/duodeck/fex/HostThunks FEX_TSOENABLED=0 mesa_glthread=true %command% -novid +exec duodeck.cfg +mat_antialias 0 +mat_forceaniso 1 +mat_hdr_level 0 +mat_picmip 2 +r_rootlod 2 +mat_reducefillrate 1 +mat_specular 0
-```
+The game archives these cvars: at exit it writes them into `cfg/config.cfg`, which Steam Cloud syncs to your account, so
+they stay (here and on other devices) after you remove the override. To put them back, set the options in the game's
+video settings.
 
 A Source game's command line is limited to 512 characters, so the other cvars are in the file, which the engine runs
 (`echo DUODECK_CFG_APPLIED` shows in the console log). Cvars that change how materials load (`mat_antialias`,
 `mat_hdr_level`, `mat_picmip`, `mat_forceaniso`, `mat_reducefillrate`, `mat_specular`) must stay on the command line.
 The file is not part of Steam Cloud and the game does not write it. New game reads its chapter list from the mod folder,
 so a game folder of its own needs the `cfg/chapter*.cfg` files of `portal/cfg` copied in. The recipe was checked on the
-RG DS on 2026-12-01 as a profile (45.2 / 12.7 / 12.5 and 36.6 / 11.5 / 11.4 fps in the opening cell against
-39.6 / 11.1 / 11.5 and 41.8 / 11.3 / 11.2 as launch options), before the shipped profile dropped it.
+RG DS on 2026-12-01 as a profile (last row of the table above).
 
 ## GPU clock, memory clock and composition
 

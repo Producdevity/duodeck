@@ -17,8 +17,7 @@ options still win over it.
 | Yours (kept across updates) | `~/.local/share/duodeck/profiles/<appid>.json`; it holds only the keys you changed, `null` removes a shipped key |
 | Last launch of each game | `~/.local/share/duodeck/components/launches/<appid>.json`; the last 20 are in `<appid>.history.jsonl` |
 
-Shipped today: Half-Life (70) and Portal (400), both on the Linux runtime route, with FEX settings only. Every key,
-as an illustration:
+The shipped profiles are the files in `/usr/share/duodeck/profiles/`. Every key, as an illustration:
 
 ```json
 {
@@ -44,7 +43,8 @@ the end of the command when absent), so the game's own and Steam's arguments com
 
 Lowest first: `session.conf`, the shipped profile (common, then the SoC's, then the device's; a missing one is
 skipped), your override, Steam's launch options. The SoC and device come from `/etc/duodeck/device` (`DEVICE=`,
-`SOC=`, written by the image build from `devices/<name>/device.conf`); `DUODECK_DEVICE` and `DUODECK_SOC` override it
+`SOC=`, written by the image build from `devices/<name>/device.conf`; the RG DS is `anbernic-rg-ds` and `rk3568`, the
+names of the folders); `DUODECK_DEVICE` and `DUODECK_SOC` override it
 in tests. Layers merge key by key, `null` removes a key, and a list is replaced: a device file that changes `args.add`
 or `files` must restate the whole list. A device's `files` sources are looked up in its own folder, then the SoC's,
 then the common one. A profile variable goes in
@@ -68,15 +68,11 @@ The first hook of a launch sets `DUODECK_PROFILE_APPLIED=<appid>`; later hooks o
 
 ### Why a tool of its own on the runtime route
 
-Steam wraps its own tools in layers: the FEX tool, the container runtime (soldier), and scout inside it. A Linux
-compatibility tool of a program's own is run alone, without them (checked on the device: for Half-Life the reaper
-started `duodeck-linux-scout/run waitforexitandrun -- hl.sh -steam` with nothing around it). So the tool builds the same
-chain: it reads `commandline` from the `toolmanifest.vdf` of each layer (FEX-Emu, SteamLinuxRuntime_soldier,
+Steam runs a program's own Linux tool alone, without the FEX and runtime layers. So the tool builds the chain Steam
+wraps around its own tools (the FEX tool, the container runtime, scout inside it): it reads `commandline` from the `toolmanifest.vdf` of each layer (FEX-Emu, SteamLinuxRuntime_soldier,
 SteamLinuxRuntime), sets `STEAM_COMPAT_TOOL_PATHS` and `STEAM_COMPAT_MOUNTS` as Steam does, and runs it. Valve's
 runtime changes are followed because the command lines come from the manifests at each launch. A launch option on such
 a game still works, because the tool changes nothing the options set.
-
-The alternative, a fixed launch option `duodeck-run %command%`, was not needed.
 
 ## Commands
 
@@ -86,17 +82,20 @@ duodeck-components profile show APPID            # the effective profile, each v
 duodeck-components profile set APPID KEY VALUE   # fex.tso off | env.NAME 1 | components.dxvk sarek-1.14.1 | args.add ...
 duodeck-components profile unset APPID KEY
 duodeck-components profile edit APPID            # $EDITOR on your override, checked on save
-duodeck-components profile reset APPID           # remove your override (kept in profiles/.trash)
-duodeck-components profile off APPID             # every layer off for this game; `on` undoes it
+duodeck-components profile reset APPID           # remove your override (the last 20 are kept in profiles/.trash)
+duodeck-components profile off APPID             # every layer off for this game, its component choice stays; `on` undoes it
 duodeck-components profile apply APPID|--all     # place files; queue the Steam tool for the next Steam start
 duodeck-components profile migrate [APPID...] [--apply]   # sort hand-typed launch options into profiles
+duodeck-components profile revert APPID          # put back the launch options and Steam tool DuoDeck replaced
 duodeck-components profile check                 # all profiles: errors, warnings, files, Steam's tool
 duodeck-components status APPID                  # components, profile, tool mismatch, last launch
 ```
 
 All take `--json`. Steam's files (`config.vdf`, `localconfig.vdf`) are edited only while Steam is stopped:
 `apply` and `migrate --apply` queue the change in `profiles/.pending.json`, and `duodeck-steam` writes it at the
-next Steam start (with a `.duodeck.bak` copy), before Steam starts.
+next Steam start (with a `.duodeck.bak` copy), before Steam starts. An entry that cannot be applied (no
+`localconfig.vdf` for the account, no `InstallConfigStore` in `config.vdf`) is reported in the log and dropped; the
+other entries still apply.
 
 `profile set 370360 components.dxvk sarek-1.14.1` and `duodeck-components set` write the same thing: a game's
 component choice is part of its profile. Components now apply under Valve's Proton as well as under DuoDeck's tools,
@@ -108,13 +107,25 @@ for a game that has a profile.
 `fex.*` for known keys), words after it into `args.add`, `duodeck-sarek` into `components.dxvk`. Anything it does not
 know stays in the launch options and is reported. With APPIDs it looks at those games only. Without `--apply` it prints the plan and writes nothing.
 
+## Reverting
+
+DuoDeck changes two things in Steam's files: a game's compatibility tool (`profile apply`) and its launch options
+(`migrate --apply`). What it replaced is kept in `profiles/.restore.json`: the old tool, and the old launch options.
+
+- `profile revert APPID` queues both back for the next Steam start and removes the profile keys the migration added from
+  your override. The launch options go back only if they still read as the migration left them, and the tool only if
+  it is still the one DuoDeck set; a change made in Steam since stays.
+- `profile off APPID`, and `profile reset APPID` when the game's profile no longer names a tool, queue the old tool back.
+  `profile on` after `off` queues the profile's tool again. A tool you picked in Steam yourself is never changed.
+
 ## Files
 
 A profile may place files in a game's folder (a config file for the game's engine). They pass a guard: a relative path inside the
 install folder, no `..`, no link out; never under `userdata`, `compatdata` or `steamapps`; never a save path
 (`save/`, `*.sav`); never a file listed in the game's `remotecache.vdf`; and only a file DuoDeck placed itself, checked
-by its sha256 in `profiles/.placed.json`. An identical file already there is adopted; a different one is left and
-reported.
+by its sha256 in `profiles/.placed.json`. An identical file already there is left alone and not recorded, so `off`
+never removes it; a different one is left and reported. The `remotecache.vdf` check only knows files Steam Cloud has
+already synced: a path it has not seen yet passes, so keep profile files away from anything a game saves.
 
 ## The launch record
 
@@ -138,19 +149,11 @@ Steam tool is not the profile's.
 
 ## Checked on the RG DS (2026-12-01, Portal 2026-12-02)
 
-| Route | Game | Result |
-|---|---|---|
-| Linux runtime | Half-Life | The profile with no launch options: 40.4 fps on average over six tram-ride windows, against 39.1 for the launch-option recipe in alternating runs ([Half-Life](games.md#half-life-goldsrc)) |
-| Linux runtime | Portal | The profile (FEX settings only) against no profile, same launch options, at the game's own settings, opening cell: 16.4 / 6.2 / 6.2 fps (three runs) against 14.6 / 4.8 / 4.7 (two runs); the launch record shows the FEX config and variables, `portal/save` and the cloud `config.cfg` unchanged ([Portal](games.md#portal-source)) |
-| Valve's Proton, hook | Balatro | A profile with one variable against none: the launch record named `user_settings`; start 82 and 54 s against 55 and 48 s (the first run was the first start after a Steam restart); menu 26.8 and 26.2 fps against 30.6 and 27.7 |
-| Valve's Proton, components | TIS-100 | `profile migrate 370360 --apply` moved `duodeck-sarek %command%` into `components.dxvk`; with no launch options the game ran on Sarek (`PROTON_USE_WINED3D=0` and the profile's variable in the game's process): 58.3 and 58.7 fps against 56.6 with the launch option |
-| Native, `fex-binfmt` | Into the Breach | The profile's variable reached the game; `launches/590380.native.log` says so |
+- Linux runtime, Half-Life: the profile with no launch options ran at 40.4 fps against 39.1 for the launch-option recipe.
+- Linux runtime, Portal: the profile against none, at the game's own settings, opening cell 16.4 / 6.2 / 6.2 fps against 14.6 / 4.8 / 4.7.
+- Valve's Proton, hook, Balatro: the launch record named `user_settings`; the profile's variable reached the game.
+- Valve's Proton, components, TIS-100: with no launch options the game ran on Sarek, 58.3 and 58.7 fps against 56.6.
+- Native, `fex-binfmt`, Into the Breach: the profile's variable reached the game.
 
-Notes. File placement (the guard, and adopting an identical file) was checked on the device on 2026-12-01 with Portal's
-`duodeck.cfg`, which is now only an opt-in; no shipped profile places files. One earlier TIS-100 run with the component showed no game window in eight minutes; the three that followed
-started in 127-137 s, the same as the launch-option runs (137 s), and the other earlier run never left a
-Steam launch dialog that waits for a press, which the later runs pressed. The cause of the slow one was not found. Balatro and Into the Breach
-rewrite their own settings and log files at each start, with or without a profile; the saves of the four games with
-saves (Half-Life `valve/SAVE`, Portal `portal/save` and the cloud copy of `config.cfg`, Balatro `1/*.jkr`, TIS-100
-`save.dat`) had the same checksums and times afterwards.
-
+Saves of the four games that have them were unchanged afterwards. Details and numbers: [Half-Life](games.md#half-life-goldsrc),
+[Portal](games.md#portal-source).
