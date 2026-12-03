@@ -1,0 +1,68 @@
+arm64: dts: rg-ds: poll the sticks and the home key at 125 Hz, name the top panel's backlight backlight0
+
+input-poller schedules in jiffies and the timer wheel adds one, so at HZ=250 a poll-interval of 1-4 ms gives an
+8 ms period (125 Hz) and 60 ms gives 64 ms. 4 ms is the fastest the poller can run; four muxed conversions with a
+100 us settle time each fit well within it.
+
+Steam and gamescope use the lowest /sys/class/backlight name. backlight0 drove the bottom panel (dsi0); the node
+names now follow the panels, top (dsi1) first.
+
+--- a/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts
+@@ -35,7 +35,7 @@
+ 			      <&adc_mux 3>;
+ 		pinctrl-0 = <&joy_mux_en>;
+ 		pinctrl-names = "default";
+-		poll-interval = <60>;
++		poll-interval = <4>;
+ 		#size-cells = <0>;
+ 
+ 		axis@0 {
+@@ -73,14 +73,14 @@
+ 
+ 	backlight0: backlight0 {
+ 		compatible = "pwm-backlight";
+-		enable-gpios = <&gpio4 RK_PA4 GPIO_ACTIVE_HIGH>;
+-		pwms = <&pwm12 0 25000 0>;
++		enable-gpios = <&gpio4 RK_PA3 GPIO_ACTIVE_HIGH>;
++		pwms = <&pwm13 0 25000 0>;
+ 	};
+ 
+ 	backlight1: backlight1 {
+ 		compatible = "pwm-backlight";
+-		enable-gpios = <&gpio4 RK_PA3 GPIO_ACTIVE_HIGH>;
+-		pwms = <&pwm13 0 25000 0>;
++		enable-gpios = <&gpio4 RK_PA4 GPIO_ACTIVE_HIGH>;
++		pwms = <&pwm12 0 25000 0>;
+ 	};
+ 
+ 	/*
+@@ -291,6 +291,10 @@
+ 			regulator-off-in-suspend;
+ 		};
+     };
++};
++
++&adc_keys_home {
++	poll-interval = <4>;
+ };
+ 
+ &cpu0 {
+@@ -324,7 +328,7 @@
+ 	dsi0_panel: panel@0 {
+ 		compatible = "rocknix,generic-dsi";
+ 		reg = <0>;
+-		backlight = <&backlight0>;
++		backlight = <&backlight1>;
+ 		reset-gpios = <&gpio0 RK_PB3 GPIO_ACTIVE_LOW>;
+ 		vdd-supply = <&vdd_lcd0>;
+ 		iovcc-supply = <&vccio_lcd0>;
+@@ -413,7 +417,7 @@
+ 	dsi1_panel: panel@0 {
+ 		compatible = "rocknix,generic-dsi";
+ 		reg = <0>;
+-		backlight = <&backlight1>;
++		backlight = <&backlight0>;
+ 		reset-gpios = <&gpio0 RK_PB4 GPIO_ACTIVE_LOW>;
+ 		vdd-supply = <&vdd_lcd1>;
+ 		iovcc-supply = <&vccio_lcd1>;

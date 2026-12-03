@@ -193,8 +193,8 @@ The scroll animation is Steam's design.
 
 Releasing a held D-pad reaches the controller report in 0.8 ms but the page 149-628 ms later (median 242), because the page
 is busy re-rendering each repeat and Steam's held-direction repeat is a timer in the page: every hold moves one card too
-far. Polling the Quick Access key every 16 ms instead of 60 (ADC key, `60-duodeck-stick-poll.rules`) is shipped and takes
-30 ms off that key on average.
+far. The device tree polls the Quick Access key (an ADC key) every 8 ms instead of 64
+(`devices/anbernic-rg-ds/patches/0003-*`), which takes about 28 ms off that key on average.
 
 ### Measured without gain
 

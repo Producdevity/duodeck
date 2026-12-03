@@ -1,4 +1,0 @@
-# The device tree polls the stick ADC every 60 ms, which is most of the stick input latency.
-SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="adc-joystick", ATTR{poll}="8"
-# The Quick Access key is an ADC key polled every 60 ms too: 30 ms added on average, 60 at worst.
-SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="adc-keys-home", ATTR{poll}="16"
