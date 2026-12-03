@@ -142,31 +142,41 @@ function M.clock(text, x, y, size, color, width)
 end
 
 -- Steam adds 0.5 px between letters; on this pixel grid that rounds to uneven 1 and 2 px gaps, so this adds a whole pixel.
-function M.label(text, x, y, color, align, width, gap)
+-- Each label is laid out once: printing it glyph by glyph on every redraw was the costliest part of drawing a page.
+local labels, label_count = {}, 0
+
+local function layout_label(text, gap)
   local font = M.font(13, true)
-  lg.setFont(font)
-  M.set(color or M.color.dim)
-  text = text:upper()
+  local glyphs = lg.newText(font)
   -- Without kerning the gap after P in TRACKPADS read as a space ("TRACKP ADS").
   local kern, em = data.label_kern or {}, 13 / 2048
-  local starts, n, pos, prev = {}, 0, 0, nil
-  for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-    if prev then pos = pos + (gap or 1) + (kern[prev .. ch] or 0) * em end
-    n = n + 1
-    starts[n] = {ch, pos}
+  local pos, prev = 0, nil
+  for ch in text:upper():gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    if prev then pos = pos + gap + (kern[prev .. ch] or 0) * em end
+    glyphs:add(ch, math.floor(pos + 0.5), 0)
     pos = pos + font:getWidth(ch)
     prev = ch
   end
-  local total = pos
+  return {glyphs = glyphs, width = pos}
+end
+
+function M.label(text, x, y, color, align, width, gap)
+  gap = gap or 1
+  local key = gap .. "\0" .. text
+  local l = labels[key]
+  if not l then
+    if label_count >= 128 then labels, label_count = {}, 0 end
+    l = layout_label(text, gap)
+    labels[key], label_count = l, label_count + 1
+  end
   local px = x
   if align == "right" then
-    px = x + width - total
+    px = x + width - l.width
   elseif align == "center" then
-    px = x + (width - total) / 2
+    px = x + (width - l.width) / 2
   end
-  for _, s in ipairs(starts) do
-    lg.print(s[1], math.floor(px + 0.5) + math.floor(s[2] + 0.5), y)
-  end
+  M.set(color or M.color.dim)
+  lg.draw(l.glyphs, math.floor(px + 0.5), y)
 end
 
 -- Opaque shapes get a hairline in their own colour that anti-aliases the edge: the window has no MSAA.

@@ -44,7 +44,8 @@ performance overlay or takes frames from mangoapp.
 GPU load is the busiest panfrost engine's time over the reading interval, from `drm-engine-*` in the `fdinfo` of every
 process with a render node open. Panfrost counts it only with `profiling` on, which `70-duodeck-gpu-load.rules` sets.
 Each read makes the kernel walk the client's buffers, so a client open in several fds (13 clients held 37 render fds at
-Steam's home screen) is read through one of them.
+Steam's home screen) is read through one of them. That fd is kept from read to read; a rescan reads only the render fds
+it has not seen before, to learn their clients.
 
 ### Power draw
 
@@ -216,10 +217,10 @@ RG DS. BOTTOM_SCREEN=1 is the default because the cost to a game is inside the r
 
 Measured with gamescope 3.17.0-1.18 over 60 s per page:
 
-- CPU of one core: 0.45 % on Home and 0.4-0.55 % on Controls (20 wakeups per s), 2.0 % on Performance at Steam's home
-  screen. With TIS-100 running at 60 fps: 1.7 % on Home, 3.3 % on Performance. 21-26 % while a finger moves on the
+- CPU of one core: 0.45 % on Home and 0.4-0.55 % on Controls (20 wakeups per s), 1.9 % on Performance at Steam's home
+  screen. With TIS-100 running at 60 fps: 1.6 % on Home, 3.1 % on Performance. 21-26 % while a finger moves on the
   Trackpads page (60 frames a second; 1.0-1.3 % for the helper).
-- Memory: RSS 85-90 MB, PSS 49 MB before the first sound; RSS 105 MB, PSS 66 MB once a sound has played (OpenAL and
+- Memory: RSS 82 MB, PSS 53 MB before the first sound; RSS 101 MB, PSS 70 MB once a sound has played (OpenAL and
   PipeWire's client libraries load on the first sound). An empty LÖVE window on this device is 74 MB RSS, 37 MB PSS.
 - While a finger moves on a trackpad, Balatro loses about 2.3 fps (7 %): the app's frames take about 35 % of the GPU's
   fragment time next to the game's. With the page open and no finger there is no difference.

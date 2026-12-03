@@ -11,7 +11,8 @@ local RESCAN, YOUNG = 5, 30
 
 local M = {}
 local files, checked, scanned_at = {}, {}, -1e9
-local by_client
+-- One fdinfo path per client id; fresh holds render fds found since the last read, whose clients may be new.
+local by_client, fresh, relearn = {}, {}, true
 local prev, prev_t
 local link = ffi.new("char[64]")
 
@@ -38,13 +39,13 @@ local function rescan(now)
         checked[pid] = checked[pid] or now
         local fds = render_fds(pid)
         files[pid] = #fds > 0 and fds or nil
+        for _, path in ipairs(fds) do fresh[#fresh + 1] = path end
       end
     end
   end
   for pid in pairs(checked) do
     if not alive[pid] then checked[pid], files[pid] = nil, nil end
   end
-  by_client = nil
 end
 
 local function engines_of(text)
@@ -54,28 +55,30 @@ local function engines_of(text)
 end
 
 local function read_clients()
+  if relearn then
+    by_client, fresh, relearn = {}, {}, false
+    for _, fds in pairs(files) do
+      for _, path in ipairs(fds) do fresh[#fresh + 1] = path end
+    end
+  end
   local clients = {}
-  if by_client then
-    for id, path in pairs(by_client) do
-      local text = sys.read(path)
-      if text and text:match("drm%-client%-id:%s*(%d+)") == id then
-        clients[id] = engines_of(text)
-      else
-        by_client[id] = nil
-      end
-    end
-    return clients
-  end
-  by_client = {}
-  for _, fds in pairs(files) do
-    for _, path in ipairs(fds) do
-      local text = sys.read(path)
-      local id = text and text:match("drm%-client%-id:%s*(%d+)")
-      if id and not clients[id] then
-        clients[id], by_client[id] = engines_of(text), path
-      end
+  for id, path in pairs(by_client) do
+    local text = sys.read(path)
+    if text and text:match("drm%-client%-id:%s*(%d+)") == id then
+      clients[id] = engines_of(text)
+    else
+      -- The fd closed; the client may live on in another fd or process.
+      by_client[id], relearn = nil, true
     end
   end
+  for _, path in ipairs(fresh) do
+    local text = sys.read(path)
+    local id = text and text:match("drm%-client%-id:%s*(%d+)")
+    if id and not by_client[id] then
+      clients[id], by_client[id] = engines_of(text), path
+    end
+  end
+  fresh = {}
   return clients
 end
 
