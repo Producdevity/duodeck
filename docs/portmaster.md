@@ -45,9 +45,9 @@ Steam's session. Nothing from PortMaster is in the image; `duodeck-portmaster` d
   built with only Panfrost and softpipe and no LLVM: `libGLX_mesa`, `libEGL_mesa`, `libgbm` and its own
   `libgallium-<version>-duodeck-nollvm.so`. glvnd's `libGL` and `libEGL` find these by name, so `LD_LIBRARY_PATH`
   selects them. Panfrost's built-in shaders are OpenCL C, so the build first makes Mesa's shader compilers with LLVM,
-  then builds the libraries with those and without LLVM. The package also patches Mesa to skip `GL_GENERATE_MIPMAP`
-  for ASTC textures: Mesa cannot encode ASTC, its software path then treats the ASTC image as uncompressed and
-  overruns its buffers (`glGenerateMipmap` already rejects ASTC).
+  then builds the libraries with those and without LLVM. It carries the system Mesa's two ASTC patches
+  (`packages/mesa/README.md`): `GL_GENERATE_MIPMAP` on an ASTC texture makes real ASTC mipmaps, where stock Mesa
+  overran its buffers.
 - **Controls.** Steam Input stays on for port shortcuts: ports see Steam's virtual controller, which is in SDL's
   controller database, and PortMaster's `gptokeyb` works with it.
 - **Controller mappings.** PortMaster does not know DuoDeck's controllers, so `get_controls` would put its whole
@@ -95,7 +95,7 @@ Each started from its Steam shortcut in the Steam session (PortMaster 2026.11.17
 | 2048 | Installed from Ready to Run Ports; Steam came back with a **2048** shortcut in the **PortMaster** collection. The libretro core runs with the system RetroArch, draws its title screen and takes Start and the D-pad |
 | OpenBlok | Marathon played (moves, rotations, soft and hard drops, score 266), 59.6 app fps. The game screen was black until `packages/sdl2-compat`: sdl2-compat 2.32.74 (and upstream main) reports the logical scale in `SDL_RenderGetScale` but did not remove it in `SDL_RenderSetScale`, so the game's save-and-restore of the scale shrank the picture every frame. Its windowed 960x540 (16:9) picture is letterboxed on the 4:3 panel |
 | GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request` |
-| The Swapper | First-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes (see Limits) |
+| The Swapper | First-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. Menu and in-game text draw (blank boxes before Mesa's ASTC mipmap patch, `packages/mesa/README.md`) |
 | DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied |
 
 Stopping a port from Steam ends it, Steam shows it as no longer running, and no `squashfuse` mount or port process is left.
@@ -174,11 +174,6 @@ against the H700 was found, but gameplay was not reached for either game.
 
 ## Limits
 
-- **The Swapper draws its text as blank boxes.** The port's `libtexture_astc.so` replaces texture uploads with ASTC
-  images from its cache, level 0 only, and the game asks for its other mipmap levels with `GL_GENERATE_MIPMAP`. Mesa
-  cannot make ASTC mipmaps, so these textures stay incomplete. Its font and detail textures, which the port already
-  leaves uncompressed under gl4es, show it: with those left uncompressed the menu text draws correctly. The fix
-  belongs in the port; with the port's ASTC hook off, the whole menu draws correctly.
 - 32-bit ports run on the `duodeck-armhf` userland (see above). Ports that need other 32-bit libraries than its list are
   untested.
 - Ports that bring their own SDL built for KMSDRM only, or that draw with gl4es on GBM regardless of `libgl_*.txt`,
