@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with eighteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+Arch's gamescope 3.17.0 with nineteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
 the next two drive its second screen.
 
 | Patch | Why |
@@ -23,6 +23,7 @@ the next two drive its second screen.
 | `0016` warms up the pipeline cache on idle CPU | gamescope compiles every composite variant ahead of use in a background thread at its own priority. On four Cortex-A55 cores that kept one core busy for minutes, competing with Steam's start-up. The thread now runs at `SCHED_IDLE`; variants are still compiled on first use. From SteamOSXX (`8635725`). |
 | `0017` reports native Wayland windows to Steam | A game that draws as a native Wayland client (xdg-shell) got its Steam app ID like an X11 game, but gamescope listed only Xwayland windows in `GAMESCOPE_FOCUSABLE_APPS` and `GAMESCOPE_FOCUSABLE_WINDOWS`. Steam puts a game's app ID behind its own (769) in `GAMESCOPECTRL_BASELAYER_APPID` until the game's window is listed, so the game ran behind Steam's launch spinner. Mapped xdg toplevels are now listed, with window IDs that have the top bit set (X11 IDs never do), and Steam moves the game in front as for an X11 game. A mixed X11/xdg focus comparison no longer reads Xwayland state from the xdg window. From gamescope pull requests 2314 and 2506 (both open upstream). |
 | `0018` takes xdg commits before the window list | A native Wayland game sometimes stayed black for good: its window mapped between steamcompmgr's refresh of the xdg window list and its read of the queued commits, so the first buffer was dropped ("waylandres but no win") and never got a frame callback. The game's next `eglSwapBuffers` (swap interval 1) then waited forever. Commits are now taken before the list is refreshed, and a window joins the list once initialised. A test client that maps 300 windows lost 2 first frames with 1.15 and none of 1,300 with 1.16. |
+| `0019` publishes the app's frame times in shared memory | mangoapp's message queue gives each message to one reader, so a second reader took about half of mangoapp's messages. gamescope now also writes the frame time the legacy mangoapp stream carries, with the app ID of the window that drew the frame, into a ring in `$XDG_RUNTIME_DIR/gamescope-frames` (16-byte header, 256 slots of 16 bytes: frame number, interval in microseconds, app ID) that any number of processes can map read-only. |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.

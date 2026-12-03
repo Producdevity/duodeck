@@ -1,0 +1,155 @@
+From 76665522b9799370f43ca110d8f48e316ef241a9 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Thu, 3 Dec 2026 21:06:34 +0100
+Subject: [PATCH] mangoapp: publish app frame times in a shared ring
+
+mangoapp's SysV queue gives each message to one reader, so a second
+reader steals messages from mangoapp. The frame time the legacy stream
+sends is now also written into a ring in $XDG_RUNTIME_DIR/gamescope-frames
+(256 slots of frame number, interval in microseconds and app ID) that any
+number of processes can map read-only. Nothing is published without
+XDG_RUNTIME_DIR, or for the first frame, which has no interval.
+
+The app ID is the one of the window that committed the frame (commit_t
+appID), not g_focusedBaseAppId: that holds the input focus window's ID and
+is read from another thread, while the legacy stream only counts frames of
+the focus window, so the commit's own ID names the app being measured.
+---
+ src/commit.cpp       |  4 +--
+ src/mangoapp.cpp     | 72 +++++++++++++++++++++++++++++++++++++++++++-
+ src/steamcompmgr.hpp |  2 +-
+ 3 files changed, 74 insertions(+), 4 deletions(-)
+
+diff --git a/src/commit.cpp b/src/commit.cpp
+index 456bae7..a6cb409 100644
+--- a/src/commit.cpp
++++ b/src/commit.cpp
+@@ -86,9 +86,9 @@ void commit_t::Signal()
+     }
+ 
+     if ( m_bMangoNudge )
+-        mangoapp_nudge_app_frame( k_uMangoappLegacyMsgType, now );
++        mangoapp_nudge_app_frame( k_uMangoappLegacyMsgType, now, appID );
+     if ( m_uMangoMsgType != 0 )
+-        mangoapp_nudge_app_frame( m_uMangoMsgType, now );
++        mangoapp_nudge_app_frame( m_uMangoMsgType, now, appID );
+ }
+ 
+ void commit_t::OnPollHangUp()
+diff --git a/src/mangoapp.cpp b/src/mangoapp.cpp
+index 32f1e2a..9ad1c12 100644
+--- a/src/mangoapp.cpp
++++ b/src/mangoapp.cpp
+@@ -1,6 +1,10 @@
+ #include <sys/ipc.h>
++#include <sys/mman.h>
+ #include <unistd.h>
++#include <fcntl.h>
+ #include <sys/msg.h>
++#include <cstdint>
++#include <cstdlib>
+ #include <algorithm>
+ #include <atomic>
+ #include <cstddef>
+@@ -50,6 +54,70 @@ struct mangoapp_msg_v1 {
+     // WARNING: Always ADD fields, never remove or repurpose fields
+ } __attribute__((packed));
+ 
++// Other processes map $XDG_RUNTIME_DIR/gamescope-frames read-only, so this layout is a protocol.
++struct GamescopeFramesSlot_t
++{
++    uint64_t ulFrame; // frames written + 1 when the slot was filled, 0 when never
++    uint32_t uIntervalUs;
++    uint32_t uAppId;
++};
++
++struct GamescopeFrames_t
++{
++    uint32_t uVersion;
++    uint32_t uCapacity;
++    uint64_t ulCount;
++    GamescopeFramesSlot_t slots[256];
++};
++static_assert(sizeof(GamescopeFrames_t) == 16 + 256 * 16);
++
++static GamescopeFrames_t *s_pFrames;
++
++// Gives up for the run when the file cannot be mapped.
++static GamescopeFrames_t *OpenFrames()
++{
++    static bool s_bTried = false;
++    if ( s_bTried )
++        return s_pFrames;
++    s_bTried = true;
++
++    const char *pszRuntimeDir = getenv( "XDG_RUNTIME_DIR" );
++    if ( !pszRuntimeDir )
++        return nullptr;
++
++    std::string sPath = std::string( pszRuntimeDir ) + "/gamescope-frames";
++    int fd = open( sPath.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644 );
++    if ( fd < 0 )
++        return nullptr;
++
++    void *pMap = MAP_FAILED;
++    if ( ftruncate( fd, sizeof( GamescopeFrames_t ) ) == 0 )
++        pMap = mmap( nullptr, sizeof( GamescopeFrames_t ), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0 );
++    close( fd );
++    if ( pMap == MAP_FAILED )
++        return nullptr;
++
++    s_pFrames = static_cast<GamescopeFrames_t *>( pMap );
++    s_pFrames->uVersion = 1;
++    s_pFrames->uCapacity = 256;
++    return s_pFrames;
++}
++
++// Single writer: callers hold s_FrameTimeMutex.
++static void PublishFrame( uint32_t uAppId, uint64_t ulFrametimeNs )
++{
++    GamescopeFrames_t *pFrames = OpenFrames();
++    if ( !pFrames || ulFrametimeNs == 0 )
++        return;
++
++    uint64_t ulCount = pFrames->ulCount;
++    GamescopeFramesSlot_t &slot = pFrames->slots[ ulCount % 256 ];
++    slot.uIntervalUs = (uint32_t) std::min<uint64_t>( ulFrametimeNs / 1000, UINT32_MAX );
++    slot.uAppId = uAppId;
++    __atomic_store_n( &slot.ulFrame, ulCount + 1, __ATOMIC_RELEASE );
++    __atomic_store_n( &pFrames->ulCount, ulCount + 1, __ATOMIC_RELEASE );
++}
++
+ void init_mangoapp(){
+     int key = ftok("mangoapp", 65);
+     msgid = msgget(key, 0666 | IPC_CREAT);
+@@ -244,7 +312,7 @@ void mangoapp_update( uint64_t visible_frametime, uint64_t app_frametime_ns, uin
+     msgsnd(msgid, &msg, sizeof(msg) - sizeof(msg.hdr.msg_type), IPC_NOWAIT);
+ }
+ 
+-void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow )
++void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow, uint32_t uAppId )
+ {
+     uint64_t frametime;
+     {
+@@ -252,6 +320,8 @@ void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow )
+         auto iter = s_LastFrameTimes.find( uMsgType );
+         frametime = ( iter != s_LastFrameTimes.end() ) ? ulNow - iter->second : 0;
+         s_LastFrameTimes[ uMsgType ] = ulNow;
++        if ( uMsgType == k_uMangoappLegacyMsgType )
++            PublishFrame( uAppId, frametime );
+     }
+     mangoapp_update( uint64_t(~0ull), frametime, uint64_t(~0ull), uMsgType );
+ }
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index c1d1ab0..a21be0a 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -173,7 +173,7 @@ static constexpr uint32_t MangoappControlMsgType( uint32_t uMsgType )
+ static_assert( MangoappControlMsgType( k_uMangoappLegacyMsgType ) == k_uMangoappControlMsgType );
+ 
+ extern void mangoapp_update( uint64_t visible_frametime, uint64_t app_frametime_ns, uint64_t latency_ns, uint32_t uMsgType = k_uMangoappLegacyMsgType );
+-extern void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow );
++extern void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow, uint32_t uAppId );
+ extern void mangoapp_set_connector_snapshots( std::unordered_map<uint32_t, MangoappSnapshot_t> snapshots );
+ extern void mangoapp_drop_stream( uint32_t uMsgType );
+ extern uint32_t mangoapp_flush_control( const std::vector<uint32_t> &msgTypes );
