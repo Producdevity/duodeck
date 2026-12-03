@@ -1,13 +1,13 @@
 # Mesa's OpenGL for Panfrost without LLVM, installed beside the system Mesa in /usr/lib/duodeck/mesa-nollvm for
 # PortMaster ports. PortMaster's Mono exports the LLVM it was built with, and the system Mesa's libLLVM binds to those
-# copies and crashes. Same version and source as Arch Linux ARM's mesa, plus a fix for a crash with ASTC textures that
-# ask for automatic mipmaps (The Swapper's ASTC texture cache). No software rasteriser: a port that cannot use
-# Panfrost fails at start instead of drawing on the CPU.
+# copies and crashes. Same version and source as Arch Linux ARM's mesa, plus the system Mesa's two ASTC fixes
+# (automatic mipmaps for ASTC textures, which The Swapper's font and detail textures ask for). No software rasteriser:
+# a port that cannot use Panfrost fails at start instead of drawing on the CPU.
 # Panfrost's internal shaders are OpenCL C compiled at build time, which needs LLVM: the first build makes only those
 # compilers (mesa_clc, vtn_bindgen2, panfrost_compile) with LLVM, the second uses them and links no LLVM.
 pkgname=duodeck-mesa-nollvm
 pkgver=26.3.1
-pkgrel=3
+pkgrel=4
 pkgdesc='Mesa OpenGL/EGL/GBM for Panfrost built without LLVM, for PortMaster ports'
 arch=(aarch64)
 url='https://www.mesa3d.org/'
@@ -18,14 +18,20 @@ makedepends=(clang libclc llvm meson python-mako python-packaging python-ply pyt
   spirv-llvm-translator spirv-tools wayland-protocols xorgproto glslang cbindgen libxrandr)
 options=(!lto)
 source=("https://archive.mesa3d.org/mesa-$pkgver.tar.xz"
-  0001-mesa-skip-GL_GENERATE_MIPMAP-for-ASTC-textures.patch)
+  0001-mesa-generate-ASTC-mipmaps-for-GL_GENERATE_MIPMAP.patch
+  0002-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch)
 sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
-  '606fc295a5a143c7ee3f3601985ede5116e7d160c2cb036aa2f9363a119b7c7c')
+  '3772ec40098d9021b419af87b93b6194c1c762af1f5c7dffa53caf2d6258754d'
+  '58ade495bd22667f7f5f6d62da0265862213fc9166432551518c613d62d95103')
 
 _prefix=/usr/lib/duodeck/mesa-nollvm
 
 prepare() {
-  patch -d "mesa-$pkgver" -Np1 <0001-mesa-skip-GL_GENERATE_MIPMAP-for-ASTC-textures.patch
+  local p
+  for p in 0001-mesa-generate-ASTC-mipmaps-for-GL_GENERATE_MIPMAP.patch \
+    0002-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch; do
+    patch -d "mesa-$pkgver" -Np1 <"$p"
+  done
   # Gives libgallium its own file name, so it is never mistaken for the system Mesa's
   echo "$pkgver-duodeck-nollvm" >"mesa-$pkgver/VERSION"
 }
