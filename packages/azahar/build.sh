@@ -15,7 +15,7 @@ docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$root/out/packa
   useradd -m builder
   echo "builder ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/builder
   install -d -o builder /home/builder/pkg
-  install -o builder -m 644 /recipe/PKGBUILD /home/builder/pkg/
+  install -o builder -m 644 /recipe/PKGBUILD $(ls /recipe/*.patch 2>/dev/null) /home/builder/pkg/
   su builder -c "cd ~/pkg && MAKEFLAGS=-j$(nproc) makepkg --syncdeps --noconfirm"
   cp /home/builder/pkg/*.pkg.tar.* /out/
 '

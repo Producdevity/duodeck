@@ -1,0 +1,14 @@
+--- a/src/video_core/gpu.cpp
++++ b/src/video_core/gpu.cpp
+@@ -334,6 +334,11 @@
+     framebuffer.stride = info.stride;
+     framebuffer.format = (framebuffer.format & 0xFFFF0000) | (info.format & 0xFFFF);
+     framebuffer.active_fb = info.shown_fb & 0xFF;
++    if (screen_id == 0) {
++        // Bits 4-6 clear is the top screen's wide mode (libctru gfxSetWide): the LCD scans 800 lines
++        // instead of doubling 400, so the framebuffer is 800 tall.
++        framebuffer.height.Assign((info.format & 0x70) == 0 ? 800 : 400);
++    }
+ 
+     // Notify debugger about the buffer swap.
+     if (impl->debug_context) {

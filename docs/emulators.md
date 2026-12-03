@@ -144,7 +144,9 @@ title marks it as the second screen: `[w2] ...` (melonDS's second window) or a t
 Azahar renders with Vulkan. Panfrost's OpenGL stops at version 3.1 and Azahar needs 4.3, so DuoDeck starts Azahar
 with `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, which makes Mesa offer its Vulkan driver (PanVK) on this GPU, as ROCKNIX
 does on the same chip family. The settings DuoDeck writes for a first start follow ROCKNIX's: native resolution,
-SPIR-V shaders compiled in the background, the shader JIT off.
+SPIR-V shaders compiled in the background, the shader JIT off. DuoDeck builds Azahar from its release source with
+one patch (`packages/azahar`): homebrew that switches the top screen to its 800-pixel-wide mode (`gfxSetWide`) is
+shown whole; upstream Azahar shows only the left half of it, stretched to the full width.
 
 melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screens with OpenGL. It asks for OpenGL 3.2
 and Panfrost offers 3.1, which has everything melonDS uses, so DuoDeck starts it with `MESA_GL_VERSION_OVERRIDE=3.2`.
