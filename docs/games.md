@@ -123,6 +123,14 @@ worker thread. The files are in `/usr/lib/duodeck/fex/`:
   connection, which the game's own error handler never sees, so Xlib ended the game. The wrapper catches that error and
   returns no context, and the game asks for a lower version.
 
+32-bit games also read their gamepad through a library FEX preloads into every x86 program (`FEX_ENV`, set by the
+handler and by `fex_tool_defaults` below; `rootfs/src/fex-evdev32.c`, one build per x86 architecture in
+`/usr/lib/duodeck/fex/preload/`). To the kernel FEX is a 64-bit process, so input devices hand it 24-byte events; a
+32-bit program expects 16-byte ones and read garbage: SDL saw the pad, but no button arrived (FEX issue 4114).
+FEX asks the kernel for the 32-bit layout with `PR_SET_COMPAT_INPUT`, which only kernels with that out-of-tree patch
+have; DuoDeck's does not. The library converts events read from and written to input devices, and the force-feedback
+upload, and does nothing on a kernel with the patch. A launch option that sets `FEX_ENV` replaces it.
+
 | Game (FEX's x86 memory ordering off) | Without | Pass-through | Pass-through and worker thread |
 |---|---|---|---|
 | Half-Life, opening tram ride | 29.8 fps | 33.9 fps | 38.4 fps; main thread 12-15 ms per frame instead of 24-35 |
@@ -278,7 +286,7 @@ Games from the library that had never been played, installed and started. "Slowe
 | TIS-100 | Windows (Unity, Direct3D 11), Proton 11.0 ARM64 | Play needs the on-screen keyboard (Steam + X). 3.6-4.1 fps with WineD3D (its command thread at 72-83 % of a core), 54.0-58.3 fps with Sarek, the default for Direct3D 11 | As installed |
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Gamepad works. 44.3-45.7 fps at the title, 36.4 fps in the first area; main thread 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title |
 | Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The shipped profile, no launch options |
-| Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | The gamepad does not move the main menu, touch does. Menu 41.2 fps; 11.4 fps on the opening tram ride before pass-through | Pass-through, on by default: menu 49.2 against 43.9 fps |
+| Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Plays. Opening tram ride 44.8 fps (35.2 shown), walking 43.7 fps. Steam's default layout gives it only a gamepad, which the menu and the sticks ignore. [Gamepad in GoldSrc](#gamepad-in-goldsrc) | Controller layout "Keyboard (WASD) and Mouse" |
 | Portal | Linux 32-bit (Source 2007), FEX | About 16 fps in the first cell and 6 where portals are open at its own settings. [Portal](#portal-source) | The shipped profile; lower settings are an opt-in |
 | Mindustry | Linux (Java 25) on arm64 Java | Gamepad works. 55.2-59.3 fps in Ground Zero | `duodeck-java %command%` |
 
@@ -300,6 +308,7 @@ through DuoDeck's x86 handler. At each Steam start `duodeck-steam` therefore giv
 - `FEX_THUNKHOSTLIBS` names DuoDeck's wrapper of the host GL library, which the game needs to start (the `GLXBadFBConfig`
   fault above). The container's `/usr` is the handheld's own, so the path is the same inside.
 - `mesa_glthread=true` starts Mesa's GL worker thread.
+- `FEX_ENV` preloads the input event conversion for 32-bit programs (see the handler above).
 
 A launch option still wins over these defaults. Memory ordering off is the one setting that stays a launch option, because
 it is a correctness trade:
@@ -319,7 +328,22 @@ The profile ([Game profiles](profiles.md), `profiles/70.json`) only turns the me
 `duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own. The pass-through, the host library
 wrapper, multiblock and the worker thread are the defaults above. A profile can turn any of them off with `false`.
 
-Gamepad input in the game was not tested; the main menu answers touch.
+### Gamepad in GoldSrc
+
+GoldSrc's menus read only keyboard and mouse. In game the pad's buttons arrive through SDL (with the event conversion
+above), but the sticks move nothing in Blue Shift: the engine sets `joyforwardsensitivity`, `joysidesensitivity`,
+`joypitchsensitivity` and `joyyawsensitivity` to 0 for a game client that does not declare `joysupported`, and Blue
+Shift's client (2026-11-27 build) does not; Half-Life's (2026-12-01) does. Setting the cvars has no effect.
+
+What makes the pad work is Steam Input's keyboard and mouse output, as on a Deck:
+
+- Half-Life ships a Steam Input manifest whose layouts send keys and the mouse.
+- Blue Shift has none, and Steam's default layout for it sends only a virtual gamepad (Valve rates it Playable on the
+  Deck: "default controller configuration not fully functional"). In the game's controller settings, pick the template
+  "Keyboard (WASD) and Mouse": left stick WASD, right stick mouse, R2 and L2 the mouse buttons, Start Escape, A Space,
+  B E (use), d-pad the arrow keys. A community layout works the same way.
+
+The main menu also answers touch.
 
 ## Portal (Source)
 
