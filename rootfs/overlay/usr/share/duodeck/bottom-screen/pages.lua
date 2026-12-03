@@ -21,8 +21,18 @@ M.controls = {
   {id = "vol_plus", label = "+", x = 540, y = 170, w = 72, h = 48, repeat_ = true},
   {id = "mute", x = 16, y = 236, w = 296, h = 68, toggle = true},
   {id = "overlay", x = 328, y = 236, w = 296, h = 68, toggle = true},
-  {id = "shot", x = 16, y = 316, w = 608, h = 60},
 }
+
+M.calibrate_tool = "/usr/local/bin/duodeck-stick-calibrate"
+local tool = io.open(M.calibrate_tool)
+M.can_calibrate = tool ~= nil
+if tool then tool:close() end
+if M.can_calibrate then
+  table.insert(M.controls, {id = "shot", x = 16, y = 316, w = 296, h = 60})
+  table.insert(M.controls, {id = "calibrate", x = 328, y = 316, w = 296, h = 60})
+else
+  table.insert(M.controls, {id = "shot", x = 16, y = 316, w = 608, h = 60})
+end
 
 M.sliders = {
   {id = "bright", x = 116, y = 82, w = 408, hit = {x = 104, y = 40, w = 432, h = 76}},
@@ -363,7 +373,55 @@ local function toggle_row(b, title, sub, on, disabled, pressed)
   ui.toggle(b.x + b.w - 16 - 56, b.y + (b.h - 32) / 2, on, disabled)
 end
 
+local STICK_R = 112
+local sticks = {left = {cx = 168, label = "LEFT STICK"}, right = {cx = 472, label = "RIGHT STICK"}}
+
+local function stick(S, side)
+  local p, cy = sticks[side], 232
+  local live = S.cal.sticks and S.cal.sticks[side]
+  label(p.label, p.cx - STICK_R, cy - STICK_R - 30)
+  ui.circle(p.cx, cy, STICK_R, c.card)
+  if live then
+    -- The reach so far: a quarter ellipse per quadrant through the farthest point on each axis.
+    local pts = {}
+    for i = 0, 63 do
+      local a = i * math.pi / 32
+      local dx, dy = math.cos(a), math.sin(a)
+      local rx = math.min(1, dx >= 0 and math.max(live.x[2], 0) or -math.min(live.x[1], 0))
+      local ry = math.min(1, dy >= 0 and math.max(live.y[2], 0) or -math.min(live.y[1], 0))
+      pts[#pts + 1] = p.cx + dx * rx * STICK_R
+      pts[#pts + 1] = cy + dy * ry * STICK_R
+    end
+    ui.set(c.accent, 0.22)
+    lg.polygon("fill", pts)
+  end
+  ui.set(c.line)
+  lg.setLineWidth(2)
+  lg.line(p.cx - STICK_R, cy, p.cx + STICK_R, cy)
+  lg.line(p.cx, cy - STICK_R, p.cx, cy + STICK_R)
+  lg.circle("line", p.cx, cy, STICK_R)
+  lg.setLineWidth(1)
+  if live then
+    local x = p.cx + math.max(-1, math.min(1, live.at[1])) * STICK_R
+    local y = cy + math.max(-1, math.min(1, live.at[2])) * STICK_R
+    ui.circle(x, y, 14, c.accent, 0.35)
+    ui.circle(x, y, 8, c.accent)
+  end
+end
+
+local function calibration(S)
+  local cal = S.cal
+  local final = cal.phase == "done" or cal.phase == "failed"
+  ui.text(cal.message or "", 0, 18, 22, cal.phase == "failed" and c.amber or c.text, "center", 640, true)
+  local sub = cal.detail or (not final and cal.left and string.format("%d s", math.ceil(cal.left)))
+  if sub then ui.text(ui.fit(ui.font(16), sub, 608), 16, 52, 16, c.sub, "center", 608) end
+  stick(S, "left")
+  stick(S, "right")
+  if final then ui.text("Tap to close", 0, 372, 16, c.dim, "center", 640) end
+end
+
 local function controls(S)
+  if S.cal then return calibration(S) end
   local pct = S.bright and math.floor(100 * S.bright.cur / S.bright.max + 0.5) or 0
   slider_card(M.sliders[1], "BRIGHTNESS", S.bright and (pct .. "%") or "-", pct / 100, c.accent, false, S.bright)
   local muted = S.volume and S.volume.muted
@@ -378,6 +436,8 @@ local function controls(S)
       toggle_row(b, "Performance overlay", not o.available and "Not running" or nil, o.available and o.shown, not o.available, pressed)
     elseif b.id == "shot" then
       ui.button(b, "Screenshot", pressed, 20)
+    elseif b.id == "calibrate" then
+      ui.button(b, "Calibrate sticks", pressed, 20)
     else
       ui.button(b, "", pressed)
       ui.set(pressed and c.card or {0.863, 0.871, 0.875})

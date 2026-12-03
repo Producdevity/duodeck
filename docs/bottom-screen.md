@@ -20,7 +20,7 @@ Seven tabs along the bottom, switched by touch. Nothing here changes Steam's set
 | Playing | library art, name, time since the game's processes started | `appcache/librarycache/<appid>` (art is cut down to 640 px wide on load), `appmanifest_<appid>.acf`, `SteamAppId` in `/proc/*/environ` |
 | Perf | CPU load per core and clock, GPU clock, memory, the CPU and GPU temperatures, the power draw with the power profile in force, frame rate and frame-time graph | `/proc/stat`, `cpufreq`, GPU devfreq, `/proc/meminfo`, thermal zones, mangoapp's message queue |
 | Downloads | Steam downloads and updates with progress | `StateFlags`, `BytesToDownload` and `BytesDownloaded` in `appmanifest_*.acf` (no CDP) |
-| Controls | brightness and volume sliders, mute, screenshot, performance overlay on or off ([Controls](#controls)) | `/sys/class/backlight/backlight0/brightness`, `pactl`, `shot.sh` (gamescope's screenshot property, saved to `~/Pictures`), `$XDG_RUNTIME_DIR/mangohud.conf` |
+| Controls | brightness and volume sliders, mute, screenshot, performance overlay on or off, stick calibration ([Controls](#controls)) | `/sys/class/backlight/backlight0/brightness`, `pactl`, `shot.sh` (gamescope's screenshot property, saved to `~/Pictures`), `$XDG_RUNTIME_DIR/mangohud.conf`, `duodeck-stick-calibrate.service` |
 | Trackpads | the bottom screen as the Steam Deck's two trackpads ([Trackpads](#trackpads)) | the bottom touch panel |
 | DuoDeck | a scrolling page of DuoDeck's own settings: the power profile and the emulators ([DuoDeck page](#duodeck-page)) | `duodeck-power`, `duodeck-emulators` |
 
@@ -59,6 +59,10 @@ the battery" in green. The Perf page's power card shows watts only on the batter
 - Volume and mute changes made elsewhere (Steam, the volume keys) show within a second: the app reads the default sink
   whenever `pactl subscribe` reports a change. If that is not running the volume is read every 10 s on the Controls page.
 - Mute and the performance overlay are switches; the screenshot is a button.
+- **Calibrate sticks** shows only where `/usr/local/bin/duodeck-stick-calibrate` exists (the RG DS). It starts
+  `duodeck-stick-calibrate.service` (polkit lets the steam user start it) and draws both sticks live from
+  `/run/duodeck-stick-calibrate.json`: let go for 3 s, then roll both sticks around their edges for 10 s. The result or
+  the reason it failed stays until a tap.
 
 ## DuoDeck page
 

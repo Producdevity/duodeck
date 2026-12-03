@@ -4,7 +4,7 @@ local M = {}
 
 M.names = {
   "status", "status-discharging", "playing", "idle", "perf", "perf-stall", "perf-loading", "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "downloads",
-  "downloads-empty", "controls", "controls-muted", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
+  "downloads-empty", "controls", "controls-muted", "controls-calibrate", "controls-calibrated", "controls-calibrate-failed", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
   "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
@@ -31,7 +31,7 @@ end
 
 local pages = {
   status = 1, ["status-discharging"] = 1, playing = 2, idle = 2, perf = 3, ["perf-stall"] = 3, ["perf-loading"] = 3, ["perf-slow"] = 3, ["perf-charger"] = 3, ["perf-overlay"] = 3,
-  ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5, trackpads = 6, ["trackpads-error"] = 6,
+  ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5, ["controls-calibrate"] = 5, ["controls-calibrated"] = 5, ["controls-calibrate-failed"] = 5, trackpads = 6, ["trackpads-error"] = 6,
 }
 for _, n in ipairs(M.names) do
   if n:find("^duodeck") then pages[n] = 7 end
@@ -147,6 +147,23 @@ function M.apply(S, name)
   end
   S.toast = name == "controls" and {text = "Saved duodeck-1764276420.png"} or nil
   S.pressed = name == "controls-muted" and "vol_plus" or nil
+  S.cal = nil
+  if name == "controls-calibrate" then
+    S.cal = {phase = "roll", message = "Slowly roll both sticks around their edges", left = 6.4, sticks = {
+      left = {at = {0.62, -0.71}, x = {-0.94, 0.88}, y = {-0.97, 0.41}},
+      right = {at = {-0.2, 0.95}, x = {-0.55, 0.97}, y = {-0.9, 0.98}},
+    }}
+  elseif name == "controls-calibrated" then
+    S.cal = {phase = "done", message = "Sticks calibrated", sticks = {
+      left = {at = {0.01, -0.02}, x = {-1.04, 0.99}, y = {-1.02, 1.01}},
+      right = {at = {0.0, 0.01}, x = {-0.98, 1.05}, y = {-1.06, 0.97}},
+    }}
+  elseif name == "controls-calibrate-failed" then
+    S.cal = {phase = "failed", message = "Calibration failed", detail = "Left stick Y moved. Let go of both sticks at the start.", sticks = {
+      left = {at = {0.0, 0.3}, x = {-0.01, 0.01}, y = {-0.02, 0.4}},
+      right = {at = {0.0, 0.0}, x = {-0.01, 0.01}, y = {-0.01, 0.01}},
+    }}
+  end
   S.pads = {state = "ready", R = name == "trackpads"}
   S.touches = {}
   if name == "trackpads" then

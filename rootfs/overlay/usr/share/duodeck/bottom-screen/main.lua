@@ -8,6 +8,7 @@ local sys = require("sys")
 local pages = require("pages")
 local sound = require("sound")
 local dd = require("dd")
+local json = require("json")
 
 ffi.cdef([[
 int ftok(const char *path, int id);
@@ -520,6 +521,29 @@ local function step_volume(dir)
   vol_set(pct, true, "volume")
 end
 
+local CAL_STATUS = "/run/duodeck-stick-calibrate.json"
+-- Let go for 3 s, roll for 10 s, then InputPlumber restarts.
+local CAL_DEADLINE = 30
+
+local function cal_poll(now)
+  local cal = S.cal
+  if not cal or cal.phase == "done" or cal.phase == "failed" then return end
+  local f = io.open(CAL_STATUS)
+  local state = f and json.decode(f:read("*a"))
+  if f then f:close() end
+  -- A file from an earlier run stays until the new run replaces it.
+  if type(state) == "table" and (state.started or 0) >= cal.since - 1 then
+    state.since, state.due = cal.since, cal.due
+    put("cal", state)
+  elseif now > cal.due then
+    put("cal", {phase = "failed", message = "Calibration did not start", since = cal.since, due = cal.due})
+  end
+  if S.cal.phase ~= "done" and S.cal.phase ~= "failed" and now > S.cal.due then
+    put("cal", {phase = "failed", message = "Calibration did not finish", since = cal.since, due = cal.due})
+  end
+  if S.cal.phase == "done" then sfx("toggle_on") elseif S.cal.phase == "failed" then sfx("failed") end
+end
+
 local function act(id)
   if id == "bright_minus" or id == "bright_plus" then
     step_brightness(id == "bright_plus" and 1 or -1)
@@ -537,6 +561,15 @@ local function act(id)
     run("timeout 15 bash " .. sys.quote(DIR .. "/shot.sh"), function(out)
       local name = out:match("(duodeck[%w%-]+%.png)")
       toast(name and ("Saved " .. name) or "Screenshot failed")
+    end)
+  elseif id == "calibrate" then
+    sfx("activate")
+    put("cal", {phase = "starting", message = "Starting", since = os.time(), due = love.timer.getTime() + CAL_DEADLINE})
+    run("timeout 5 systemctl start --no-block duodeck-stick-calibrate.service 2>&1 && echo started", function(out)
+      if not out:find("started") and S.cal and S.cal.phase == "starting" then
+        put("cal", {phase = "failed", message = "Calibration could not start", since = S.cal.since, due = S.cal.due})
+        sfx("failed")
+      end
     end)
   elseif id == "overlay" then
     if not S.overlay.available then return toast("Overlay is not running") end
@@ -610,6 +643,7 @@ local function tick(now)
     scan_downloads(now)
   end
   watch_poll()
+  cal_poll(now)
   reap()
   bright_pump(now, false)
   vol_pump(now)
@@ -648,6 +682,13 @@ local function press(touch, x, y)
   end
   if S.page == DUODECK then return dd.press(touch, x, y) end
   if S.page ~= 5 then return end
+  if S.cal then
+    if S.cal.phase == "done" or S.cal.phase == "failed" then
+      S.cal = nil
+      dirty = true
+    end
+    return
+  end
   for _, s in ipairs(pages.sliders) do
     if ui.inside(s.hit, x, y) then
       if not S.drag then start_drag(touch, s, x) end
