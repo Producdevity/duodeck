@@ -1,0 +1,88 @@
+From 0d46724815abdbe520350498765b063d05e3631d Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Thu, 3 Dec 2026 04:36:05 +0100
+Subject: [PATCH] steamcompmgr: take xdg commits before the window list
+
+steamcompmgr_check_xdg refreshed its copy of the xdg window list when
+wlserver marked it dirty, and only afterwards took the queued xdg commits.
+A window that mapped in between (map marks the list dirty, then its first
+buffer commit is queued) had its commit taken against the old list. The
+commit was dropped with "waylandres but no win", so the window never got a
+frame callback. A client with a swap interval of 1 then blocks in its next
+eglSwapBuffers for good: a native Wayland game stayed black under Steam.
+
+The commits are now taken before the list is refreshed. A window also
+joins wlserver's list, marked dirty, once it is initialised, as
+steamcompmgr reads that list without the wlserver lock.
+---
+ src/steamcompmgr.cpp |  9 ++++++---
+ src/wlserver.cpp     | 11 +++++++----
+ 2 files changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 27b7462..f020d1f 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -9198,9 +9198,8 @@ void check_new_xwayland_res(xwayland_ctx_t *ctx)
+ 	}
+ }
+ 
+-void check_new_xdg_res()
++void check_new_xdg_res( std::vector<ResListEntry_t> &tmp_queue )
+ {
+-	std::vector<ResListEntry_t> tmp_queue = wlserver_xdg_commit_queue();
+ 	for ( auto &entry : tmp_queue )
+ 	{
+ 		steamcompmgr_win_t *w = nullptr;
+@@ -9910,6 +9909,10 @@ bool g_bAppWantsHDRCached = false;
+ 
+ void steamcompmgr_check_xdg(bool vblank, uint64_t vblank_idx)
+ {
++	// Taken before the window list: a window is listed before its first commit is queued, so each commit finds its
++	// window. A commit dropped as windowless gets no frame callback, which stalls its client.
++	std::vector<ResListEntry_t> newCommits = wlserver_xdg_commit_queue();
++
+ 	if (wlserver_xdg_dirty())
+ 	{
+ 		for ( auto &iter : g_VirtualConnectorFocuses )
+@@ -9956,7 +9959,7 @@ void steamcompmgr_check_xdg(bool vblank, uint64_t vblank_idx)
+ 		wlserver_unlock();
+ 	}
+ 
+-	check_new_xdg_res();
++	check_new_xdg_res( newCommits );
+ }
+ 
+ void update_edid_prop()
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+index 05aace4..b66fd86 100644
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -2286,10 +2286,6 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ 	}
+ 
+ 	auto window = std::make_shared<steamcompmgr_win_t>();
+-	{
+-		std::unique_lock lock(g_wlserver_xdg_shell_windows_lock);
+-		wlserver.xdg_wins.emplace_back(window);
+-	}
+ 
+ 	window->seq = ++g_lastWinSeq;
+ 	window->type = steamcompmgr_win_type_t::XDG;
+@@ -2316,6 +2312,13 @@ wlserver_xdg_surface_info* waylandy_type_surface_new(struct wl_client *client, s
+ 	xdg_surface_info->unmap.notify = xdg_surface_unmap;
+ 	wl_signal_add(&surface->events.unmap, &xdg_surface_info->unmap);
+ 
++	// steamcompmgr reads the list without the wlserver lock, so the window joins it initialised.
++	{
++		std::unique_lock lock(g_wlserver_xdg_shell_windows_lock);
++		wlserver.xdg_wins.emplace_back(window);
++	}
++	wlserver.xdg_dirty = true;
++
+ 	for (auto it = g_PendingCommits.begin(); it != g_PendingCommits.end();)
+ 	{
+ 		if (it->surf == surface)
+-- 
+2.54.0 (Apple Git-157)
+
