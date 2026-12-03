@@ -232,7 +232,7 @@ def _patched(real):
 
 
 def _remove_stale(root, keep):
-    # copies whose Proton folder is gone, such as those of earlier duodeck-components tool folders
+    # copies whose Proton folder is gone
     for name in os.listdir(root):
         path = os.path.join(root, name)
         if not name.endswith(".d3d11") or path == keep:

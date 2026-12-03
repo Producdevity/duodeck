@@ -62,8 +62,6 @@ cd "$root" || exit 1
 movie=$root/config/uioverrides/movies/steam_os_startup.webm stamp=$root/config/uioverrides/movies/.duodeck-movie
 share=/usr/share/duodeck black=$share/steam-startup-black.webm duo=$share/steam-startup-duodeck.webm
 orbit=$share/steam-startup-duodeck-orbit.webm turn=$share/steam-startup-duodeck-turn.webm
-# session.conf from before STARTUP_MOVIE: BLACK_STARTUP_MOVIE=0 asked for Steam's own movie.
-[ -z "$STARTUP_MOVIE" ] && [ "$BLACK_STARTUP_MOVIE" = 0 ] && STARTUP_MOVIE=steam
 case ${STARTUP_MOVIE:-duodeck} in
   black) src=$black ;;
   steam) src= ;;
@@ -103,7 +101,7 @@ proton_settings() {
 # (OpenGL pass-through, the host library wrapper, Mesa's GL thread, input events for 32-bit programs; docs/games.md) go
 # at the top of the tool's script, so they reach only these games: Proton reads STEAM_COMPAT_FEX_CONFIG too. Steam sets
 # that variable empty, so an empty value counts as unset; a launch option's value wins. Steam rewrites the script when it
-# updates the tool; this puts the lines back at the next start, and replaces the lines an older DuoDeck put there.
+# updates the tool; this puts the lines back at the next start.
 fex_tool_defaults() {
   local lib tool
   { echo "$root"; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
@@ -129,13 +127,9 @@ if lines in text:
 if start in text:
     i = text.index(start)
     j = text.find(end, i)
-    if j >= 0:
-        j += len(end)
-    else:  # an older block, five lines with no end line
-        j = i
-        for _ in range(5):
-            j = text.index("\n", j) + 1
-    text = text[:i] + text[j:]
+    if j < 0:
+        sys.exit(0)
+    text = text[:i] + text[j + len(end):]
 if text.count(anchor) != 1:
     sys.exit(0)
 tmp = path + ".duodeck"

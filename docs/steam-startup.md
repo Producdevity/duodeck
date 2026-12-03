@@ -41,4 +41,4 @@ Steam plays a file of the same name from `config/uioverrides/movies` instead. `d
 | `black` | Half a second of black |
 | `steam` | Steam's own movie |
 
-A `steam_os_startup.webm` of your own in that folder is kept. `duodeck-steam` replaces only a file it placed itself, which it recognises by its content or by the checksum in `.duodeck-movie`. The older `BLACK_STARTUP_MOVIE=0` still selects Steam's own movie.
+A `steam_os_startup.webm` of your own in that folder is kept. `duodeck-steam` replaces only a file it placed itself, which it recognises by its content or by the checksum in `.duodeck-movie`.
