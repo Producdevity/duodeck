@@ -1,0 +1,505 @@
+Subject: [PATCH] mesa: generate ASTC mipmaps for GL_GENERATE_MIPMAP
+
+glGenerateMipmap rejects ASTC on desktop GL, but the legacy automatic
+generation (GL_GENERATE_MIPMAP) has no such check. On drivers that cannot
+render to ASTC it reached generate_mipmap_compressed(), which has no
+uncompressed format for ASTC and overran its temporary buffers. Skipping the
+generation instead leaves a texture whose mipmap filter makes it incomplete,
+so it samples as opaque white or black.
+
+Decode the base level with the ASTC decoder, downsample in RGBA8 and encode
+each level with a small LDR encoder: one partition, 8-bit direct endpoints
+refined by least squares, and 3x3 or 4x4 weight grids, dual plane where
+alpha does not follow the colour.
+
+The Swapper (PortMaster) uploads its font and detail textures as ASTC 4x4
+and 6x6 level 0 with GL_GENERATE_MIPMAP and a mipmap filter: its menu and
+dialog text drew as blank boxes on Mali-G52 and now draws.
+---
+ src/mesa/main/mipmap.c | 459 ++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 458 insertions(+), 1 deletion(-)
+--- a/src/mesa/main/mipmap.c
++++ b/src/mesa/main/mipmap.c
+@@ -41,6 +41,7 @@
+ #include "util/half_float.h"
+ #include "util/format_rgb9e5.h"
+ #include "util/format_r11g11b10f.h"
++#include "util/texcompress_astc.h"
+ 
+ #include "state_tracker/st_cb_texture.h"
+ 
+@@ -1067,9 +1068,459 @@
+    free(temp_dst);
+    free(temp_src_slices);
+    free(temp_dst_slices);
++}
++
++/*
++ * A small ASTC LDR encoder for the generated levels: one partition, direct
++ * endpoints at 8 bits, and weight grids whose bit counts leave room for 8-bit
++ * endpoints, so that no trit or quint packing is needed. Endpoints start on
++ * the block's colour box and are refined by least squares; each block takes
++ * the mode that decodes closest to its texels.
++ */
++struct astc_mode {
++   uint16_t block_mode;
++   uint8_t grid_w, grid_h, weight_bits;
++   bool dual_plane; /* alpha gets its own weights */
++};
++
++static const struct astc_mode astc_grey_modes[] = {
++   { 0x242, 4, 4, 4, false },
++   { 0x442, 4, 4, 2, true },
++   { 0x7ae, 3, 3, 4, true },
++};
++static const struct astc_mode astc_opaque_modes[] = {
++   { 0x053, 4, 4, 3, false },
++};
++static const struct astc_mode astc_rgba_modes[] = {
++   { 0x042, 4, 4, 2, false },
++   { 0x5ae, 3, 3, 2, true },
++};
++
++static void
++astc_set_bits(uint8_t block[16], unsigned pos, unsigned count, unsigned value)
++{
++   for (unsigned i = 0; i < count; i++, pos++) {
++      if (value & (1u << i))
++         block[pos / 8] |= 1u << (pos % 8);
++   }
++}
++
++static unsigned
++astc_unquantize_weight(unsigned q, unsigned bits)
++{
++   unsigned v = 0;
++   for (int shift = 6 - bits; shift > -(int)bits; shift -= bits)
++      v |= shift >= 0 ? q << shift : q >> -shift;
++   v &= 63;
++   return v > 32 ? v + 1 : v;
++}
++
++/* The decoder's bilinear infill of a grid weight for texel (s, t). */
++static unsigned
++astc_infill(const unsigned *grid, unsigned gw, unsigned gh,
++            unsigned bw, unsigned bh, unsigned s, unsigned t)
++{
++   const unsigned gs = (((1024 + bw / 2) / (bw - 1)) * s * (gw - 1) + 32) >> 6;
++   const unsigned gt = (((1024 + bh / 2) / (bh - 1)) * t * (gh - 1) + 32) >> 6;
++   const unsigned js = gs >> 4, fs = gs & 15, jt = gt >> 4, ft = gt & 15;
++   const unsigned js1 = MIN2(js + 1, gw - 1), jt1 = MIN2(jt + 1, gh - 1);
++   const unsigned w11 = (fs * ft + 8) >> 4;
++   return (grid[jt * gw + js] * (16 - fs - ft + w11) +
++           grid[jt * gw + js1] * (fs - w11) +
++           grid[jt1 * gw + js] * (ft - w11) +
++           grid[jt1 * gw + js1] * w11 + 8) >> 4;
+ }
+ 
++struct astc_block_texels {
++   int t[12 * 12][4]; /* endpoint channels: (L, A), (R, G, B) or (R, G, B, A) */
++   unsigned w, h, bw, bh, comps;
++};
++
++/* Fits grid weights to the texels' places between the endpoints, averaged
++ * into each texel's nearest grid point; a grid point past the image's edge
++ * takes the nearest texel. Returns the block's squared error.
++ */
++static uint64_t
++astc_fit_weights(const struct astc_block_texels *b, const struct astc_mode *m,
++                 const uint8_t *nearest, const int e0[4], const int e1[4],
++                 unsigned q[2][16], unsigned wt[2][12 * 12])
++{
++   const unsigned planes = m->dual_plane ? 2 : 1;
++   const unsigned grid = m->grid_w * m->grid_h;
++   float scale[2] = { 0.0f, 0.0f };
++   float acc[2][16] = { { 0 } };
++   unsigned cnt[16] = { 0 };
++
++   for (unsigned p = 0; p < planes; p++) {
++      const unsigned first = p ? b->comps - 1 : 0;
++      const unsigned last = m->dual_plane && !p ? b->comps - 1 : b->comps;
++      int dd = 0;
++      for (unsigned i = first; i < last; i++)
++         dd += (e1[i] - e0[i]) * (e1[i] - e0[i]);
++      scale[p] = dd ? 1.0f / dd : 0.0f;
++   }
++
++   for (unsigned y = 0; y < b->h; y++) {
++      for (unsigned x = 0; x < b->w; x++) {
++         const unsigned idx = y * b->bw + x;
++         const int *e = b->t[idx];
++         for (unsigned p = 0; p < planes; p++) {
++            const unsigned first = p ? b->comps - 1 : 0;
++            const unsigned last = m->dual_plane && !p ? b->comps - 1 : b->comps;
++            int dot = 0;
++            for (unsigned i = first; i < last; i++)
++               dot += (e[i] - e0[i]) * (e1[i] - e0[i]);
++            acc[p][nearest[idx]] += dot * scale[p];
++         }
++         cnt[nearest[idx]]++;
++      }
++   }
++
++   for (unsigned g = 0; g < grid; g++) {
++      if (cnt[g])
++         continue;
++      const unsigned gx = g % m->grid_w, gy = g / m->grid_w;
++      const unsigned x = MIN2((gx * (b->bw - 1) * 2 + m->grid_w - 1) / (2 * (m->grid_w - 1)), b->w - 1);
++      const unsigned y = MIN2((gy * (b->bh - 1) * 2 + m->grid_h - 1) / (2 * (m->grid_h - 1)), b->h - 1);
++      const int *e = b->t[y * b->bw + x];
++      for (unsigned p = 0; p < planes; p++) {
++         const unsigned first = p ? b->comps - 1 : 0;
++         const unsigned last = m->dual_plane && !p ? b->comps - 1 : b->comps;
++         int dot = 0;
++         for (unsigned i = first; i < last; i++)
++            dot += (e[i] - e0[i]) * (e1[i] - e0[i]);
++         acc[p][g] = dot * scale[p];
++      }
++      cnt[g] = 1;
++   }
++
++   const unsigned levels = (1u << m->weight_bits) - 1;
++   unsigned uq[2][16];
++   for (unsigned p = 0; p < planes; p++) {
++      for (unsigned g = 0; g < grid; g++) {
++         const int v = (int)(acc[p][g] / cnt[g] * levels + 0.5f);
++         q[p][g] = CLAMP(v, 0, (int)levels);
++         uq[p][g] = astc_unquantize_weight(q[p][g], m->weight_bits);
++      }
++   }
++
++   uint64_t err = 0;
++   for (unsigned y = 0; y < b->h; y++) {
++      for (unsigned x = 0; x < b->w; x++) {
++         const unsigned idx = y * b->bw + x;
++         for (unsigned p = 0; p < planes; p++)
++            wt[p][idx] = astc_infill(uq[p], m->grid_w, m->grid_h, b->bw, b->bh, x, y);
++         for (unsigned i = 0; i < b->comps; i++) {
++            const unsigned wi = wt[m->dual_plane && i == b->comps - 1][idx];
++            const int out = ((e0[i] * 257 * (64 - wi) + e1[i] * 257 * wi + 32) >> 6) >> 8;
++            const int d = out - b->t[idx][i];
++            err += (unsigned)(d * d) * (b->comps == 2 && i == 0 ? 3 : 1);
++         }
++      }
++   }
++   return err;
++}
++
++/* Least-squares endpoints for the given weights. */
++static void
++astc_refine_endpoints(const struct astc_block_texels *b, const struct astc_mode *m,
++                      unsigned wt[2][12 * 12], int e0[4], int e1[4])
++{
++   for (unsigned i = 0; i < b->comps; i++) {
++      const unsigned p = m->dual_plane && i == b->comps - 1;
++      float aa = 0, ab = 0, bb = 0, ax = 0, bx = 0;
++      for (unsigned y = 0; y < b->h; y++) {
++         for (unsigned x = 0; x < b->w; x++) {
++            const unsigned idx = y * b->bw + x;
++            const float v = wt[p][idx] * (1.0f / 64), u = 1.0f - v;
++            aa += u * u, ab += u * v, bb += v * v;
++            ax += u * b->t[idx][i], bx += v * b->t[idx][i];
++         }
++      }
++      const float det = aa * bb - ab * ab;
++      if (det < 1e-4f)
++         continue;
++      const int lo = (int)((bb * ax - ab * bx) / det + 0.5f);
++      const int hi = (int)((aa * bx - ab * ax) / det + 0.5f);
++      e0[i] = CLAMP(lo, 0, 255);
++      e1[i] = CLAMP(hi, 0, 255);
++   }
++}
++
++static void
++astc_pack_block(const struct astc_mode *m, unsigned cem, unsigned comps,
++                const int e0[4], const int e1[4], unsigned q[2][16],
++                uint8_t block[16])
++{
++   const unsigned planes = m->dual_plane ? 2 : 1;
++   const unsigned grid = m->grid_w * m->grid_h;
++
++   memset(block, 0, 16);
++   astc_set_bits(block, 0, 11, m->block_mode);
++   astc_set_bits(block, 13, 4, cem); /* bits 11-12: one partition */
++   for (unsigned i = 0; i < comps; i++) {
++      astc_set_bits(block, 17 + 16 * i, 8, e0[i]);
++      astc_set_bits(block, 25 + 16 * i, 8, e1[i]);
++   }
++   const unsigned weight_bits = grid * planes * m->weight_bits;
++   if (m->dual_plane)
++      astc_set_bits(block, 126 - weight_bits, 2, 3); /* alpha on plane 2 */
++   /* Weights are stored bit-reversed from the top, the planes interleaved. */
++   for (unsigned g = 0; g < grid; g++) {
++      for (unsigned p = 0; p < planes; p++) {
++         for (unsigned i = 0; i < m->weight_bits; i++) {
++            const unsigned pos = 127 - ((g * planes + p) * m->weight_bits + i);
++            if (q[p][g] & (1u << i))
++               block[pos / 8] |= 1u << (pos % 8);
++         }
++      }
++   }
++}
++
++/* RGB endpoints decode with blue contraction unless the second endpoint's
++ * sum is at least the first one's.
++ */
++static bool
++astc_blue_contracts(const int e0[4], const int e1[4], unsigned comps)
++{
++   return comps > 2 && e1[0] + e1[1] + e1[2] < e0[0] + e0[1] + e0[2];
++}
++
++/* Encodes the block with one mode and returns its squared error. */
++static uint64_t
++astc_try_mode(const struct astc_block_texels *b, unsigned cem,
++              const struct astc_mode *m, uint8_t block[16])
++{
++   const unsigned comps = b->comps;
++   const unsigned line = m->dual_plane ? comps - 1 : comps;
++   const int64_t n = b->w * b->h;
++   int lo[4] = { 255, 255, 255, 255 }, hi[4] = { 0, 0, 0, 0 };
++   int64_t sum[4] = { 0, 0, 0, 0 };
++
++   for (unsigned y = 0; y < b->h; y++) {
++      for (unsigned x = 0; x < b->w; x++) {
++         const int *e = b->t[y * b->bw + x];
++         for (unsigned i = 0; i < comps; i++) {
++            lo[i] = MIN2(lo[i], e[i]);
++            hi[i] = MAX2(hi[i], e[i]);
++            sum[i] += e[i];
++         }
++      }
++   }
++
++   /* Start on the colour box's diagonal that follows the texels: channels
++    * that fall while the widest one rises run the other way.
++    */
++   unsigned k = 0;
++   for (unsigned i = 1; i < line; i++) {
++      if (hi[i] - lo[i] > hi[k] - lo[k])
++         k = i;
++   }
++   int64_t cov[4] = { 0, 0, 0, 0 };
++   for (unsigned y = 0; y < b->h; y++) {
++      for (unsigned x = 0; x < b->w; x++) {
++         const int *e = b->t[y * b->bw + x];
++         const int64_t dk = e[k] * n - sum[k];
++         for (unsigned i = 0; i < line; i++)
++            cov[i] += (e[i] * n - sum[i]) * dk;
++      }
++   }
++   int e0[4], e1[4];
++   for (unsigned i = 0; i < comps; i++) {
++      e0[i] = cov[i] < 0 ? hi[i] : lo[i];
++      e1[i] = cov[i] < 0 ? lo[i] : hi[i];
++   }
++   if (astc_blue_contracts(e0, e1, comps)) {
++      for (unsigned i = 0; i < line; i++) {
++         const int s = e0[i];
++         e0[i] = e1[i];
++         e1[i] = s;
++      }
++   }
++
++   uint8_t nearest[12 * 12];
++   for (unsigned y = 0; y < b->h; y++) {
++      for (unsigned x = 0; x < b->w; x++) {
++         const unsigned gx = (x * (m->grid_w - 1) * 2 + b->bw - 1) / (2 * (b->bw - 1));
++         const unsigned gy = (y * (m->grid_h - 1) * 2 + b->bh - 1) / (2 * (b->bh - 1));
++         nearest[y * b->bw + x] = gy * m->grid_w + gx;
++      }
++   }
++
++   uint64_t best = UINT64_MAX;
++   int best_e0[4], best_e1[4];
++   unsigned best_q[2][16];
++   for (unsigned iter = 0; iter < 3; iter++) {
++      unsigned q[2][16], wt[2][12 * 12];
++      const uint64_t err = astc_fit_weights(b, m, nearest, e0, e1, q, wt);
++      if (err >= best)
++         break;
++      best = err;
++      memcpy(best_e0, e0, sizeof(best_e0));
++      memcpy(best_e1, e1, sizeof(best_e1));
++      memcpy(best_q, q, sizeof(best_q));
++      if (!err)
++         break;
++
++      int r0[4], r1[4];
++      memcpy(r0, e0, sizeof(r0));
++      memcpy(r1, e1, sizeof(r1));
++      astc_refine_endpoints(b, m, wt, r0, r1);
++      if (astc_blue_contracts(r0, r1, comps))
++         break;
++      memcpy(e0, r0, sizeof(r0));
++      memcpy(e1, r1, sizeof(r1));
++   }
++   astc_pack_block(m, cem, comps, best_e0, best_e1, best_q, block);
++   return best;
++}
++
++/* w x h are the texels that exist in a bw x bh block at the image's edge. */
++static void
++astc_encode_block_rgba8(const uint8_t *texels, unsigned stride,
++                        unsigned w, unsigned h, unsigned bw, unsigned bh,
++                        uint8_t block[16])
++{
++   bool grey = true, opaque = true;
++   for (unsigned y = 0; y < h; y++) {
++      for (unsigned x = 0; x < w; x++) {
++         const uint8_t *c = texels + y * stride + x * 4;
++         grey &= MAX3(c[0], c[1], c[2]) - MIN3(c[0], c[1], c[2]) <= 2;
++         opaque &= c[3] == 255;
++      }
++   }
++
++   const struct astc_mode *modes;
++   unsigned count, cem;
++   struct astc_block_texels b = { .w = w, .h = h, .bw = bw, .bh = bh };
++   if (grey) {
++      modes = astc_grey_modes, count = ARRAY_SIZE(astc_grey_modes), cem = 4, b.comps = 2;
++   } else if (opaque) {
++      modes = astc_opaque_modes, count = ARRAY_SIZE(astc_opaque_modes), cem = 8, b.comps = 3;
++   } else {
++      modes = astc_rgba_modes, count = ARRAY_SIZE(astc_rgba_modes), cem = 12, b.comps = 4;
++   }
++   for (unsigned y = 0; y < h; y++) {
++      for (unsigned x = 0; x < w; x++) {
++         const uint8_t *c = texels + y * stride + x * 4;
++         int *e = b.t[y * bw + x];
++         if (grey) {
++            e[0] = (c[0] + c[1] + c[2] + 1) / 3;
++            e[1] = c[3];
++         } else {
++            for (unsigned i = 0; i < b.comps; i++)
++               e[i] = c[i];
++         }
++      }
++   }
++
++   bool constant = true;
++   for (unsigned y = 0; y < h && constant; y++) {
++      for (unsigned x = 0; x < w && constant; x++)
++         constant = !memcmp(b.t[y * bw + x], b.t[0], sizeof(b.t[0]));
++   }
++   if (constant) {
++      unsigned q[2][16] = { { 0 } };
++      astc_pack_block(&modes[0], cem, b.comps, b.t[0], b.t[0], q, block);
++      return;
++   }
++
++   uint64_t best = UINT64_MAX;
++   for (unsigned i = 0; i < count; i++) {
++      uint8_t candidate[16];
++      const uint64_t err = astc_try_mode(&b, cem, &modes[i], candidate);
++      if (err < best) {
++         best = err;
++         memcpy(block, candidate, 16);
++      }
++   }
++}
++
+ /**
++ * ASTC has no uncompressed format that generate_mipmap_compressed() could
++ * store the levels in, so decode the base level, downsample in RGBA8 and
++ * encode each level again.
++ */
++static void
++generate_mipmap_astc(struct gl_context *ctx, GLenum target,
++                     struct gl_texture_object *texObj,
++                     struct gl_texture_image *srcImage,
++                     GLuint maxLevel)
++{
++   const mesa_format format = srcImage->TexFormat;
++   unsigned bw, bh;
++   _mesa_get_format_block_size(format, &bw, &bh);
++
++   const GLint baseWidth = srcImage->Width, baseHeight = srcImage->Height;
++   GLubyte *base = malloc((size_t)baseWidth * baseHeight * 4);
++   GLubyte *half = malloc((size_t)MAX2(baseWidth / 2, 1) *
++                          MAX2(baseHeight / 2, 1) * 4);
++   if (!base || !half) {
++      _mesa_error(ctx, GL_OUT_OF_MEMORY, "generate mipmaps");
++      goto end;
++   }
++
++   /* Array layers and cube faces are separate images at every level. */
++   for (GLuint slice = 0; slice < (GLuint)srcImage->Depth; slice++) {
++      GLubyte *map;
++      GLint mapStride;
++
++      st_MapTextureImage(ctx, srcImage, slice, 0, 0, baseWidth, baseHeight,
++                         GL_MAP_READ_BIT, &map, &mapStride);
++      if (!map) {
++         _mesa_error(ctx, GL_OUT_OF_MEMORY, "generate mipmaps");
++         goto end;
++      }
++      _mesa_unpack_astc_2d_ldr(base, baseWidth * 4, map, mapStride,
++                               baseWidth, baseHeight, format);
++      st_UnmapTextureImage(ctx, srcImage, slice);
++
++      GLubyte *src = base, *dst = half;
++      GLint srcWidth = baseWidth, srcHeight = baseHeight;
++      for (GLuint level = texObj->Attrib.BaseLevel; level < maxLevel; level++) {
++         struct gl_texture_image *dstImage =
++            _mesa_select_tex_image(texObj, target, level + 1);
++         if (!dstImage)
++            break;
++         const GLint dstWidth = dstImage->Width, dstHeight = dstImage->Height;
++
++         _mesa_generate_mipmap_level(GL_TEXTURE_2D, MESA_FORMAT_R8G8B8A8_UNORM,
++                                     srcImage->Border, srcWidth, srcHeight, 1,
++                                     (const GLubyte **)&src, srcWidth * 4,
++                                     dstWidth, dstHeight, 1,
++                                     &dst, dstWidth * 4);
++
++         st_MapTextureImage(ctx, dstImage, slice, 0, 0, dstWidth, dstHeight,
++                            GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT,
++                            &map, &mapStride);
++         if (!map) {
++            _mesa_error(ctx, GL_OUT_OF_MEMORY, "generate mipmaps");
++            goto end;
++         }
++         for (GLint y = 0; y < dstHeight; y += bh) {
++            for (GLint x = 0; x < dstWidth; x += bw) {
++               astc_encode_block_rgba8(dst + ((size_t)y * dstWidth + x) * 4,
++                                       dstWidth * 4,
++                                       MIN2((GLint)bw, dstWidth - x),
++                                       MIN2((GLint)bh, dstHeight - y), bw, bh,
++                                       map + (y / bh) * mapStride +
++                                       (x / bw) * 16);
++            }
++         }
++         st_UnmapTextureImage(ctx, dstImage, slice);
++
++         SWAP(src, dst);
++         srcWidth = dstWidth;
++         srcHeight = dstHeight;
++      }
++   }
++
++end:
++   free(base);
++   free(half);
++}
++
++/**
+  * Automatic mipmap generation.
+  * This is the fallback/default function for mipmap generation.
+  * Generate a complete set of mipmaps from texObj's BaseLevel image.
+@@ -1094,7 +1545,13 @@
+ 
+    _mesa_prepare_mipmap_levels(ctx, texObj, texObj->Attrib.BaseLevel, maxLevel);
+ 
+-   if (_mesa_is_format_compressed(srcImage->TexFormat)) {
++   if (_mesa_is_format_astc_2d(srcImage->TexFormat) &&
++       texObj->Target != GL_TEXTURE_3D) {
++      generate_mipmap_astc(ctx, target, texObj, srcImage, maxLevel);
++   } else if (_mesa_get_format_layout(srcImage->TexFormat) ==
++              MESA_FORMAT_LAYOUT_ASTC) {
++      /* No 3D ASTC encoder; the levels stay undefined. */
++   } else if (_mesa_is_format_compressed(srcImage->TexFormat)) {
+       generate_mipmap_compressed(ctx, target, texObj, srcImage, maxLevel);
+    } else {
+       generate_mipmap_uncompressed(ctx, target, texObj, srcImage, maxLevel);

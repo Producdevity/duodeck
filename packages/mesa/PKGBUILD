@@ -34,7 +34,7 @@ pkgname=(
 )
 pkgver=26.3.1
 _pkgver=${pkgver/[a-z]/-&}
-pkgrel=3.5
+pkgrel=3.6
 epoch=1
 pkgdesc="Open-source OpenGL drivers"
 url="https://www.mesa3d.org/"
@@ -119,6 +119,8 @@ source=(
   0005-dri3-gamescope-limiter-swap-interval-override.patch
   0006-panvk-back-2x-MSAA-with-4x-before-v12.patch
   0007-panvk-clamp-JM-fragment-job-bounds-to-the-framebuffer.patch
+  0008-mesa-generate-ASTC-mipmaps-for-GL_GENERATE_MIPMAP.patch
+  0009-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch
 )
 validpgpkeys=(
   946D09B5E4C9845E63075FF1D961C596A7203456 # Andres Gomez <tanty@igalia.com>
@@ -188,6 +190,8 @@ b2sums=('4b8fa26777cefa159696ebd4522c6faed0ec663326fbf2f8e5e79a5d4de481e15b7d51c
         '4af00efbb048a0854a9887954b90d1133c060b616d8e4c4eb73aa8073ec5cb7235626e094608329a44674918ac5273bd104588269e2e0704277a63f0d8dfa05e'
         '7f163ef51cf7b33e9840a893ad74f8f00334dbd6b6934da12aaf438f0de464c3d985e65a99d7b337cbb3cb332b5e96e3583bcf4eed9c31fd9a8d045edb8e25bc'
         '091194b7007ec8719d8a7c402dad8c2dcf8f1a16b4f3400e69804a12b22b6d54b67152294d5b3bb4cbeee5a7e0e6fcf5374f093c8649275d94615c39af9b1a9e'
+        '80aefcf28a7388727e4ef43d72a66060fce547f2269845830e73852f7c8db5013151c03dc0fb4affbfc7eb55a7884fb77c5d6c949268f2647dbbe9f735dca4d9'
+        '7eb3144681df75bdeb5da50cd280d0ea365699941f89e551a7b9036089a4363092a8f145e2ec63e3b49f8b47bea9fa8655d20c6451dea294ce3ec9e541186a90'
         '5fed0ea98fea7b72e9d015bddbc5337d936eb3a07f358e29421d081e76bf927bc270be5ef98e38b969b0a59a362c5b330554b446f81627821f52b2fbea0bb12c'
         '431439d31632d177aeb15f910b4f546efa76d54fc74fc8e140399dc5e54eca33fd606f11dbfb48fa83067c8474ee512e62751895d5948367b65ab08b984284e5'
         'a6d47c903be6094423d89b8ec3ca899d0a84df6dbd6e76632bb6c9b9f40ad9c216f8fa400310753d392f85072756b43ac3892e0a2c4d55f87ab6463002554823'
@@ -230,6 +234,8 @@ sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
             '0359c7c8dfcd5fbf652d2e3d168a501b4de2a7aa55e3bfb8a18c5971e10abdc4'
             'e29189b5131e364731c74c1cf555eadd0946f9993d02f34db3d98284c25a57a2'
             '861be45efbdeaca375743b04c218ed27886ec43e6eba9fadac7600411c1284b7'
+            '3772ec40098d9021b419af87b93b6194c1c762af1f5c7dffa53caf2d6258754d'
+            '58ade495bd22667f7f5f6d62da0265862213fc9166432551518c613d62d95103'
             'b8aa498d22c9bbaf482329839bc5620c46be275a19a812e9a22a2b07529a642a'
             '67914ab451f3bfd2e69e5e9d2ef3858484e7074d63f204fd166ec391b54de21d'
             'ed646292ffc8188ef8ea4d1e0e0150fb15a5c2e12ad9b8fc191ae7a8a7f3c4b9'
