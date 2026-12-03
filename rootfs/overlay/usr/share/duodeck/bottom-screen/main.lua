@@ -2,18 +2,16 @@
 -- DuoDeck bottom-screen companion.
 -- DUODECK_BOTTOM_SHOT=<dir>: render every page with invented data into <dir> and quit.
 -- DUODECK_BOTTOM_LIVE=<dir>: run normally and save each drawn frame as <dir>/page<N>.png.
-local ffi = require("ffi")
 local ui = require("ui")
 local sys = require("sys")
 local pages = require("pages")
 local sound = require("sound")
 local dd = require("dd")
+local power = require("power")
+local frames = require("frames")
+local gpuload = require("gpuload")
+local settings = require("settings")
 local json = require("json")
-
-ffi.cdef([[
-int ftok(const char *path, int id);
-int msgget(int key, int flags);
-]])
 
 local lg = love.graphics
 local SHOT_DIR = os.getenv("DUODECK_BOTTOM_SHOT")
@@ -27,22 +25,23 @@ local PADS_GAME_FRAME = 1 / 30
 local BRIGHT_GAP, VOL_GAP = 0.05, 0.2
 local DIR = love.filesystem.getSource()
 
+local HOME, PERF, CONTROLS, TRACKPADS, DUODECK = pages.HOME, pages.PERF, pages.CONTROLS, pages.TRACKPADS, pages.DUODECK
+local DL_GAP, DL_FULL_GAP = 3, 60
+
 local S = {
-  page = 1, clock = "", date = "", now_wall = os.time(), cpu = {}, temps = {}, downloads = {},
-  overlay = {available = false}, fps = {state = "idle", ring = {}}, pads = {state = "off"}, touches = {},
+  page = HOME, clock = "", date = "", now_wall = os.time(), cpu = {}, temps = {}, downloads = {},
+  overlay = {available = false}, fps = {ring = {}}, pads = {state = "off"}, touches = {}, bright = {},
+  separate = sys.separate_brightness(),
 }
 local dirty = true
 local scan = sys.scan()
 local root = sys.steam_root()
-local due = {clock = 0, slow = 0, fast = 0, vol = 0, dl = 0, events = 0}
-local held, cpu_prev, ssid, ssid_at, dl_prev = nil, nil, nil, -1e9, {}
+local due = {clock = 0, slow = 0, fast = 0, vol = 0, dl = 0, dl_full = 0, events = 0}
+local cpu_prev, ssid, ssid_at, dl_prev = nil, nil, -1e9, {}
 local lanes, jobs, next_id = {}, {}, 0
 local ui_sounds = true
 local watch_chan = love.thread.getChannel("root_props")
-local fps_chan = love.thread.getChannel("fps_out")
-local fps_thread, fps_qid, fps_stop_sent, fps_last, qid_try = nil, nil, false, -1e9, -1e9
-local FRAME_TIMEOUT = 2.5
-local TRACKPADS, DUODECK = 6, 7
+local backlight_chan = love.thread.getChannel("backlight")
 local pads_chan = love.thread.getChannel("pads_out")
 local pads_thread, pads_stop_sent = nil, false
 local events_chan = love.thread.getChannel("audio_events")
@@ -198,46 +197,68 @@ local function events_manage(now)
 end
 
 local BRIGHT_MIN = 0.05
-local bright = {want = nil, at = -1e9}
+local bright = {want = {}, at = {}}
 
 local function bright_clamp(v, max)
   return math.max(math.max(1, math.ceil(max * BRIGHT_MIN)), math.min(max, math.floor(v + 0.5)))
 end
 
 local function bright_pump(now, final)
-  if not bright.want or (not final and now - bright.at < BRIGHT_GAP) then return end
-  local v = bright.want
-  bright.want, bright.at = nil, now
-  local b = sys.brightness(scan)
-  if b and b.cur ~= v and not sys.set_brightness(scan, v) then toast("Brightness is read-only") end
+  for screen, v in pairs(bright.want) do
+    if final or now - (bright.at[screen] or -1e9) >= BRIGHT_GAP then
+      bright.want[screen], bright.at[screen] = nil, now
+      if not sys.set_brightness(scan, screen, v) then toast("Brightness is read-only") end
+    end
+  end
+end
+
+local function dragging(screen)
+  return S.drag and S.drag.s.id == "bright" and S.drag.s.screen == screen
 end
 
 local function read_brightness()
-  if not bright.want and not (S.drag and S.drag.s.id == "bright") then put("bright", sys.brightness(scan)) end
+  for screen in pairs(sys.BACKLIGHTS) do
+    S.bright[screen] = sys.brightness(scan, screen)
+  end
+  dirty = true
+end
+
+local function backlight_poll()
+  local m = backlight_chan:pop()
+  while m do
+    local screen, value = m[1], m[2]
+    local b = S.bright[screen]
+    if b and b.cur ~= value and not bright.want[screen] and not dragging(screen) then
+      b.cur = value
+      if S.page == CONTROLS then dirty = true end
+    end
+    m = backlight_chan:pop()
+  end
+end
+
+-- Back to linked, the bottom screen takes the top screen's level; from then on udev keeps them equal.
+local function set_separate(on)
+  if not sys.set_separate_brightness(on) then return toast("Cannot change this setting") end
+  S.separate = on
+  local top, bottom = S.bright.top, S.bright.bottom
+  if not on and top and bottom then
+    local v = bright_clamp(top.cur / top.max * bottom.max, bottom.max)
+    if v ~= bottom.cur and sys.set_brightness(scan, "bottom", v) then bottom.cur = v end
+  end
+  sfx(on and "toggle_on" or "toggle_off")
+  dirty = true
 end
 
 local function refresh_overlay()
   put("overlay", sys.overlay())
 end
 
-local function power_history(now)
-  local b = S.battery
-  if not (b and b.watts) then return end
-  local h = S.power_hist or {}
-  h[#h + 1] = b.watts
-  if #h > 60 then table.remove(h, 1) end
-  S.power_hist = h
-  if S.page == 1 then dirty = true end
-end
-
 local function slow_sample(now)
   put("battery", sys.battery(scan))
-  power_history(now)
-  dd.sample_power(now)
-  read_brightness()
+  power.sample(now)
   refresh_overlay()
   local w = sys.wifi()
-  if w and S.page == 1 and now - ssid_at > 60 then
+  if w and S.page == HOME and now - ssid_at > 60 then
     ssid_at = now
     run("timeout 3 nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null; timeout 3 iwctl station " .. sys.quote(w.iface) .. " show 2>/dev/null", function(out)
       ssid = sys.parse_ssid(out)
@@ -248,7 +269,7 @@ local function slow_sample(now)
   put("wifi", w and {iface = w.iface, dbm = w.dbm, ssid = ssid})
 end
 
-local function fast_sample()
+local function fast_sample(now)
   local cores = sys.cpu()
   if cpu_prev then
     local pct = {}
@@ -264,18 +285,33 @@ local function fast_sample()
   local mhz = sys.cpu_mhz(scan)
   put("cpu_mhz", mhz and math.floor(mhz))
   put("gpu", sys.gpu(scan))
+  put("gpu_load", gpuload.sample(now))
   put("mem", sys.mem())
   put("temps", sys.temps(scan))
 end
 
-local function scan_downloads(now)
-  local list = sys.downloads(root)
+local function emulator_name(id)
+  for _, e in ipairs(S.dd.emu and S.dd.emu.list or {}) do
+    if e.emulator == id then return e.name end
+  end
+  return id
+end
+
+local function scan_downloads(now, full)
+  local known = {}
+  for _, d in ipairs(S.downloads) do
+    if d.id then known[d.id] = true end
+  end
+  local list = sys.downloads(root, full, known)
   for _, d in ipairs(list) do
     local p = dl_prev[d.id]
     if p and now > p.t and d.done >= p.done then d.rate = (d.done - p.done) / (now - p.t) end
     dl_prev[d.id] = {done = d.done, t = now}
   end
   table.sort(list, function(a, b) return a.state == "Downloading" and b.state ~= "Downloading" end)
+  for _, j in ipairs(sys.emulator_jobs(json)) do
+    list[#list + 1] = {name = emulator_name(j.emulator), done = j.done, total = j.total, state = settings.job_phase(j.phase)}
+  end
   put("downloads", list)
 end
 
@@ -304,19 +340,26 @@ local function load_art(path)
   return ok and img or nil
 end
 
--- 0 is no app and 769 is Steam's own interface.
-local function focus_changed(line)
-  local id = sys.parse_cardinals(line)[1]
-  if not id or id == 0 or id == 769 then
-    if S.play then
-      if S.play.art then S.play.art:release() end
-      S.play = nil
-      dirty = true
-    end
+local focus = {app = nil, focusable = {}}
+
+local function stop_play()
+  if not S.play then return end
+  if S.play.art then S.play.art:release() end
+  S.play = nil
+  dirty = true
+end
+
+-- 0 is no app and 769 is Steam's own interface. A game stays the one playing while Steam's menus or the Quick Access
+-- menu have the focus over it: it is still in the focusable list then.
+local function focus_update()
+  local id = focus.app
+  if id == 0 or id == 769 then id = nil end
+  if not id then
+    if not (S.play and focus.focusable[S.play.appid]) then stop_play() end
     return
   end
   if S.play and S.play.appid == id then return end
-  if S.play and S.play.art then S.play.art:release() end
+  stop_play()
   local path = sys.find_art(root, id)
   S.play = {
     appid = id, name = sys.app_name(root, id) or (id >= 2 ^ 31 and "Non-Steam game" or ("App " .. id)),
@@ -328,96 +371,83 @@ end
 local function watch_poll()
   local line = watch_chan:pop()
   while line do
-    if type(line) == "string" and line:find("^GAMESCOPE_FOCUSED_APP") then
-      focus_changed(line)
+    if type(line) == "string" and line:find("^GAMESCOPE_FOCUSED_APP%(") then
+      focus.app = sys.parse_cardinals(line)[1]
+      focus_update()
+    elseif type(line) == "string" and line:find("^GAMESCOPE_FOCUSABLE_APPS%(") then
+      focus.focusable = {}
+      for _, id in ipairs(sys.parse_cardinals(line)) do focus.focusable[id] = true end
+      focus_update()
     end
     line = watch_chan:pop()
   end
 end
 
--- gamescope and mangoapp call ftok("mangoapp", 65) in their working directory, which has no such file: the key is -1.
--- This process runs from / for the same result.
-local function find_queue(now)
-  if now - qid_try < 3 then return end
-  qid_try = now
-  local key = ffi.C.ftok("mangoapp", 65)
-  local id = ffi.C.msgget(key, 0)
-  fps_qid = id >= 0 and id or nil
+local HISTORY, GRAPH = 600, 120
+local fps = {hist = {}, app = nil, polled = -1e9, frame_at = nil}
+
+local function percentile(sorted, q)
+  return sorted[math.max(1, math.ceil(#sorted * q))]
 end
 
-local function summarize(ring)
-  local n, count, span = #ring, 0, 0
-  for i = n, 1, -1 do
-    span, count = span + ring[i], count + 1
-    if count >= 60 or span >= 3000 then break end
+local function fps_reset()
+  fps.hist, fps.frame_at = {}, nil
+  S.fps = {ring = {}}
+  dirty = true
+end
+
+local function fps_summarize()
+  local hist, f = fps.hist, S.fps
+  local span, n = 0, 0
+  for i = #hist, 1, -1 do
+    span, n = span + hist[i], n + 1
+    if span >= 1000 then break end
   end
-  local copy = {}
-  for i = n - count + 1, n do copy[#copy + 1] = ring[i] end
-  table.sort(copy)
-  local avg = span / count
-  return 1000 / avg, avg, copy[math.max(1, math.ceil(#copy * 0.95))]
+  f.fps, f.avg = n * 1000 / span, span / n
+  local ring = {}
+  for i = math.max(1, #hist - GRAPH + 1), #hist do ring[#ring + 1] = hist[i] end
+  f.ring = ring
+  local sorted = {unpack(ring)}
+  table.sort(sorted)
+  f.p95 = percentile(sorted, 0.95)
+  sorted = {unpack(hist)}
+  table.sort(sorted)
+  f.low = #sorted >= 100 and 1000 / percentile(sorted, 0.99) or nil
 end
 
-local function fps_poll(now)
-  local m = fps_chan:pop()
-  while m do
-    if m.gone then
-      fps_qid = nil
-    elseif m.frames then
-      local ring = S.fps.ring
-      for _, ms in ipairs(m.frames) do ring[#ring + 1] = ms end
-      while #ring > 120 do table.remove(ring, 1) end
-      fps_last = now
-      S.fps.fps, S.fps.avg, S.fps.p95 = summarize(ring)
+-- gap: seconds until the next poll. A frame older than that plus half a second means the game stopped drawing.
+local function fps_update(now, gap)
+  local appid = S.play and S.play.appid
+  if appid ~= fps.app or now - fps.polled > 5 then
+    fps.app = appid
+    fps_reset()
+  end
+  fps.polled = now
+  local f = S.fps
+  if not appid then return end
+  if not frames.available(now) then
+    if f.state ~= "nodata" then
+      f.state = "nodata"
       dirty = true
     end
-    m = fps_chan:pop()
+    return
   end
-end
-
-local function fps_manage(now)
-  local want = S.page == 3 and not S.overlay.shown
-  local running = fps_thread and fps_thread:isRunning()
-  if want and not running then
-    fps_stop_sent = false
-    if not fps_qid then find_queue(now) end
-    if fps_qid then
-      fps_thread = love.thread.newThread("fpsthread.lua")
-      fps_thread:start(fps_qid, DIR)
-    end
-  elseif not want and running and not fps_stop_sent then
-    run("pkill -u \"$(id -u)\" -f '^luajit .*/fps\\.lua'")
-    fps_stop_sent = true
-    fps_chan:clear()
-  end
-  if S.page ~= 3 then return end
-  local state
-  if S.overlay.shown then
-    state = "overlay"
-  elseif not fps_qid then
-    state = "noqueue"
-  elseif now - fps_last < FRAME_TIMEOUT or S.play then
-    state = "live"
-  else
-    state = "idle"
-  end
-  if state ~= S.fps.state then
-    S.fps.state = state
-    if state ~= "live" then
-      S.fps.ring, S.fps.fps, S.fps.shown, S.fps.wait = {}, nil, nil, nil
-    end
+  f.state = "live"
+  local new = frames.poll(now, appid)
+  if #new > 0 then
+    local hist = fps.hist
+    for _, ms in ipairs(new) do hist[#hist + 1] = ms end
+    if #hist > HISTORY then fps.hist = {unpack(hist, #hist - HISTORY + 1)} end
+    fps.frame_at = now
+    fps_summarize()
     dirty = true
   end
-  if state == "live" then
-    local f = S.fps
-    local since = now - fps_last
-    local shown, wait = f.fps or 0, nil
-    if #f.ring > 0 and since >= FRAME_TIMEOUT then
-      shown, wait = math.min(shown, 1 / since), math.floor(since)
-    end
-    if math.floor(shown + 0.5) ~= math.floor((f.shown or -1) + 0.5) or wait ~= f.wait then dirty = true end
-    f.shown, f.wait = shown, wait
-  end
+  if not fps.frame_at then return end
+  local since = now - fps.frame_at
+  local shown, wait = f.fps, nil
+  if since > gap + 0.5 then shown, wait = math.min(f.fps, 1 / since), math.floor(since) end
+  if math.floor(shown + 0.5) ~= math.floor((f.shown or -1) + 0.5) or wait ~= f.wait then dirty = true end
+  f.shown, f.wait = shown, wait
 end
 
 local function pads_poll()
@@ -490,39 +520,24 @@ local function set_page(i)
   dirty = true
   local now = love.timer.getTime()
   clock_tick()
-  if i == 1 or i == 5 then
-    due.slow, due.vol = 0, 0
+  if i == HOME or i == PERF then
+    cpu_prev, due.fast, due.slow = nil, 0, 0
+    gpuload.reset()
+  end
+  if i == HOME then
+    due.dl = 0
+  elseif i == CONTROLS then
+    due.vol = 0
+    read_brightness()
   elseif i == DUODECK then
     dd.enter(now)
-  elseif i == 3 then
-    cpu_prev, due.fast = nil, 0
+  elseif i == PERF then
     refresh_overlay()
-    qid_try = -1e9
-  elseif i == 4 then
-    due.dl = 0
   end
   due.clock = now + 1
 end
 
-local function step_brightness(dir)
-  local b = sys.brightness(scan)
-  if not b then return toast("No backlight found") end
-  local v = bright_clamp(b.cur + dir * math.max(1, math.floor(b.max / 20 + 0.5)), b.max)
-  if v == b.cur then return sfx("failed") end
-  if not sys.set_brightness(scan, v) then return toast("Brightness is read-only") end
-  put("bright", {cur = v, max = b.max})
-  sfx(dir > 0 and "slider_up" or "slider_down")
-end
-
-local function step_volume(dir)
-  if not S.volume then return end
-  local pct = math.max(0, math.min(100, S.volume.pct + dir * 5))
-  if pct == S.volume.pct then return sfx("failed") end
-  vol_set(pct, true, "volume")
-end
-
 local CAL_STATUS = "/run/duodeck-stick-calibrate.json"
--- Let go for 3 s, roll for 10 s, then InputPlumber restarts.
 local CAL_DEADLINE = 30
 
 local function cal_poll(now)
@@ -545,10 +560,14 @@ local function cal_poll(now)
 end
 
 local function act(id)
-  if id == "bright_minus" or id == "bright_plus" then
-    step_brightness(id == "bright_plus" and 1 or -1)
-  elseif id == "vol_minus" or id == "vol_plus" then
-    step_volume(id == "vol_plus" and 1 or -1)
+  local profile = id:match("^profile:(.+)$")
+  if profile then
+    power.choose(profile, love.timer.getTime())
+  elseif id == "tiles" then
+    set_page(PERF)
+    sfx("tab")
+  elseif id == "separate" then
+    set_separate(not S.separate)
   elseif id == "mute" then
     run("timeout 3 pactl set-sink-mute @DEFAULT_SINK@ toggle; " .. VOL_GET, function(out)
       refresh_volume(out)
@@ -583,11 +602,12 @@ local function drag_to(x)
   local d = S.drag
   local f = pages.slider_frac(d.s, x)
   if d.s.id == "bright" then
-    if not S.bright then return end
-    local v = bright_clamp(f * S.bright.max, S.bright.max)
-    if v ~= S.bright.cur then
-      bright.want = v
-      put("bright", {cur = v, max = S.bright.max})
+    local b = S.bright[d.s.screen]
+    if not b then return end
+    local v = bright_clamp(f * b.max, b.max)
+    if v ~= b.cur then
+      bright.want[d.s.screen], b.cur = v, v
+      dirty = true
     end
   elseif S.volume then
     vol_set(math.floor(f * 100 + 0.5), false)
@@ -595,7 +615,12 @@ local function drag_to(x)
 end
 
 local function start_drag(touch, s, x)
-  local start = s.id == "bright" and (S.bright and S.bright.cur) or (S.volume and S.volume.pct)
+  local start
+  if s.id == "bright" then
+    start = S.bright[s.screen] and S.bright[s.screen].cur
+  else
+    start = S.volume and S.volume.pct
+  end
   if not start then return end
   S.drag = {touch = touch, s = s, start = start}
   drag_to(x)
@@ -606,50 +631,58 @@ finish_drag = function()
   S.drag = nil
   if d.s.id == "bright" then
     bright_pump(love.timer.getTime(), true)
-    local v = S.bright and S.bright.cur
+    local v = S.bright[d.s.screen] and S.bright[d.s.screen].cur
     if v and v ~= d.start then sfx(v > d.start and "slider_up" or "slider_down") end
   elseif S.volume then
     vol_set(S.volume.pct, true, S.volume.pct ~= d.start and "volume" or nil)
   end
 end
 
-dd.init({
-  S = S, run = run, busy = busy, toast = toast, sfx = sfx, now = love.timer.getTime,
+local api = {
+  S = S, run = run, busy = busy, toast = toast, sfx = sfx, now = love.timer.getTime, page = DUODECK,
   dirty = function() dirty = true end,
-})
+}
+dd.init(api)
+power.init(api)
+read_brightness()
 
 local function tick(now)
+  local playing_home = S.page == HOME and S.play
   if now >= due.clock then
     due.clock = now + 1
     clock_tick()
-    if S.page == 5 then read_brightness() end
-    if S.page == 3 or S.page == 5 then refresh_overlay() end
+    if S.page == PERF then refresh_overlay() end
   end
   if now >= due.slow then
     due.slow = now + 5
     slow_sample(now)
   end
-  if S.page == 3 and now >= due.fast then
-    due.fast = now + 0.5
-    fast_sample()
+  -- One timer for every live reading: each change redraws the page, and a redraw costs far more than the reads.
+  if (S.page == PERF or playing_home) and now >= due.fast then
+    local gap = S.page == PERF and 0.5 or 1
+    due.fast = now + gap
+    fast_sample(now)
+    fps_update(now, gap)
   end
   events_manage(now)
-  if not events_thread and S.page == 5 and now >= due.vol then
+  if not events_thread and S.page == CONTROLS and now >= due.vol then
     due.vol = now + 10
     refresh_volume()
   end
-  if S.page == 4 and now >= due.dl then
-    due.dl = now + 3
-    scan_downloads(now)
+  if S.page == HOME and now >= due.dl then
+    due.dl = now + DL_GAP
+    local full = now >= due.dl_full
+    if full then due.dl_full = now + DL_FULL_GAP end
+    scan_downloads(now, full)
   end
   watch_poll()
+  backlight_poll()
   cal_poll(now)
   reap()
   bright_pump(now, false)
   vol_pump(now)
   sound.update(now)
-  fps_poll(now)
-  fps_manage(now)
+  power.tick(now, S.page == PERF)
   pads_poll()
   pads_manage()
   dd.tick(now)
@@ -657,15 +690,25 @@ local function tick(now)
     S.toast = nil
     dirty = true
   end
-  if held and now >= held.next then
-    held.next = now + 0.15
-    act(held.id)
-  end
 end
 
-local function button(id)
-  for _, b in ipairs(pages.controls) do
-    if b.id == id then return b end
+local function targets()
+  if S.page == CONTROLS and not S.cal then
+    local L = pages.controls_layout(S)
+    local t = {L.separate, L.mute}
+    for _, b in ipairs(L.buttons) do t[#t + 1] = b end
+    return t, L.sliders
+  elseif S.page == PERF then
+    return pages.perf_targets(S), {}
+  elseif S.page == HOME and S.play then
+    return {{id = "tiles", x = 16, y = pages.tiles.y, w = 608, h = pages.tiles.h}}, {}
+  end
+  return {}, {}
+end
+
+local function target(id)
+  for _, t in ipairs((targets())) do
+    if t.id == id then return t end
   end
 end
 
@@ -681,36 +724,31 @@ local function press(touch, x, y)
     return
   end
   if S.page == DUODECK then return dd.press(touch, x, y) end
-  if S.page ~= 5 then return end
-  if S.cal then
+  if S.page == CONTROLS and S.cal then
     if S.cal.phase == "done" or S.cal.phase == "failed" then
       S.cal = nil
       dirty = true
     end
     return
   end
-  for _, s in ipairs(pages.sliders) do
+  local buttons, sliders = targets()
+  for _, s in ipairs(sliders) do
     if ui.inside(s.hit, x, y) then
       if not S.drag then start_drag(touch, s, x) end
       return
     end
   end
   if S.pressed then return end
-  for _, b in ipairs(pages.controls) do
+  for _, b in ipairs(buttons) do
     if ui.inside(b, x, y) then
       S.pressed, S.pressed_by = b.id, touch
       dirty = true
-      if b.repeat_ then
-        act(b.id)
-        held = {id = b.id, next = love.timer.getTime() + 0.45}
-      end
       return
     end
   end
 end
 
 local function unpress()
-  held = nil
   S.pressed, S.pressed_by = nil, nil
   dirty = true
 end
@@ -718,16 +756,19 @@ end
 local function move(touch, x, y)
   if S.page == DUODECK then return dd.move(touch, x, y) end
   if S.drag and S.drag.touch == touch then drag_to(x) end
-  if S.pressed and S.pressed_by == touch and not ui.inside(button(S.pressed), x, y) then unpress() end
+  if S.pressed and S.pressed_by == touch then
+    local b = target(S.pressed)
+    if not (b and ui.inside(b, x, y)) then unpress() end
+  end
 end
 
 local function release(touch)
   if S.page == DUODECK then return dd.release(touch) end
   if S.drag and S.drag.touch == touch then finish_drag() end
   if S.pressed and S.pressed_by == touch then
-    local b = button(S.pressed)
+    local id = S.pressed
     unpress()
-    if not b.repeat_ then act(b.id) end
+    act(id)
   end
 end
 
@@ -836,8 +877,8 @@ local function shot_run()
 end
 
 local function start_threads()
-  local w = love.thread.newThread("watch.lua")
-  w:start()
+  love.thread.newThread("watch.lua"):start()
+  if next(scan.backlight) then love.thread.newThread("blwatch.lua"):start(scan.backlight) end
 end
 
 function love.run()
@@ -858,7 +899,7 @@ function love.run()
       drawn_at = now
     end
     local wait = IDLE_WAIT
-    if dirty or held or S.drag or dd.animating() or (S.page == TRACKPADS and next(S.touches) ~= nil) then
+    if dirty or S.drag or dd.animating() or (S.page == TRACKPADS and next(S.touches) ~= nil) then
       local slot = drawn_at + frame - love.timer.getTime()
       wait = slot > 0.001 and slot or frame
     end

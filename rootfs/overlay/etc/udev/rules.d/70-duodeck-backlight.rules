@@ -1,3 +1,4 @@
-# Steam's brightness slider writes backlight0 as the session user. The second panel follows it.
+# Steam's brightness slider writes backlight0, the top panel, as the session user. The bottom panel follows it unless
+# the bottom screen app's Separate screens switch left its flag file.
 SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
-SUBSYSTEM=="backlight", KERNEL=="backlight0", ACTION=="change", RUN+="/bin/sh -c 'cat /sys%p/brightness >/sys/class/backlight/backlight1/brightness'"
+SUBSYSTEM=="backlight", KERNEL=="backlight0", ACTION=="change", TEST!="/var/lib/duodeck/display/separate-brightness", RUN+="/bin/sh -c 'cat /sys%p/brightness >/sys/class/backlight/backlight1/brightness'"

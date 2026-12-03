@@ -34,30 +34,13 @@ local function rollback_text(e)
 end
 
 -- Rows are {kind=, id=, y=, h=, ...}; targets are {id=, x=, y=, w=, h=, enabled=, row=} inside them.
-local function power(S, L, y)
-  local d = S.dd
-  L.rows[#L.rows + 1] = {kind = "label", text = "POWER PROFILE", x = MARGIN, y = y}
-  y = y + 28
-  for i, p in ipairs(d.profiles or {}) do
-    local row = {kind = "profile", p = p, x = MARGIN, y = y, w = W, h = 64, active = p.id == d.active}
-    L.rows[#L.rows + 1] = row
-    L.targets[#L.targets + 1] = {id = "profile:" .. p.id, x = row.x, y = y, w = W, h = 64, enabled = true}
-    y = y + 72
-  end
-  if not d.profiles or #d.profiles == 0 then
-    L.rows[#L.rows + 1] = {kind = "note", text = "No power profiles on this system.", x = MARGIN, y = y}
-    y = y + 28
-  else
-    L.rows[#L.rows + 1] = {kind = "note", text = "Caps how fast the CPU and GPU may run. Applies at once and stays after a restart.", x = MARGIN, y = y, w = W}
-    y = y + 44
-  end
-  return y
+function M.job_phase(phase)
+  return phase == "build" and "Building" or phase == "download" and "Downloading" or phase == "unpack" and "Unpacking" or (phase and (phase:sub(1, 1):upper() .. phase:sub(2)) or "Working")
 end
 
 local function job_line(j)
   local pct = j.total and j.total > 0 and math.floor(100 * j.done / j.total) or nil
-  local phase = j.phase == "build" and "Building" or j.phase == "download" and "Downloading" or j.phase == "unpack" and "Unpacking" or (j.phase and (j.phase:sub(1, 1):upper() .. j.phase:sub(2)) or "Working")
-  return phase .. (pct and (" " .. pct .. " %") or "...") .. (j.elapsed and j.elapsed >= 60 and ("   " .. ui.duration(j.elapsed)) or ""), pct and pct / 100 or nil
+  return M.job_phase(j.phase) .. (pct and (" " .. pct .. " %") or "...") .. (j.elapsed and j.elapsed >= 60 and ("   " .. ui.duration(j.elapsed)) or ""), pct and pct / 100 or nil
 end
 
 local function emulators(S, L, y)
@@ -159,7 +142,7 @@ local function artwork(S, L, y)
   return y + 60
 end
 
-M.sections = {power, emulators, artwork}
+M.sections = {emulators, artwork}
 
 function M.layout(S)
   local L = {rows = {}, targets = {}}
@@ -209,29 +192,6 @@ local function ring(t, pad)
   lg.setLineWidth(2)
   lg.rectangle("line", t.x - pad, t.y - pad, t.w + pad * 2, t.h + pad * 2, ui.radius + 2, ui.radius + 2)
   lg.setLineWidth(1)
-end
-
-local function draw_profile(S, r, y0)
-  local p, y = r.p, r.y - y0
-  local pressed = S.pressed == "profile:" .. p.id
-  ui.shape(r.x, y, r.w, r.h, ui.radius, pressed and c.raised or c.card)
-  local cy = y + r.h / 2
-  ui.circle(r.x + 28, cy, 11, r.active and c.accent or c.track)
-  if r.active then
-    ui.circle(r.x + 28, cy, 4.5, c.text)
-  else
-    ui.circle(r.x + 28, cy, 8, pressed and c.raised or c.card)
-  end
-  ui.text(p.name, r.x + 56, y + 12, 18, c.text, nil, nil, true)
-  ui.text(p.summary, r.x + 56, y + 37, 14, c.dim)
-  local w = S.dd.watts and S.dd.watts[p.id]
-  local right = r.x + r.w - 16
-  if w then
-    ui.text(string.format("%.1f W", w), right - 120, y + 10, 18, c.text, "right", 120, true)
-  end
-  if r.active and S.battery and S.battery.watts and S.battery.out and not w then
-    ui.text(string.format("%.1f W now", S.battery.watts), right - 120, y + 10, 18, c.green, "right", 120, true)
-  end
 end
 
 local function draw_field(S, r, y0)
@@ -323,8 +283,6 @@ function M.draw(S)
     elseif r.kind == "message" then
       ui.card(r.x, r.y - y0, r.w, r.h)
       ui.text(r.text, r.x + 16, r.y - y0 + 26, 18, r.error and c.red or c.dim, nil, nil, true)
-    elseif r.kind == "profile" then
-      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_profile(S, r, y0) end
     elseif r.kind == "emulator" then
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_emulator(S, r, y0) end
     elseif r.kind == "field" then

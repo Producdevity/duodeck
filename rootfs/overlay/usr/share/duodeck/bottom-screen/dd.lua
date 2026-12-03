@@ -1,38 +1,25 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- The DuoDeck page's behaviour; nothing here draws.
-local sys = require("sys")
 local json = require("json")
 local settings = require("settings")
 local keyboard = require("keyboard")
 
-local D = {PAGE = 7}
+local D = {}
 
 local api
 local S
 local LANE = "dd"
 local CLI = "duodeck-emulators --json "
-local OVERVIEW_GAP, JOBS_GAP, ACTIVE_GAP = 30, 3, 1
+local OVERVIEW_GAP, JOBS_GAP = 30, 3
 local SLOP = 10
--- Seconds a newly applied profile runs before its readings count.
-local SETTLE = 20
-local WATTS_FILE = "power-watts"
 
-local due = {overview = 0, jobs = 0, active = 0, art = 0}
-local request
-local learn = {}
-local learn_saved = 0
+local due = {overview = 0, jobs = 0, art = 0}
 local last_jobs_seen = {}
 
 function D.init(a)
   api, S = a, a.S
-  S.dd = {scroll = 0, vel = 0, profiles = {}, watts = {}, jobs = {}, busy = {}, checking = false}
-  local text = love.filesystem.read(WATTS_FILE)
-  for id, w, n in (text or ""):gmatch("(%S+) ([%d.]+) (%d+)") do
-    learn[id] = {w = tonumber(w), n = tonumber(n)}
-    S.dd.watts[id] = tonumber(w)
-  end
-  S.dd.profiles = sys.power_profiles()
-  S.dd.active = sys.power_active()
+  D.PAGE = a.page
+  S.dd = {scroll = 0, vel = 0, jobs = {}, busy = {}, checking = false}
 end
 
 local function dirty() api.dirty() end
@@ -137,16 +124,9 @@ local function save_field(key, text)
   end, LANE)
 end
 
-local function load_power()
-  local d = S.dd
-  d.profiles = sys.power_profiles()
-  d.active = sys.power_active() or d.active
-end
-
 function D.enter(now)
   S.dd.focus = nil
-  load_power()
-  due.overview, due.jobs, due.active, due.art = 0, 0, now + ACTIVE_GAP, 0
+  due.overview, due.jobs, due.art = 0, 0, 0
   dirty()
 end
 
@@ -169,31 +149,6 @@ function D.textinput(text)
   dirty()
 end
 
-local function save_learned(now)
-  if now - learn_saved < 60 then return end
-  learn_saved = now
-  local lines = {}
-  for id, v in pairs(learn) do lines[#lines + 1] = string.format("%s %.3f %d", id, v.w, v.n) end
-  love.filesystem.write(WATTS_FILE, table.concat(lines, "\n") .. "\n")
-end
-
--- Readings while charging say nothing about what the device uses.
-local profile_since, profile_seen = 0, nil
-function D.sample_power(now)
-  local d = S.dd
-  local id = sys.power_active() or d.active
-  if id ~= profile_seen then profile_seen, profile_since = id, now end
-  local b = S.battery
-  if not (id and S.play and b and b.out and b.watts and now - profile_since >= SETTLE) then return end
-  local v = learn[id] or {w = b.watts, n = 0}
-  v.n = math.min(v.n + 1, 60)
-  v.w = v.w + (b.watts - v.w) / v.n
-  learn[id] = v
-  d.watts[id] = v.w
-  save_learned(now)
-  if S.page == D.PAGE then dirty() end
-end
-
 local function ensure_visible(L, t)
   local d = S.dd
   local first, last = L.targets[1], L.targets[#L.targets]
@@ -211,12 +166,7 @@ end
 local function act(id, now)
   local d = S.dd
   local kind, arg = id:match("^(%a+):?(.*)$")
-  if kind == "profile" then
-    if arg == d.active then return api.sfx("failed") end
-    if not sys.power_request(arg) then return api.toast("Cannot change the power profile") end
-    d.active, request = arg, {id = arg, at = now}
-    api.sfx("activate")
-  elseif kind == "check" then
+  if kind == "check" then
     api.sfx("activate")
     refresh_overview(now, true)
   elseif kind == "fetch" then
@@ -299,27 +249,6 @@ end
 
 function D.tick(now)
   local d = S.dd
-  if request then
-    if now - request.at > 0.25 then
-      local a = sys.power_active()
-      if a == request.id then
-        request = nil
-      elseif now - request.at > 3 then
-        request = nil
-        d.active = a or d.active
-        api.toast("The power profile did not change")
-      end
-      dirty()
-    end
-  end
-  if (S.page == D.PAGE or S.page == 3) and not request and now >= due.active then
-    due.active = now + ACTIVE_GAP
-    local a = sys.power_active()
-    if a and a ~= d.active then
-      d.active = a
-      dirty()
-    end
-  end
   if S.page == D.PAGE then
     if now >= due.overview and not api.busy(LANE) then refresh_overview(now) end
     if now >= due.jobs and (d.jobs_running or due.jobs == 0) and not api.busy(LANE) then poll_jobs(now) end

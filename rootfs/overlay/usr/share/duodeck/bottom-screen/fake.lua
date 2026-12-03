@@ -3,8 +3,9 @@
 local M = {}
 
 M.names = {
-  "status", "status-discharging", "playing", "idle", "perf", "perf-stall", "perf-loading", "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "downloads",
-  "downloads-empty", "controls", "controls-muted", "controls-calibrate", "controls-calibrated", "controls-calibrate-failed", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
+  "home", "home-downloads", "home-playing", "home-playing-download", "home-playing-noart", "home-charging", "perf", "perf-stall", "perf-loading",
+  "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "perf-idle", "controls", "controls-separate", "controls-muted", "controls-calibrate",
+  "controls-calibrated", "controls-calibrate-failed", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
   "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
@@ -29,12 +30,10 @@ local function ring(base)
   return out
 end
 
-local pages = {
-  status = 1, ["status-discharging"] = 1, playing = 2, idle = 2, perf = 3, ["perf-stall"] = 3, ["perf-loading"] = 3, ["perf-slow"] = 3, ["perf-charger"] = 3, ["perf-overlay"] = 3,
-  ["perf-nodata"] = 3, downloads = 4, ["downloads-empty"] = 4, controls = 5, ["controls-muted"] = 5, ["controls-calibrate"] = 5, ["controls-calibrated"] = 5, ["controls-calibrate-failed"] = 5, trackpads = 6, ["trackpads-error"] = 6,
-}
+local pages = {}
 for _, n in ipairs(M.names) do
-  if n:find("^duodeck") then pages[n] = 7 end
+  local prefix = n:match("^[^-]+")
+  pages[n] = ({home = 1, perf = 2, controls = 3, trackpads = 4, duodeck = 5})[prefix]
 end
 
 local function builtin(v) return {version = "builtin", upstream_version = v, builtin = true} end
@@ -65,12 +64,7 @@ end
 
 local function dd_state(S, name)
   local d = {
-    scroll = 0, vel = 0, watts = {saver = 3.1, balanced = 4.4, performance = 5.4}, jobs = {}, busy = {}, active = "balanced",
-    profiles = {
-      {id = "saver", name = "Battery saver", summary = "CPU up to 1104 MHz, GPU up to 400 MHz"},
-      {id = "balanced", name = "Balanced", summary = "CPU up to 1608 MHz, GPU up to 600 MHz"},
-      {id = "performance", name = "Performance", summary = "CPU up to 1992 MHz, GPU up to 800 MHz"},
-    },
+    scroll = 0, vel = 0, jobs = {}, busy = {},
     emu = {list = emulators(), free_bytes = 6.5 * 2 ^ 30},
   }
   if name == "duodeck-emulators" then d.scroll = 300 end
@@ -98,7 +92,7 @@ local function dd_state(S, name)
     if secret then keyboard.state.symbols = true end
   end
   if name == "duodeck-focus" then d.focus = "update:ppsspp"; d.scroll = 400 end
-  if name == "duodeck-loading" then d.emu, d.profiles = nil, d.profiles end
+  if name == "duodeck-loading" then d.emu = nil end
   if name == "duodeck-error" then d.emu, d.emu_error = nil, "The emulator manager did not answer." end
   S.dd = d
   if name == "duodeck-end" or name == "duodeck-job" or name == "duodeck-error" or name == "duodeck-artwork" then
@@ -107,46 +101,51 @@ local function dd_state(S, name)
 end
 
 function M.apply(S, name)
+  require("pages").can_calibrate = true
   S.page = pages[name]
   S.now_wall = 100000
   S.clock, S.date = "12:47 PM", "Friday, 27 November"
-  local discharging = (name:find("^perf") and name ~= "perf-charger") or name == "status-discharging" or name:find("^duodeck")
-  S.battery = {pct = 64, status = discharging and "Discharging" or "Charging", watts = discharging and 5.4 or 3.1, out = discharging and true or nil}
-  S.power_hist = {}
-  for i = 1, 60 do
-    S.power_hist[i] = (discharging and 5 or 3) + 1.4 * math.sin(i / 4) + (i % 11 == 0 and 1.2 or 0) + (i > 40 and 0.6 or 0)
-  end
+  local charging = name == "home-charging" or name == "perf-charger" or name == "home" or name == "home-downloads"
+  S.battery = {pct = 64, status = charging and "Charging" or "Discharging", watts = charging and 3.1 or 5.4, out = not charging or nil}
   S.wifi = {iface = "wlan0", dbm = -58, ssid = "Home network"}
   S.volume = {pct = 45, muted = name == "controls-muted"}
-  S.bright = {cur = 140, max = 255}
+  S.separate = name == "controls-separate"
+  S.bright = {top = {cur = 140, max = 255}, bottom = {cur = S.separate and 90 or 140, max = 255}}
+  S.power = {
+    active = "balanced", watts = {saver = 3.1, balanced = 4.4},
+    profiles = {{id = "saver", name = "Battery saver"}, {id = "balanced", name = "Balanced"}, {id = "performance", name = "Performance"}},
+  }
   S.play = nil
-  if name ~= "idle" then
-    S.play = {appid = 2379780, name = "Balatro", since = S.now_wall - 47 * 60, art = name == "playing" and art() or nil}
-    if name == "status" then S.play.art = nil end
+  if name:find("playing") or (name:find("^perf") and name ~= "perf-idle") then
+    S.play = {appid = 2379780, name = "Balatro", since = S.now_wall - 47 * 60, art = name ~= "home-playing-noart" and art() or nil}
   end
   S.cpu = {38, 61, 22, 74}
   S.cpu_mhz = 1416
   S.gpu = {mhz = 600, max_mhz = 800}
+  S.gpu_load = 57
   S.mem = {total = 2.9 * 2 ^ 30, used = 1.7 * 2 ^ 30, swap = 0}
   S.temps = {{name = "soc-thermal", c = 61.2}, {name = "gpu-thermal", c = 58.9}}
-  if name == "perf-nodata" then S.gpu, S.temps = nil, {} end
-  S.overlay = {available = name ~= "controls-muted", shown = name == "perf-overlay"}
-  S.fps = {state = name == "perf-overlay" and "overlay" or "live", fps = 29.8, avg = 33.6, p95 = 41.2, ring = ring()}
-  if name == "perf-slow" then S.fps = {state = "live", fps = 17.1, avg = 58.4, p95 = 67.2, ring = ring(58)} end
+  if name == "perf-nodata" then S.gpu, S.gpu_load, S.temps = nil, nil, {} end
+  S.overlay = {available = name ~= "perf-nodata", shown = name == "perf-overlay"}
+  S.fps = {state = "live", fps = 29.8, avg = 33.6, low = 24.1, p95 = 41.2, ring = ring()}
+  if name == "perf-slow" then S.fps = {state = "live", fps = 17.1, avg = 58.4, low = 12.3, p95 = 67.2, ring = ring(58)} end
   S.fps.shown = S.fps.fps
   if name == "perf-stall" then S.fps.shown, S.fps.wait = 0.2, 4 end
-  if name == "perf-loading" then S.fps = {state = "live", ring = {}, shown = 0} end
+  if name == "perf-loading" then S.fps = {state = "live", ring = {}} end
+  if name == "perf-nodata" then S.fps = {state = "nodata", ring = {}} end
   dd_state(S, name)
   S.downloads = {}
-  if name == "downloads" then
+  if name == "home-downloads" then
     S.downloads = {
       {id = 1, name = "Hades", total = 14.1 * 2 ^ 30, done = 9.2 * 2 ^ 30, state = "Downloading", rate = 5.4 * 2 ^ 20},
       {id = 2, name = "Celeste", total = 1.2 * 2 ^ 30, done = 0.1 * 2 ^ 30, state = "Waiting"},
-      {id = 3, name = "Vampire Survivors", total = 300 * 2 ^ 20, done = 120 * 2 ^ 20, state = "Paused"},
+      {name = "Azahar", total = 100, done = 41, state = "Building"},
     }
+  elseif name == "home-playing-download" then
+    S.downloads = {{id = 1, name = "Hades", total = 14.1 * 2 ^ 30, done = 9.2 * 2 ^ 30, state = "Downloading", rate = 5.4 * 2 ^ 20}}
   end
   S.toast = name == "controls" and {text = "Saved duodeck-1764276420.png"} or nil
-  S.pressed = name == "controls-muted" and "vol_plus" or nil
+  S.pressed = name == "controls-muted" and "mute" or (name == "perf-charger" and "profile:saver" or nil)
   S.cal = nil
   if name == "controls-calibrate" then
     S.cal = {phase = "roll", message = "Slowly roll both sticks around their edges", left = 6.4, sticks = {

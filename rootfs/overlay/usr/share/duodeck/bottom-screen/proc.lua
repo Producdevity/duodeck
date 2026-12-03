@@ -2,10 +2,9 @@
 -- Reads a command's output with read(2); io.popen froze the whole app: a thread blocked in fgets keeps its stream locked, and
 -- glibc's fflush-everything (taken by another thread's popen) then waits for that lock while holding the lock every fopen needs.
 local ffi = require("ffi")
+require("libc")
 ffi.cdef([[
 int pipe2(int fds[2], int flags);
-int close(int fd);
-long read(int fd, void *buf, size_t n);
 int waitpid(int pid, int *status, int options);
 int posix_spawn_file_actions_init(void *fa);
 int posix_spawn_file_actions_destroy(void *fa);

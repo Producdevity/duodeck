@@ -3,8 +3,8 @@
 return {
   split = 320,
   strip = 416,
-  left = {x = 12, y = 40, w = 296, h = 296},
-  right = {x = 332, y = 40, w = 296, h = 296},
+  left = {x = 12, y = 60, w = 296, h = 296},
+  right = {x = 332, y = 60, w = 296, h = 296},
   -- A touch shorter than tap_time that moved less than tap_move px is a click.
   tap_time = 0.2,
   tap_move = 12,

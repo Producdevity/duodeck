@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Readers for the device's sysfs, procfs and Steam files.
 local bit = require("bit")
-local proc = require("proc")
+local ffi = require("ffi")
+local libc = require("libc")
 
 local M = {}
 
@@ -28,11 +29,28 @@ local function quote(s)
 end
 M.quote = quote
 
+-- Names in dir without "." and "..", and the set of those that are directories.
 local function list(dir)
-  local out = {}
-  for line in proc.run("ls -1 " .. quote(dir)):gmatch("[^\n]+") do out[#out + 1] = line end
-  return out
+  local out, dirs = {}, {}
+  local d = ffi.C.opendir(dir)
+  if d == nil then return out, dirs end
+  while true do
+    local e = ffi.C.readdir(d)
+    if e == nil then break end
+    local name = ffi.string(e.name)
+    if name ~= "." and name ~= ".." then
+      out[#out + 1] = name
+      if e.type == libc.DT_DIR then dirs[name] = true end
+    end
+  end
+  ffi.C.closedir(d)
+  return out, dirs
 end
+M.list = list
+
+-- The device tree names the top panel's backlight backlight0: Steam and gamescope take the lowest name.
+local BACKLIGHTS = {top = "backlight0", bottom = "backlight1"}
+M.BACKLIGHTS = BACKLIGHTS
 
 function M.scan()
   local s = {thermal = {}}
@@ -54,8 +72,10 @@ function M.scan()
       s.gpu_max = math.max(s.gpu_max or 0, tonumber(f))
     end
   end
-  for _, name in ipairs(list("/sys/class/backlight")) do
-    if not s.backlight or name == "backlight0" then s.backlight = "/sys/class/backlight/" .. name end
+  s.backlight = {}
+  for _, screen in ipairs({"top", "bottom"}) do
+    local path = "/sys/class/backlight/" .. BACKLIGHTS[screen]
+    if read(path .. "/max_brightness") then s.backlight[screen] = path end
   end
   s.cpufreq = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
   return s
@@ -75,18 +95,36 @@ function M.battery(s)
   }
 end
 
-function M.brightness(s)
-  if not s.backlight then return nil end
-  local cur, max = number(s.backlight .. "/brightness"), number(s.backlight .. "/max_brightness")
+function M.brightness(s, screen)
+  local path = s.backlight[screen]
+  if not path then return nil end
+  local cur, max = number(path .. "/brightness"), number(path .. "/max_brightness")
   if not cur or not max or max <= 0 then return nil end
   return {cur = cur, max = max}
 end
 
--- The second panel follows backlight0 (70-duodeck-backlight.rules), so only the main one is written.
-function M.set_brightness(s, value)
-  local f = io.open(s.backlight .. "/brightness", "w")
+-- While the screens are linked, 70-duodeck-backlight.rules copies the top screen's value to the bottom one.
+function M.set_brightness(s, screen, value)
+  local path = s.backlight[screen]
+  local f = path and io.open(path .. "/brightness", "w")
   if not f then return false end
   f:write(tostring(value))
+  f:close()
+  return true
+end
+
+local SEPARATE = "/var/lib/duodeck/display/separate-brightness"
+
+function M.separate_brightness()
+  local f = io.open(SEPARATE)
+  if f then f:close() end
+  return f ~= nil
+end
+
+function M.set_separate_brightness(on)
+  if not on then return os.remove(SEPARATE) ~= nil or not M.separate_brightness() end
+  local f = io.open(SEPARATE, "w")
+  if not f then return false end
   f:close()
   return true
 end
@@ -275,19 +313,22 @@ function M.game_since(appid)
   local uptime = tonumber((read("/proc/uptime") or ""):match("^([%d.]+)"))
   if not uptime then return nil end
   local oldest
-  local files = proc.run("grep -azl '^SteamAppId=" .. tonumber(appid) .. "$' /proc/[0-9]*/environ 2>/dev/null")
-  for pid in files:gmatch("/proc/(%d+)/environ") do
-    -- starttime is field 22 of stat; the process name in field 2 may hold spaces, so count from the closing bracket
-    local rest = (read("/proc/" .. pid .. "/stat") or ""):match("%) (.*)$") or ""
-    local ticks, n = nil, 0
-    for field in rest:gmatch("%S+") do
-      n = n + 1
-      if n == 20 then
-        ticks = tonumber(field)
-        break
+  local want = "SteamAppId=" .. tonumber(appid) .. "\0"
+  for _, pid in ipairs(list("/proc")) do
+    local env = pid:match("^%d+$") and read("/proc/" .. pid .. "/environ")
+    if env and (env:sub(1, #want) == want or env:find("\0" .. want, 1, true)) then
+      -- starttime is field 22 of stat; the process name in field 2 may hold spaces, so count from the closing bracket
+      local rest = (read("/proc/" .. pid .. "/stat") or ""):match("%) (.*)$") or ""
+      local ticks, n = nil, 0
+      for field in rest:gmatch("%S+") do
+        n = n + 1
+        if n == 20 then
+          ticks = tonumber(field)
+          break
+        end
       end
+      if ticks and (not oldest or ticks < oldest) then oldest = ticks end
     end
-    if ticks and (not oldest or ticks < oldest) then oldest = ticks end
   end
   return oldest and os.time() - math.max(0, uptime - oldest / 100) or nil
 end
@@ -295,45 +336,82 @@ end
 local ART = {"library_hero.jpg", "library_header.jpg", "header.jpg", "library_capsule.jpg", "library_600x900.jpg"}
 
 -- Steam keeps library art in appcache/librarycache/<appid>/, in newer clients inside one more folder per image.
--- Older clients wrote <appid>_<name> files next to it.
 function M.find_art(root, appid)
-  local dir = root .. "/appcache/librarycache"
+  local base = root .. "/appcache/librarycache/" .. appid
   local found = {}
-  for path in proc.run("find " .. quote(dir .. "/" .. appid) .. " -maxdepth 2 -type f"):gmatch("[^\n]+") do
-    local name = path:match("[^/]+$")
-    found[name] = found[name] or path
+  local names, dirs = list(base)
+  for _, name in ipairs(names) do
+    if dirs[name] then
+      local inner, inner_dirs = list(base .. "/" .. name)
+      for _, file in ipairs(inner) do
+        if not inner_dirs[file] then found[file] = found[file] or (base .. "/" .. name .. "/" .. file) end
+      end
+    else
+      found[name] = found[name] or (base .. "/" .. name)
+    end
   end
   for _, name in ipairs(ART) do
     if found[name] then return found[name] end
-    local legacy = dir .. "/" .. appid .. "_" .. name
-    local f = io.open(legacy, "r")
-    if f then
-      f:close()
-      return legacy
-    end
   end
   return nil
 end
 
 -- Steam keeps a running download's progress in its app manifest (StateFlags bits: 2 update required,
 -- 256 update running, 512 paused, 1024 update started).
-function M.downloads(root)
-  local out = {}
+local function manifest_download(path, id)
+  local text = read(path)
+  if not text then return nil end
+  local flags = tonumber(acf(text, "StateFlags")) or 0
+  local total, done = tonumber(acf(text, "BytesToDownload")) or 0, tonumber(acf(text, "BytesDownloaded")) or 0
+  local running, paused = bit.band(flags, 256) ~= 0, bit.band(flags, 512) ~= 0
+  local started = bit.band(flags, 1024) ~= 0
+  if total > 0 and (running or paused or started or (bit.band(flags, 2) ~= 0 and done > 0)) then
+    return {
+      id = id, name = acf(text, "name") or ("App " .. id), total = total, done = done,
+      state = paused and "Paused" or (running and "Downloading" or "Waiting"),
+    }
+  end
+end
+
+-- Every manifest is read only when full is set; otherwise only those of apps with a steamapps/downloading/<appid>
+-- folder (Steam keeps one while a download or update runs or is paused) and those listed in known.
+function M.downloads(root, full, known)
+  local out, seen = {}, {}
   for _, lib in ipairs(M.libraries(root)) do
-    for _, file in ipairs(list(lib .. "/steamapps")) do
-      local id = file:match("^appmanifest_(%d+)%.acf$")
-      local text = id and read(lib .. "/steamapps/" .. file)
-      if text then
-        local flags = tonumber(acf(text, "StateFlags")) or 0
-        local total, done = tonumber(acf(text, "BytesToDownload")) or 0, tonumber(acf(text, "BytesDownloaded")) or 0
-        local running, paused = bit.band(flags, 256) ~= 0, bit.band(flags, 512) ~= 0
-        local started = bit.band(flags, 1024) ~= 0
-        if total > 0 and (running or paused or started or (bit.band(flags, 2) ~= 0 and done > 0)) then
-          out[#out + 1] = {
-            id = tonumber(id), name = acf(text, "name") or ("App " .. id), total = total, done = done,
-            state = paused and "Paused" or (running and "Downloading" or "Waiting"),
-          }
-        end
+    local apps = lib .. "/steamapps"
+    local ids = {}
+    if full then
+      for _, file in ipairs(list(apps)) do
+        local id = file:match("^appmanifest_(%d+)%.acf$")
+        if id then ids[#ids + 1] = tonumber(id) end
+      end
+    else
+      for _, name in ipairs(list(apps .. "/downloading")) do
+        if name:match("^%d+$") then ids[#ids + 1] = tonumber(name) end
+      end
+      for id in pairs(known or {}) do ids[#ids + 1] = id end
+    end
+    for _, id in ipairs(ids) do
+      local d = not seen[id] and manifest_download(apps .. "/appmanifest_" .. id .. ".acf", id)
+      if d then
+        seen[id] = true
+        out[#out + 1] = d
+      end
+    end
+  end
+  return out
+end
+
+-- duodeck-emulators --background writes one JSON file per job; a running job's pid is checked, as the CLI does.
+function M.emulator_jobs(json)
+  local dir = (os.getenv("HOME") or "") .. "/.local/share/duodeck/emulators/jobs"
+  local out = {}
+  for _, name in ipairs(list(dir)) do
+    local j = name:match("%.json$") and json.decode(read(dir .. "/" .. name) or "")
+    if type(j) == "table" and j.state == "running" and tonumber(j.pid) and ffi.C.kill(tonumber(j.pid), 0) == 0 then
+      local argv = type(j.argv) == "table" and j.argv or {}
+      if argv[1] == "install" and argv[2] then
+        out[#out + 1] = {emulator = argv[2], phase = j.phase, done = tonumber(j.done) or 0, total = tonumber(j.total) or 0}
       end
     end
   end

@@ -3,5 +3,5 @@
 require("love.thread")
 local proc = require("proc")
 local out = love.thread.getChannel("root_props")
-proc.lines("xprop -root -spy GAMESCOPE_FOCUSED_APP", function(line) out:push(line) end)
+proc.lines("xprop -root -spy GAMESCOPE_FOCUSED_APP GAMESCOPE_FOCUSABLE_APPS", function(line) out:push(line) end)
 out:push("EOF")

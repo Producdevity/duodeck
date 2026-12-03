@@ -12,53 +12,77 @@ panel and the app gets it back when the game closes
 
 ## Pages
 
-Seven tabs along the bottom, switched by touch. Nothing here changes Steam's settings or signs out.
+Five tabs along the bottom, switched by touch. Nothing here changes Steam's settings or signs out.
 
 | Page | Shows | Read from |
 | --- | --- | --- |
-| Status | the clock and date, Wi-Fi name and signal, battery level and state with the power in watts and a graph of the last five minutes ([Power draw](#power-draw)) | `/sys/class/power_supply`, `/proc/net/wireless` and `nmcli -t -f ACTIVE,SSID dev wifi` (`iwctl` without NetworkManager) |
-| Playing | library art, name, time since the game's processes started | `appcache/librarycache/<appid>` (art is cut down to 640 px wide on load), `appmanifest_<appid>.acf`, `SteamAppId` in `/proc/*/environ` |
-| Perf | CPU load per core and clock, GPU clock, memory, the CPU and GPU temperatures, the power draw with the power profile in force, frame rate and frame-time graph | `/proc/stat`, `cpufreq`, GPU devfreq, `/proc/meminfo`, thermal zones, mangoapp's message queue |
-| Downloads | Steam downloads and updates with progress | `StateFlags`, `BytesToDownload` and `BytesDownloaded` in `appmanifest_*.acf` (no CDP) |
-| Controls | brightness and volume sliders, mute, screenshot, performance overlay on or off, stick calibration ([Controls](#controls)) | `/sys/class/backlight/backlight0/brightness`, `pactl`, `shot.sh` (gamescope's screenshot property, saved to `~/Pictures`), `$XDG_RUNTIME_DIR/mangohud.conf`, `duodeck-stick-calibrate.service` |
+| Home | Wi-Fi, battery and power draw in a status strip. With no game: the clock and date. With a game: its library art, name, time played and four tiles (frame rate, CPU, GPU load, power) that open Performance. Downloads in progress below, both Steam's and DuoDeck emulator installs ([Downloads](#downloads)) | `/sys/class/power_supply`, `/proc/net/wireless`, `nmcli` (`iwctl` without NetworkManager), `appcache/librarycache/<appid>` (art cut down to 640 px wide on load), `appmanifest_<appid>.acf`, `SteamAppId` in `/proc/*/environ` |
+| Performance | frame rate, average frame time, 1 % low and a frame-time graph; CPU load per core, clock and temperature; GPU load, clock and temperature; memory; the power profile as three buttons with the watts each one draws; the performance overlay switch | `$XDG_RUNTIME_DIR/gamescope-frames`, `/proc/stat`, `cpufreq`, panfrost `fdinfo`, GPU devfreq, `/proc/meminfo`, thermal zones, `duodeck-power`, `$XDG_RUNTIME_DIR/mangohud.conf` |
+| Controls | brightness (one slider, or one per screen), volume with mute, screenshot, stick calibration ([Controls](#controls)) | `/sys/class/backlight`, `pactl`, `shot.sh` (gamescope's screenshot property, saved to `~/Pictures`), `duodeck-stick-calibrate.service` |
 | Trackpads | the bottom screen as the Steam Deck's two trackpads ([Trackpads](#trackpads)) | the bottom touch panel |
-| DuoDeck | a scrolling page of DuoDeck's own settings: the power profile and the emulators ([DuoDeck page](#duodeck-page)) | `duodeck-power`, `duodeck-emulators` |
+| DuoDeck | a scrolling page of DuoDeck's own settings: emulators and artwork ([DuoDeck page](#duodeck-page)) | `duodeck-emulators`, `duodeck-artwork` |
 
-Panfrost reports GPU load only with `profiling=1` set as root, so the GPU card shows the devfreq clock against its
-maximum.
+A game is the one playing while gamescope's `GAMESCOPE_FOCUSED_APP` names it, and also while Steam's menus or the Quick
+Access menu have the focus over it (it is still in `GAMESCOPE_FOCUSABLE_APPS`). The app follows both root properties with
+`xprop -spy`.
 
-The frame rate comes from the mangoapp queue (SysV, key from `ftok("mangoapp", 65)` in `/`, which is -1 here). A blocked
-reader takes turns with mangoapp's, so reading takes about half of its messages. The app therefore reads only on the Perf
-page and only while the overlay is hidden (`fps.lua`, run as a `luajit` child and killed on leaving the page). With the
-overlay on, the page says so.
+### Frame rate
 
-While a game has the focus the page shows the average of the newest frames that cover at least three seconds (at most
-60), so a game at one frame per second still reads 1. When no frame has arrived for 2.5 s the number falls to one frame
-over the time since the last one, so a game that has stopped drawing reads 0, and the page says "no new frame for N s".
-"No frames yet" is shown only when no game has the focus; a game that has not drawn its first frame shows "waiting for
-the first frame". The frame-time graph is 50 ms tall; a game whose 95th percentile is slower than that makes it 100, 200,
-500, 1000 or 2000 ms.
+gamescope patch 0019 writes the interval of every frame of the focused window, with the frame's app ID, into a 256-slot
+ring in `$XDG_RUNTIME_DIR/gamescope-frames`. The app maps it read-only (`frames.lua`) and keeps the frames of the game
+that is playing. It reads the ring every 0.25 s on Performance and every second on Home. Nothing depends on the
+performance overlay or takes frames from mangoapp.
+
+- The number is the frames of the last second. Average frame time covers the same frames; 1 % low is the 99th percentile
+  frame time of the last 600 frames, shown once there are 100.
+- When no frame has come for half a second longer than the reading interval, the number falls to one frame over the time
+  since the last one, so a game that stopped drawing reads 0, and the card says for how long.
+- The graph shows the last 120 frames with lines at the 60 and 30 fps frame times. It is 50 ms tall, or 75, 100, 150,
+  250, 500, 1000 or 2000 ms when the 95th percentile frame time needs it (then with one line at half height).
+- A new game, or more than 5 s without reading the ring, starts the numbers again.
+
+GPU load is the busiest panfrost engine's time over the reading interval, from `drm-engine-*` in the `fdinfo` of every
+process with a render node open. Panfrost counts it only with `profiling` on, which `70-duodeck-gpu-load.rules` sets.
+Each read makes the kernel walk the client's buffers, so a client open in several fds (13 clients held 37 render fds at
+Steam's home screen) is read through one of them.
 
 ### Power draw
 
 The battery gauge reports the current and voltage of the battery (`current_avg` and `voltage_avg`). While the device runs
-on the battery their product is what the whole device uses, and the Status page shows it in watts, "from the battery",
-with a graph of the last five minutes (a reading every 5 s). On a charger it is the power going into the battery, which
-says nothing about what the device uses (a DCP charger covers the device's own use first), so the page shows it as "into
-the battery" in green. The Perf page's power card shows watts only on the battery and "on charger" otherwise.
+on the battery their product is what the whole device uses, and Home and Performance show it in watts. On a charger it is
+the power going into the battery, which says nothing about what the device uses (a DCP charger covers the device's own
+use first), so Performance shows "Charging" instead and Home shows no watts.
+
+### Downloads
+
+Home lists what is downloading, newest progress first, up to three rows (the third says how many more there are). While a
+game plays it shows only the first, above the tiles.
+
+- Steam: every 3 s the app reads the app manifests of the IDs in `steamapps/downloading/` of each library plus the ones
+  already listed, and every 60 s all app manifests, for queued updates that have no download directory yet. A manifest
+  counts when it has bytes to download and is running, paused, queued or partly downloaded (`StateFlags`,
+  `BytesToDownload`, `BytesDownloaded`). The speed is the change in downloaded bytes between readings. This covers games,
+  updates, Proton and Steam's runtimes; Steam's CDP is not used.
+- DuoDeck: running emulator installs from `duodeck-emulators`' job files (`~/.local/share/duodeck/emulators/jobs`), with
+  their phase and percentage.
 
 ## Controls
 
-- Brightness and volume are sliders: a finger anywhere on the track or the handle sets the value and the slider follows
-  that finger until it lifts, also when it leaves the card. Other fingers do not move it. The value shown changes at once;
-  the backlight is written at most every 50 ms and the volume set at most every 0.2 s while the finger moves, and the
-  last value always when it lifts.
-- `-` and `+` step by 5 % (brightness by 1/20 of its range) when touched and repeat while held, until that finger lifts or
-  leaves the button. The other buttons act when the finger lifts on them, so sliding off cancels.
+- **Brightness** is one slider for both screens. The card's **Separate screens** switch shows a Top and a Bottom slider
+  instead. Steam's own slider and Steam + left stick always change the top screen (`backlight0`). While the screens are
+  linked, `70-duodeck-backlight.rules` copies every change of the top screen to the bottom one. Separate leaves the file
+  `/var/lib/duodeck/display/separate-brightness` (directory from `tmpfiles.d`, owned by `steam`), and the rule skips the
+  copy while it exists. Switching back to linked sets the bottom screen to the top screen's level.
+- Changes made elsewhere show at once: a thread (`blwatch.lua`) waits in `poll(2)` on both `actual_brightness` files, which
+  the backlight core notifies on every change.
+- Sliders: a finger anywhere on the track or the handle sets the value and the slider follows that finger until it lifts,
+  also when it leaves the card. Other fingers do not move it. The value shown changes at once; the backlight is written at
+  most every 50 ms and the volume set at most every 0.2 s while the finger moves, and the last value always when it lifts.
 - Brightness never goes below 5 % of the maximum.
-- Volume and mute changes made elsewhere (Steam, the volume keys) show within a second: the app reads the default sink
-  whenever `pactl subscribe` reports a change. If that is not running the volume is read every 10 s on the Controls page.
-- Mute and the performance overlay are switches; the screenshot is a button.
+- The speaker icon is the mute switch. Volume and mute changes made elsewhere (Steam, the volume keys) show within a
+  second: the app reads the default sink whenever `pactl subscribe` reports a change. If that is not running the volume is
+  read every 10 s on the Controls page.
+- Buttons act when the finger lifts on them, so sliding off cancels.
 - **Calibrate sticks** shows only where `/usr/local/bin/duodeck-stick-calibrate` exists (the RG DS). It starts
   `duodeck-stick-calibrate.service` (polkit lets the steam user start it) and draws both sticks live from
   `/run/duodeck-stick-calibrate.json`: let go for 3 s, then roll both sticks around their edges for 10 s. The result or
@@ -73,6 +97,8 @@ in `settings.lua` (layout and drawing) and `dd.lua` (touches, keys and commands)
 
 ### Power profile
 
+The profile buttons are on the Performance page.
+
 The RK3568 has no power limit to set (no TDP setting, no RAPL), so a profile caps the highest clock of the CPU and of the
 GPU. The governors stay as they are: the CPU runs `performance`, so the cap is its clock, and the GPU devfreq
 (`simple_ondemand`) picks any clock up to its cap.
@@ -83,8 +109,7 @@ GPU. The governors stay as they are: the CPU runs `performance`, so the cap is i
 | Balanced | 1608 MHz | 600 MHz |
 | Performance (default, the SoC's full range) | 1992 MHz | 800 MHz |
 
-The table is `/usr/share/duodeck/power-profiles` (`id|name|CPU kHz|GPU Hz|summary`). The page shows no frame rate: it
-depends on the game.
+The table is `/usr/share/duodeck/power-profiles` (`id|name|CPU kHz|GPU Hz|summary`).
 
 - A touch on a profile writes its id to `/run/duodeck-power/request` (the directory is `root:steam`, mode 0775, from
   `tmpfiles.d`). `duodeck-power.path` starts `duodeck-power.service` when the file appears; the service,
@@ -94,9 +119,9 @@ depends on the game.
 - `duodeck-power set ID` and `duodeck-power status` do the same from a shell.
 - `duodeck-gpu-clock` holds the GPU's lowest clock at its highest while melonDS runs. It holds it at the highest clock the
   profile allows (`max_freq`, read every 2 s), and a profile change keeps the minimum from ending up above the maximum.
-- Each profile shows the watts it used. The app learns them: while a game runs on the battery, each reading counts towards
-  the average of the profile in force (after 20 s at that profile), and the averages are kept in the app's save directory.
-  Nothing is shown until a profile has been used on the battery with a game running.
+- Each profile shows the watts it used (`power.lua`). While a game runs on the battery, each reading counts towards the
+  average of the profile in force (after 20 s at that profile), and the averages are kept in the app's save directory.
+  A profile not yet used that way shows "not measured".
 
 ### Emulators
 
@@ -137,7 +162,7 @@ The touch panel has no pressure or click of its own, so a click has to be a gest
 
 How it works:
 
-- `pads.lua` runs as a `luajit` child only while the page is shown, like the frame reader. It reads the bottom panel's event
+- `pads.lua` runs as a `luajit` child only while the page is shown. It reads the bottom panel's event
   device (from `/etc/duodeck/touch-panels`) without grabbing it, so gamescope still sends the touches to the app, which
   draws them, and the tab strip keeps working.
 - It creates a uinput touchscreen, `DuoDeck Touchpads`: slot 0 is the left pad, slot 1 the right, `BTN_0` and `BTN_1` the
@@ -186,21 +211,25 @@ reads it once a minute and treats an absent field as off. The time zone is the s
 
 ## Cost
 
-RG DS, gamescope 3.17.0-1.7. BOTTOM_SCREEN=1 is the default because the cost to a game is inside the run-to-run spread:
-Balatro's main menu runs at 35.57 fps without the app and 35.50 with it (p95 frame time 29.2 and 29.4 ms).
+RG DS. BOTTOM_SCREEN=1 is the default because the cost to a game is inside the run-to-run spread: with gamescope
+3.17.0-1.7, Balatro's main menu ran at 35.57 fps without the app and 35.50 with it (p95 frame time 29.2 and 29.4 ms).
 
-- CPU of one core: 0.47-0.57 % on the Status page idle (19 wakeups per s), 1.0 % on the Perf page at Steam's home screen
-  and 1.9-2.1 % with a game at 35 fps, 21-26 % while a finger moves on the Trackpads page (60 frames a second; 1.0-1.3 % for
-  the helper).
-- Memory: RSS 82-83 MB, PSS 59-61 MB once a sound has played (12-13 MB RSS of that is OpenAL and PipeWire's client
-  libraries, loaded on the first sound). An empty LÖVE window on this device is 74 MB RSS, 37 MB PSS.
+Measured with gamescope 3.17.0-1.18 over 60 s per page:
+
+- CPU of one core: 0.45 % on Home and 0.4-0.55 % on Controls (20 wakeups per s), 2.0 % on Performance at Steam's home
+  screen. With TIS-100 running at 60 fps: 1.7 % on Home, 3.3 % on Performance. 21-26 % while a finger moves on the
+  Trackpads page (60 frames a second; 1.0-1.3 % for the helper).
+- Memory: RSS 85-90 MB, PSS 49 MB before the first sound; RSS 105 MB, PSS 66 MB once a sound has played (OpenAL and
+  PipeWire's client libraries load on the first sound). An empty LÖVE window on this device is 74 MB RSS, 37 MB PSS.
 - While a finger moves on a trackpad, Balatro loses about 2.3 fps (7 %): the app's frames take about 35 % of the GPU's
   fragment time next to the game's. With the page open and no finger there is no difference.
 
 The app draws only when something on the shown page changed and sleeps 50 ms between polls. While a finger holds a button,
 drags a slider or rests on a trackpad it wakes once per frame of the panel (60 Hz) instead. On the Trackpads page while a
 game has the focus it draws at most 30 times a second; the pads reach Steam at the same rate either way, only the dot on
-the page follows the finger less closely. Slow readings run every 5 s, the clock every second, the Perf page every 0.5 s.
+the page follows the finger less closely. Slow readings run every 5 s and the clock every second. The live readings (frame
+times, CPU, GPU, memory, temperatures) share one timer, every 0.5 s on Performance and every second on Home while a game
+runs, so they redraw the page once per period: a redraw costs far more than the readings.
 
 ## Running it by hand
 
@@ -213,7 +242,6 @@ the page follows the finger less closely. Slow readings run every 5 s, the clock
 
 - The physical D-pad does not reach the app: Steam holds it. The focus navigation on the DuoDeck page answers to key
   events, which a keyboard sends; on the device it was tested with touches only.
-- The Downloads page was checked only with no download running; the parsing is from Steam's manifest format.
 - The app follows each finger by its id, so any finger works the tab strip and the Controls page, also while another
   finger is on a trackpad, and only the finger that started a slider drag or holds a button moves or releases it. One
   slider moves at a time.
