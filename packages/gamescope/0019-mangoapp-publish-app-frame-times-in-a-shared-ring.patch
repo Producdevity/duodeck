@@ -16,9 +16,9 @@ is read from another thread, while the legacy stream only counts frames of
 the focus window, so the commit's own ID names the app being measured.
 ---
  src/commit.cpp       |  4 +--
- src/mangoapp.cpp     | 72 +++++++++++++++++++++++++++++++++++++++++++-
+ src/mangoapp.cpp     | 76 +++++++++++++++++++++++++++++++++++++++++++-
  src/steamcompmgr.hpp |  2 +-
- 3 files changed, 74 insertions(+), 4 deletions(-)
+ 3 files changed, 78 insertions(+), 4 deletions(-)
 
 diff --git a/src/commit.cpp b/src/commit.cpp
 index 456bae7..a6cb409 100644
@@ -40,7 +40,7 @@ diff --git a/src/mangoapp.cpp b/src/mangoapp.cpp
 index 32f1e2a..9ad1c12 100644
 --- a/src/mangoapp.cpp
 +++ b/src/mangoapp.cpp
-@@ -1,6 +1,10 @@
+@@ -1,6 +1,11 @@
  #include <sys/ipc.h>
 +#include <sys/mman.h>
  #include <unistd.h>
@@ -48,10 +48,11 @@ index 32f1e2a..9ad1c12 100644
  #include <sys/msg.h>
 +#include <cstdint>
 +#include <cstdlib>
++#include <cstring>
  #include <algorithm>
  #include <atomic>
  #include <cstddef>
-@@ -50,6 +54,70 @@ struct mangoapp_msg_v1 {
+@@ -50,6 +55,73 @@ struct mangoapp_msg_v1 {
      // WARNING: Always ADD fields, never remove or repurpose fields
  } __attribute__((packed));
  
@@ -87,7 +88,8 @@ index 32f1e2a..9ad1c12 100644
 +        return nullptr;
 +
 +    std::string sPath = std::string( pszRuntimeDir ) + "/gamescope-frames";
-+    int fd = open( sPath.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644 );
++    // Not truncated: a reader still mapping the file from the last run would fault while it is empty.
++    int fd = open( sPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644 );
 +    if ( fd < 0 )
 +        return nullptr;
 +
@@ -99,6 +101,8 @@ index 32f1e2a..9ad1c12 100644
 +        return nullptr;
 +
 +    s_pFrames = static_cast<GamescopeFrames_t *>( pMap );
++    memset( s_pFrames->slots, 0, sizeof( s_pFrames->slots ) );
++    __atomic_store_n( &s_pFrames->ulCount, 0, __ATOMIC_RELEASE );
 +    s_pFrames->uVersion = 1;
 +    s_pFrames->uCapacity = 256;
 +    return s_pFrames;
@@ -122,7 +126,7 @@ index 32f1e2a..9ad1c12 100644
  void init_mangoapp(){
      int key = ftok("mangoapp", 65);
      msgid = msgget(key, 0666 | IPC_CREAT);
-@@ -244,7 +312,7 @@ void mangoapp_update( uint64_t visible_frametime, uint64_t app_frametime_ns, uin
+@@ -244,7 +316,7 @@ void mangoapp_update( uint64_t visible_frametime, uint64_t app_frametime_ns, uin
      msgsnd(msgid, &msg, sizeof(msg) - sizeof(msg.hdr.msg_type), IPC_NOWAIT);
  }
  
@@ -131,7 +135,7 @@ index 32f1e2a..9ad1c12 100644
  {
      uint64_t frametime;
      {
-@@ -252,6 +320,8 @@ void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow )
+@@ -252,6 +324,8 @@ void mangoapp_nudge_app_frame( uint32_t uMsgType, uint64_t ulNow )
          auto iter = s_LastFrameTimes.find( uMsgType );
          frametime = ( iter != s_LastFrameTimes.end() ) ? ulNow - iter->second : 0;
          s_LastFrameTimes[ uMsgType ] = ulNow;
