@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """steam-effects <options> <fifo-dir>: lighter visual effects in Steam's own windows (STEAM_UI_LIGHT_EFFECTS in
-session.conf).
+session.conf), and launchwait, which runs without them.
 
 steam-shims/taskset starts this next to steamwebhelper, which gets --remote-debugging-pipe with fd 3 on <fifo-dir>/in
 and fd 4 on <fifo-dir>/out. This writes DevTools commands to in and reads replies from out, then removes the
@@ -44,6 +44,8 @@ rebuilt when Steam adds styles. <options> is a comma list:
             the new focus does not wait for the hero art and game details to re-render
   focusecho  in SharedJSContext, the new focus gets its classes at once and the store notifications of the move wait
             for the next frame; with focusfirst, about 60 ms off the first frame after a press
+  launchwait  in SharedJSContext, a game launched while Steam is still starting waits for Steam's UI to load the
+            game's details instead of stalling for good at ShowInterstitials (not a visual effect)
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import json
 import os
@@ -488,6 +490,83 @@ FOCUSECHO_JS = r"""
 """
 
 
+# Steam's UI answers a launch's ShowInterstitials step with the game's app overview, which it loads 5-15 s after it
+# registers for game actions. A launch that reaches the UI in between throws there (a shortcut's 64-bit game id goes to
+# RegisterForAppDetails, or the missing overview is dereferenced) and waits for good. Game action events and
+# GetActiveGameActions are held, in order, until the overview of their game is loaded, at most 120 s.
+LAUNCHWAIT_JS = r"""
+(() => {
+  if (window.__duodeckLaunchWait) return 'again';
+  window.__duodeckLaunchWait = 'waiting';
+  const limit = 120000, queue = [], games = new Map();
+  let timer = 0, tries = 0;
+  const known = (gameid) => {
+    try { return !!window.appStore.GetAppOverviewByGameID(String(gameid)); } catch (e) { return false; }
+  };
+  const flush = () => {
+    timer = 0;
+    while (queue.length) {
+      const q = queue[0];
+      if (q.gameid !== undefined && !known(q.gameid) && Date.now() - q.since < limit) {
+        timer = setTimeout(flush, 250);
+        return;
+      }
+      queue.shift();
+      if (q.live.on) try { q.cb(...q.args); } catch (e) { console.error(e); }
+    }
+  };
+  const hold = (A, name) => {
+    const orig = A[name];
+    A[name] = function (cb, ...rest) {
+      if (typeof cb !== 'function') return orig.call(this, cb, ...rest);
+      const live = { on: true };
+      const h = orig.call(this, (...args) => {
+        // every callback but GameActionEnd gets (action id, game id, ...)
+        if (args.length > 1) games.set(args[0], args[1]);
+        const gameid = games.get(args[0]);
+        if (!queue.length && (gameid === undefined || known(gameid))) return cb(...args);
+        queue.push({ cb, args, gameid, live, since: Date.now() });
+        window.__duodeckLaunchWaitHeld = (window.__duodeckLaunchWaitHeld || 0) + 1;
+        if (!timer) timer = setTimeout(flush, 250);
+      }, ...rest);
+      if (h && typeof h.unregister === 'function') {
+        const u = h.unregister;
+        h.unregister = function (...a) { live.on = false; return u.apply(this, a); };
+      }
+      return h;
+    };
+  };
+  const patch = () => {
+    const A = window.SteamClient && window.SteamClient.Apps;
+    if (!A || typeof A.RegisterForGameActionUserRequest !== 'function' || typeof A.GetActiveGameActions !== 'function')
+      return false;
+    for (const n of ['Start', 'End', 'TaskChange', 'UserRequest', 'ShowError', 'ShowUI'])
+      if (typeof A['RegisterForGameAction' + n] === 'function') hold(A, 'RegisterForGameAction' + n);
+    // The UI picks up launches that started before it registered through this list.
+    const active = A.GetActiveGameActions;
+    A.GetActiveGameActions = function (...a) {
+      const since = Date.now();
+      const ask = () => Promise.resolve(active.apply(this, a));
+      return ask().then((list) => new Promise((resolve) => {
+        if (!Array.isArray(list) || list.every((x) => known(x.gameid))) return resolve(list);
+        // asked again once the overviews are there: the list may have changed meanwhile
+        const check = () => {
+          if (list.every((x) => known(x.gameid)) || Date.now() - since >= limit) resolve(ask());
+          else setTimeout(check, 250);
+        };
+        check();
+      }));
+    };
+    window.__duodeckLaunchWait = 'patched';
+    return true;
+  };
+  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  loop();
+  return 'installed';
+})()
+"""
+
+
 class Pipe:
     def __init__(self, fifo):
         self.out = open(os.path.join(fifo, "in"), "wb", buffering=0)
@@ -718,7 +797,7 @@ class Relay:
             pass
 
 
-def handler(pipe, js, shared_js=None):
+def handler(pipe, js=None, shared_js=None):
     attaching = {}  # request id -> (target id, script)
     attached = set()
     pipe.send("Target.setDiscoverTargets", discover=True)
@@ -727,7 +806,7 @@ def handler(pipe, js, shared_js=None):
         tid, url = info.get("targetId"), info.get("url", "")
         if info.get("type") != "page" or tid in attached:
             return
-        if url.startswith("about:blank"):
+        if url.startswith("about:blank") and js:
             src = js
         elif shared_js and url.startswith("https://steamloopback.host/index.html"):  # SharedJSContext
             src = shared_js
@@ -766,9 +845,11 @@ def main():
     except OSError as e:
         print(f"steam-effects: no relay socket: {e!r}", file=sys.stderr)
     try:
-        shared = ";\n".join(js for k, js in (("snapscroll", SNAPSCROLL_JS), ("navpin", NAVPIN_JS),
-                                            ("focusfirst", FOCUSFIRST_JS), ("focusecho", FOCUSECHO_JS)) if opts.get(k))
-        handle = handler(pipe, PAGE_JS.replace("__OPTS__", json.dumps(opts)), shared or None)
+        shared_scripts = {"snapscroll": SNAPSCROLL_JS, "navpin": NAVPIN_JS, "focusfirst": FOCUSFIRST_JS,
+                          "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS}
+        shared = ";\n".join(js for k, js in shared_scripts.items() if opts.get(k))
+        page = PAGE_JS.replace("__OPTS__", json.dumps(opts)) if set(opts) - set(shared_scripts) else None
+        handle = handler(pipe, page, shared or None)
         for m in pipe.messages():
             if relay and relay.route(m):
                 continue

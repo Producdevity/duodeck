@@ -10,15 +10,17 @@ if [ "$1" = 0x7c ]; then
   # AllowUndamagedNonrootRenderPassToSkip lets the compositor reuse render passes that did not change.
   feat=AllowUndamagedNonrootRenderPassToSkip
   for a; do case $a in --enable-features=*) feat=${a#--enable-features=},$feat ;; esac; done
+  # launchwait is a launch fix, not an effect, so it runs whatever STEAM_UI_LIGHT_EFFECTS says
+  opts=launchwait
+  [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && opts=anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,$opts
   # WEBHELPER_EXTRA_ARGS is a list of words
-  if [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") &&
-    mkfifo "$fifo/in" "$fifo/out"; then
+  if fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") && mkfifo "$fifo/in" "$fifo/out"; then
     # steam-effects talks to the browser over its DevTools pipe, fd 3 in and fd 4 out. A coproc does not work:
     # bash keeps its fds out of programs it runs. Opened read-write, the FIFOs never block, even if steam-effects
     # does not start; steam-effects removes them once open. steamwebhelper closes inherited fds when it starts;
     # steam-devtools-pipe.so keeps 3 and 4 open.
     exec 3<>"$fifo/in" 4<>"$fifo/out"
-    /usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip "$fifo" 3>&- 4>&- &
+    /usr/lib/duodeck/steam-effects "$opts" "$fifo" 3>&- 4>&- &
     # shellcheck disable=SC2086
     LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so${LD_PRELOAD:+:$LD_PRELOAD} \
       exec "$@" --disable-hang-monitor --enable-features="$feat" $WEBHELPER_EXTRA_ARGS --remote-debugging-pipe

@@ -89,11 +89,12 @@ screen runs the GPU at about 370 MHz instead of about 570. Steam's own Reduce Mo
 ### How it works
 
 Steam's files cannot be edited: its checksum pass reinstalls the client. `steam-shims/taskset` is already first on `PATH`
-for the web helper start. With `STEAM_UI_LIGHT_EFFECTS=1` it:
+for the web helper start. It:
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so opening
    them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip <dir>`, which
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,launchwait <dir>`
+   (only `launchwait` with `STEAM_UI_LIGHT_EFFECTS=0`), which
    opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
@@ -135,7 +136,13 @@ ports) included. Each message is DevTools JSON followed by a NUL byte, as on the
 its sessions are detached when it disconnects. `Target.setDiscoverTargets` from a client only chooses whether it gets
 `Target` events, as the browser's setting is shared with `steam-effects`.
 
-`STEAM_UI_LIGHT_EFFECTS=0` turns it all off.
+`launchwait` is not an effect. Steam's UI answers a launch's `ShowInterstitials` step from the game's app overview,
+which it loads 5-15 s after it registers for game actions. A launch that reaches the UI in between (a game started
+while Steam is still loading, not from the Play button, which appears later) throws in Steam's handler and waits at
+`ShowInterstitials` until Steam restarts. `launchwait` holds game action events and `GetActiveGameActions`, in order,
+until the game's overview is loaded (at most 120 s), so such a launch starts once Steam is ready.
+
+`STEAM_UI_LIGHT_EFFECTS=0` turns the effects off; the pipe, the relay and `launchwait` stay.
 
 ### Results
 

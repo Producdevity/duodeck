@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// LD_PRELOAD library for steamwebhelper's browser process, set by steam-shims/taskset with STEAM_UI_LIGHT_EFFECTS=1.
+// LD_PRELOAD library for steamwebhelper's browser process, set by steam-shims/taskset.
 // Chromium's --remote-debugging-pipe uses fds 3 and 4, but steamwebhelper closes every inherited fd above 2 when it
 // starts, before Chromium reads them. In the browser process, when the command line has --remote-debugging-pipe
 // and fds 3 and 4 are pipes, close() leaves those two open. Other processes are not touched, and the library takes
