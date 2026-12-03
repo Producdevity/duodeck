@@ -1437,124 +1437,6 @@ def seed(emu, reset=False):
     return done
 
 
-def toml_set(text, section, key, value):
-    """Sets key = value in [section] of a flat TOML file (one key per line), adding the key or the section if
-    missing. Every other line is kept as it is."""
-    lines = text.split("\n")
-    head = "[%s]" % section
-    start = next((i for i, l in enumerate(lines) if l.strip() == head), None)
-    if start is None:
-        while lines and lines[-1] == "":
-            lines.pop()
-        return "\n".join(lines + ["", head, "%s = %s" % (key, value), ""])
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-    for i in range(start + 1, end):
-        if re.match(r"\s*%s\s*=" % re.escape(key), lines[i]):
-            lines[i] = "%s = %s" % (key, value)
-            return "\n".join(lines)
-    lines.insert(start + 1, "%s = %s" % (key, value))
-    return "\n".join(lines)
-
-
-def migrate_eden():
-    """Eden made its settings with player 1 on the keyboard before DuoDeck had a gamepad mapping for it. If player 1
-    is still on Eden's keyboard default, DuoDeck's gamepad mapping replaces it once; a mapping the user made stays."""
-    path = os.path.join(HOME, ".config/eden/qt-config.ini")
-    stamp = os.path.join(HOME, ".config/eden/.duodeck-gamepad")
-    template = os.path.join(TEMPLATES, "eden/.config/eden/qt-config.ini")
-    if os.path.exists(stamp) or not os.path.isfile(path) or not os.path.isfile(template):
-        return
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    if re.search(r'^player_0_button_a="engine:keyboard,code:67,toggle:0"$', text, re.M):
-        with open(template, encoding="utf-8") as f:
-            ours = dict(line.rstrip("\n").split("=", 1) for line in f if line.startswith("player_0_"))
-        new = text
-        for key, value in ours.items():
-            new = re.sub(r"^%s=.*$" % re.escape(key), lambda m, line="%s=%s" % (key, value): line, new, flags=re.M)
-        if new != text:
-            shutil.copy2(path, path + ".bak")
-            with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
-                f.write(new)
-            os.replace(path + ".duodeck-tmp", path)
-    open(stamp, "w").close()
-
-
-EDEN_DISPLAY = (("use_docked_mode", "0"), ("resolution_setup", "1"))
-
-
-def migrate_eden_display():
-    """Eden defaults to docked at 1x, 1920x1080 for a 640x360 picture. DuoDeck's settings run handheld at 0.5x,
-    640x360. A setting the user changed in Eden stays; this happens once."""
-    path = os.path.join(HOME, ".config/eden/qt-config.ini")
-    stamp = os.path.join(HOME, ".config/eden/.duodeck-handheld-half")
-    if os.path.exists(stamp) or not os.path.isfile(path):
-        return
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    new = text
-    for key, value in EDEN_DISPLAY:
-        flag = r"^%s\\default=true$" % re.escape(key)
-        if re.search(flag, new, re.M):
-            new = re.sub(flag, lambda m, key=key: "%s\\default=false" % key, new, flags=re.M)
-            new = re.sub(r"^%s=.*$" % re.escape(key), lambda m, line="%s=%s" % (key, value): line, new, flags=re.M)
-    if new != text:
-        shutil.copy2(path, path + ".bak")
-        with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
-            f.write(new)
-        os.replace(path + ".duodeck-tmp", path)
-    open(stamp, "w").close()
-
-
-def migrate_drastic():
-    """DuoDeck's settings had DraStic's threaded 3D on. It shows each frame's 3D a frame late, so a game that draws 3D
-    on both screens (it swaps the screens every frame) shows them the wrong way round. Turned off once; a user who
-    turns it back on keeps it."""
-    path = os.path.join(DRASTIC_HOME, "config/drastic.cfg")
-    stamp = os.path.join(DRASTIC_HOME, "config/.duodeck-threaded-3d-off")
-    if os.path.exists(stamp) or not os.path.isfile(path):
-        return
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    new = re.sub(r"^threaded_3d = 1$", "threaded_3d = 0", text, flags=re.M)
-    if new != text:
-        shutil.copy2(path, path + ".bak")
-        with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
-            f.write(new)
-        os.replace(path + ".duodeck-tmp", path)
-    open(stamp, "w").close()
-
-
-def migrate(emu):
-    """One-time changes to a user's existing settings that DuoDeck's own settings have moved past."""
-    if emu == "eden":
-        migrate_eden()
-        migrate_eden_display()
-        return
-    if emu == "drastic":
-        migrate_drastic()
-        return
-    if emu != "melonds":
-        return
-    # melonDS 1.1 switched itself to its CPU renderer for good when it could not get an OpenGL context, and
-    # DuoDeck's settings before the GPU renderer used it too. The user's other settings stay.
-    path = os.path.join(HOME, ".config/melonDS/melonDS.toml")
-    stamp = os.path.join(HOME, ".config/melonDS/.duodeck-gpu-renderer")
-    if os.path.exists(stamp) or not os.path.isfile(path):
-        return
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
-    new = toml_set(toml_set(text, "3D", "Renderer", "1"), "Screen", "UseGL", "true")
-    if not re.search(r"^\[3D\.GL\]\s*$(?:\n(?!\[).*)*\n\s*ScaleFactor\s*=", new, re.M):
-        new = toml_set(new, "3D.GL", "ScaleFactor", "2")
-    if new != text:
-        shutil.copy2(path, path + ".bak")
-        with open(path + ".duodeck-tmp", "w", encoding="utf-8") as f:
-            f.write(new)
-        os.replace(path + ".duodeck-tmp", path)
-    open(stamp, "w").close()
-
-
 def reset_settings(emu):
     emulator(emu)
     if running(emu):
@@ -1783,7 +1665,6 @@ def host_vulkan(exe):
 
 def exec_emulator(emu, game=None):
     seed(emu)
-    migrate(emu)
     argv, env = command(emu, game)
     env.update(host_vulkan(argv[0]))
     if emu == "drastic":
