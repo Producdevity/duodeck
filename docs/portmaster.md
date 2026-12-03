@@ -93,7 +93,7 @@ Each started from its Steam shortcut in the Steam session (PortMaster 2026.11.17
 |---|---|
 | PortMaster | Installs on first start, downloads its port list, images and the Mono runtime, autoinstalls zips. Draws at 640x480; D-pad, A and B work through Steam Input. Quitting it restarts Steam when ports changed |
 | 2048 | Installed from Ready to Run Ports; Steam came back with a **2048** shortcut in the **PortMaster** collection. The libretro core runs with the system RetroArch, draws its title screen and takes Start and the D-pad |
-| OpenBlok | Draws its main menu |
+| OpenBlok | Marathon played (moves, rotations, soft and hard drops, score 266), 59.6 app fps. The game screen was black until `packages/sdl2-compat`: sdl2-compat 2.32.74 (and upstream main) reports the logical scale in `SDL_RenderGetScale` but did not remove it in `SDL_RenderSetScale`, so the game's save-and-restore of the scale shrank the picture every frame. Its windowed 960x540 (16:9) picture is letterboxed on the 4:3 panel |
 | GreenOvercast | Draws its service menu; D-pad moves the selection. Not signed in, so streaming is untested. Hardware decoding: Rockchip MPP fails (no DMA heap for `steam`), it falls back to `v4l2-request` |
 | The Swapper | First-run setup (PortMaster's patcher, ASTC textures) completes, Mono starts from its squashfuse mount and the game draws its first screen. All text is drawn as blank boxes (see Limits) |
 | DAVE THE DIVER | Its setup runs and stops with `NoGameAssets`, as no APKs were supplied |
