@@ -38,6 +38,30 @@ joystick calibration (shown only for the original Steam Controller) cannot fix i
 screen's Controls page runs `duodeck-stick-calibrate` once per unit: it records rest and both ends per axis in
 `/etc/inputplumber/calibration/adc-joystick`, and InputPlumber maps rest to centre and each end to full deflection.
 
+The kernel polls the sticks and the home key every 4 ms, a Steam Deck's 250 Hz
+([0003](patches/0003-dts-rg-ds-poll-sticks-at-250-hz-and-top-backlight-first.patch)). input-poller used delayed work,
+which at HZ=250 cannot run more often than every 8 ms; it now polls on an hrtimer
+([0004](patches/0004-input-poller-poll-on-an-hrtimer.patch)). Measured on 2026-12-03, Steam at home, with the axes'
+fuzz set to 0 so that ADC noise stands in for a moving stick:
+
+| | Delayed work, 8 ms | hrtimer, 4 ms |
+| --- | --- | --- |
+| Stick reports reaching Steam's hidraw node | 114/s of 125 polls | 250/s of 250 polls |
+| Poll spacing, median (p99) | 8.0 ms (12.2-12.4) | 4.0 ms (4.6) |
+| Poll to Deck report, median (p99) | 0.48 ms (1.3-2.1) | 0.42 ms (1.1-1.5) |
+| Mean time from a stick change to Steam (half a period, the conversions, the report) | about 4.9 ms | about 2.9 ms |
+| Poll work, CPU | 1.3 % of a core | 2.4-2.5 % |
+| InputPlumber while the stick moves | 4.5 % of a core | 8.5-8.6 % |
+| Steam while the stick moves, over its idle | +0.1-0.9 % of a core | +2.1-2.2 % |
+| Timer interrupts at rest | 1700-2100/s | 3240/s |
+
+The values read at rest did not change (mean and spread per axis within 0.7 raw). Another input written in while the
+sticks report at 250 Hz reached the Deck report after 0.41 ms median, 0.50 ms with the sticks still. `CONFIG_HZ=1000`
+with the old poller also reaches 4 ms (poll-interval 3), but its polls follow the tick (244 reports/s, p99 spacing 5.9
+ms, p99 poll to report 3.0 ms) and it costs the whole system: 710 more timer interrupts per second at rest and 1.5 %
+(four threads) to 8 % (one thread) less `stress-ng` matrix throughput. Power draw was not measured: the device ran
+on USB power.
+
 When Steam crashes, `duodeck-steam` starts it again inside the session. The crashed Steam's web helper keeps running
 for about 10 s after the crash. A Steam started in that time fails to launch its own web helper until the old one is
 gone. Its home screen then ignored the controller in 9 of 20 crash restarts, for as long as it was tested (50 s),

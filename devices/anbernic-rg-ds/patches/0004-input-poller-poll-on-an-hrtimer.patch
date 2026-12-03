@@ -1,0 +1,132 @@
+Input: input-poller - poll on an hrtimer
+
+The poller queued delayed work, and the timer wheel fires a jiffy late, so a device polled at most every second
+jiffy: at HZ=250 a poll-interval of 1-4 ms gave 8 ms (125 Hz) and 60 ms gave 64 ms. Analog sticks need 4 ms, a
+Steam Deck's 250 Hz.
+
+A periodic hrtimer now queues the poll work every poll-interval, measured from start to start, so a slow poll()
+no longer stretches the period. A tick that fires while the previous poll still runs queues it once more instead of
+running two at once. Changing the interval through sysfs stops the timer before it reads the new value. Intervals of
+a second or more are no longer rounded to whole seconds.
+
+--- a/drivers/input/input-poller.c
++++ b/drivers/input/input-poller.c
+@@ -5,14 +5,20 @@
+ 
+ #include <linux/device.h>
+ #include <linux/export.h>
++#include <linux/hrtimer.h>
+ #include <linux/input.h>
+-#include <linux/jiffies.h>
++#include <linux/ktime.h>
+ #include <linux/mutex.h>
+ #include <linux/slab.h>
+ #include <linux/types.h>
+ #include <linux/workqueue.h>
+ #include "input-poller.h"
+ 
++/*
++ * An hrtimer rather than delayed work: the timer wheel rounds up by a jiffy,
++ * so delayed work cannot poll more often than every second jiffy (8 ms at
++ * HZ=250), which is too slow for analog sticks.
++ */
+ struct input_dev_poller {
+ 	void (*poll)(struct input_dev *dev);
+ 
+@@ -21,29 +27,40 @@
+ 	unsigned int poll_interval_min; /* msec */
+ 
+ 	struct input_dev *input;
+-	struct delayed_work work;
++	struct hrtimer timer;
++	struct work_struct work;
+ };
+ 
+-static void input_dev_poller_queue_work(struct input_dev_poller *poller)
++static enum hrtimer_restart input_dev_poller_timer(struct hrtimer *timer)
+ {
+-	unsigned long delay;
++	struct input_dev_poller *poller =
++		container_of(timer, struct input_dev_poller, timer);
+ 
+-	delay = msecs_to_jiffies(poller->poll_interval);
+-	if (delay >= HZ)
+-		delay = round_jiffies_relative(delay);
+-
+-	queue_delayed_work(system_freezable_wq, &poller->work, delay);
++	queue_work(system_freezable_wq, &poller->work);
++	hrtimer_forward_now(timer, ms_to_ktime(poller->poll_interval));
++	return HRTIMER_RESTART;
+ }
+ 
+ static void input_dev_poller_work(struct work_struct *work)
+ {
+ 	struct input_dev_poller *poller =
+-		container_of(work, struct input_dev_poller, work.work);
++		container_of(work, struct input_dev_poller, work);
+ 
+ 	poller->poll(poller->input);
+-	input_dev_poller_queue_work(poller);
+ }
+ 
++static void input_dev_poller_schedule(struct input_dev_poller *poller)
++{
++	hrtimer_start(&poller->timer, ms_to_ktime(poller->poll_interval),
++		      HRTIMER_MODE_REL);
++}
++
++static void input_dev_poller_cancel(struct input_dev_poller *poller)
++{
++	hrtimer_cancel(&poller->timer);
++	cancel_work_sync(&poller->work);
++}
++
+ void input_dev_poller_finalize(struct input_dev_poller *poller)
+ {
+ 	if (!poller->poll_interval)
+@@ -57,13 +74,13 @@
+ 	/* Only start polling if polling is enabled */
+ 	if (poller->poll_interval > 0) {
+ 		poller->poll(poller->input);
+-		input_dev_poller_queue_work(poller);
++		input_dev_poller_schedule(poller);
+ 	}
+ }
+ 
+ void input_dev_poller_stop(struct input_dev_poller *poller)
+ {
+-	cancel_delayed_work_sync(&poller->work);
++	input_dev_poller_cancel(poller);
+ }
+ 
+ int input_setup_polling(struct input_dev *dev,
+@@ -83,7 +100,9 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	INIT_DELAYED_WORK(&poller->work, input_dev_poller_work);
++	hrtimer_setup(&poller->timer, input_dev_poller_timer, CLOCK_MONOTONIC,
++		      HRTIMER_MODE_REL);
++	INIT_WORK(&poller->work, input_dev_poller_work);
+ 	poller->input = dev;
+ 	poller->poll = poll_fn;
+ 
+@@ -165,13 +184,13 @@
+ 
+ 	guard(mutex)(&input->mutex);
+ 
++	if (input_device_enabled(input))
++		input_dev_poller_cancel(poller);
++
+ 	poller->poll_interval = interval;
+ 
+-	if (input_device_enabled(input)) {
+-		cancel_delayed_work_sync(&poller->work);
+-		if (poller->poll_interval > 0)
+-			input_dev_poller_queue_work(poller);
+-	}
++	if (input_device_enabled(input) && poller->poll_interval > 0)
++		input_dev_poller_schedule(poller);
+ 
+ 	return count;
+ }

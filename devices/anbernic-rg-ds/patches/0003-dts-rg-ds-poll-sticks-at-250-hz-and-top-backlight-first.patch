@@ -1,8 +1,7 @@
-arm64: dts: rg-ds: poll the sticks and the home key at 125 Hz, name the top panel's backlight backlight0
+arm64: dts: rg-ds: poll the sticks and the home key at 250 Hz, name the top panel's backlight backlight0
 
-input-poller schedules in jiffies and the timer wheel adds one, so at HZ=250 a poll-interval of 1-4 ms gives an
-8 ms period (125 Hz) and 60 ms gives 64 ms. 4 ms is the fastest the poller can run; four muxed conversions with a
-100 us settle time each fit well within it.
+A Steam Deck reports its sticks every 4 ms. input-poller keeps that rate on an hrtimer (0004); with delayed work it
+gave 8 ms. Four muxed conversions with a 100 us settle time each fit well within 4 ms.
 
 Steam and gamescope use the lowest /sys/class/backlight name. backlight0 drove the bottom panel (dsi0); the node
 names now follow the panels, top (dsi1) first.
