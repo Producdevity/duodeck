@@ -100,10 +100,10 @@ proton_settings() {
     done
 }
 # Steam's FEX tool (app 3127680) starts x86 Linux games that run in Steam's container runtime. DuoDeck's defaults for them
-# (OpenGL pass-through, the host library wrapper, Mesa's GL thread; docs/games.md) go at the top of the tool's script, so
-# they reach only these games: Proton reads STEAM_COMPAT_FEX_CONFIG too. Steam sets that variable empty, so an empty
-# value counts as unset; a launch option's value wins. Steam rewrites the script when it updates the tool; this puts the
-# lines back at the next start.
+# (OpenGL pass-through, the host library wrapper, Mesa's GL thread, input events for 32-bit programs; docs/games.md) go
+# at the top of the tool's script, so they reach only these games: Proton reads STEAM_COMPAT_FEX_CONFIG too. Steam sets
+# that variable empty, so an empty value counts as unset; a launch option's value wins. Steam rewrites the script when it
+# updates the tool; this puts the lines back at the next start, and replaces the lines an older DuoDeck put there.
 fex_tool_defaults() {
   local lib tool
   { echo "$root"; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
@@ -116,14 +116,27 @@ sys.path.insert(0, "/usr/lib/duodeck/python")
 from duodeck_profiles import HOST_THUNKS
 path = sys.argv[1]
 anchor = "    os.environ[\"FEX_PORTABLE\"] = '1'\n"
-lines = """    # duodeck-fex-defaults
-    for k, v in (("STEAM_COMPAT_FEX_CONFIG", "TSOEnabled:1,Multiblock:1,ThunksDB_GL:1"),
-                 ("FEX_THUNKHOSTLIBS", "%s"), ("mesa_glthread", "true")):
+start, end = "    # duodeck-fex-defaults\n", "    # duodeck-fex-defaults end\n"
+lines = start + """    for k, v in (("STEAM_COMPAT_FEX_CONFIG", "TSOEnabled:1,Multiblock:1,ThunksDB_GL:1"),
+                 ("FEX_THUNKHOSTLIBS", "%s"), ("mesa_glthread", "true"),
+                 ("FEX_ENV", "LD_PRELOAD=/usr/lib/duodeck/fex/preload/${PLATFORM}/libduodeck-evdev32.so")):
         if not os.environ.get(k):
             os.environ[k] = v
-""" % HOST_THUNKS
+""" % HOST_THUNKS + end
 text = open(path).read()
-if "# duodeck-fex-defaults" in text or text.count(anchor) != 1:
+if lines in text:
+    sys.exit(0)
+if start in text:
+    i = text.index(start)
+    j = text.find(end, i)
+    if j >= 0:
+        j += len(end)
+    else:  # an older block, five lines with no end line
+        j = i
+        for _ in range(5):
+            j = text.index("\n", j) + 1
+    text = text[:i] + text[j:]
+if text.count(anchor) != 1:
     sys.exit(0)
 tmp = path + ".duodeck"
 with open(tmp, "w") as f:

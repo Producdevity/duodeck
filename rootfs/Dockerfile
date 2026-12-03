@@ -1,7 +1,7 @@
 # Arch Linux ARM userspace. BASE is the official rootfs tarball, imported by tools/build-rootfs.sh.
 ARG BASE=scratch
 FROM debian:trixie-slim AS tools
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev clang lld
 COPY src/ /src/
 RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck-screenshot.c \
  && dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
@@ -9,6 +9,14 @@ RUN gcc -O2 -Wall -Wextra -Werror -static -s -o /duodeck-screenshot /src/duodeck
 RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /duodeck-sdl-second-display.so /src/duodeck-sdl-second-display.c
 RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /steam-devtools-pipe.so /src/steam-devtools-pipe.c
 RUN gcc -O2 -Wall -Wextra -Werror -shared -fPIC -s -o /fex-gl-host.so /src/fex-gl-host.c
+# One build per x86 architecture, found through ${PLATFORM} in LD_PRELOAD (rootfs/src/fex-evdev32.c)
+RUN for arch in i386:i686 x86_64:x86_64; do \
+      mkdir -p /fex-preload/${arch#*:} \
+      && clang --target=${arch%%:*}-linux-gnu -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fPIC \
+           -nostdlib -shared -fuse-ld=lld -s -o /fex-preload/${arch#*:}/libduodeck-evdev32.so /src/fex-evdev32.c \
+      || exit 1; done \
+ && for p in i386 i486 i586; do ln -s i686 /fex-preload/$p; done \
+ && for p in haswell xeon_phi; do ln -s x86_64 /fex-preload/$p; done
 
 FROM ${BASE}
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -74,6 +82,8 @@ COPY --from=tools /steam-devtools-pipe.so /usr/lib/duodeck/
 # FEX's OpenGL pass-through for x86 Linux games, used by /usr/lib/duodeck/fex-binfmt (docs/games.md)
 COPY --from=tools /fex-gl-host.so /usr/lib/duodeck/fex/HostThunks/libGL-host.so
 COPY --from=tools /fex-gl-host.so /usr/lib/duodeck/fex/HostThunks_32/libGL-host.so
+# Input events for 32-bit x86 programs under FEX (rootfs/src/fex-evdev32.c), preloaded by duodeck-steam and fex-binfmt
+COPY --from=tools /fex-preload/ /usr/lib/duodeck/fex/preload/
 # DXVK-Sarek 1.14.1 (zlib licence), built by tools/build-d3dtests.sh; Direct3D 10 and 11 games run on it (docs/games.md)
 COPY --from=sarek / /usr/share/duodeck/dxvk-sarek/
 RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved systemd-timesyncd bluetooth.service steam-session \

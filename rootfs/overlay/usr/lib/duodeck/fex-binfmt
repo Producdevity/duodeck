@@ -113,6 +113,11 @@ fi
 
 # Steam's overlay library here is arm64 and cannot load into an x86 program
 unset LD_PRELOAD
+# Input events for 32-bit programs (rootfs/src/fex-evdev32.c): FEX preloads it into each x86 program it starts.
+# ld.so expands ${PLATFORM}.
+# shellcheck disable=SC2016
+preload='LD_PRELOAD=/usr/lib/duodeck/fex/preload/${PLATFORM}/libduodeck-evdev32.so'
+export FEX_ENV="${FEX_ENV:-$preload}"
 export FEX_PORTABLE=1 FEX_ROOTFS=$root FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION:-1}"
 if [ -n "$resolution" ] && [ -x /usr/local/bin/duodeck-res ]; then
   exec /usr/local/bin/duodeck-res "$resolution" "$fex" "$@"
