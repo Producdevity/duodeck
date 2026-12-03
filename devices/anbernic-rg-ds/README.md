@@ -29,6 +29,15 @@ DualSense. DuoDeck merges them into a virtual Steam Deck controller instead, a U
 reads through hidraw. `hid-generic` drives it: `hid-steam` is blacklisted, because it removed and re-added its evdev
 nodes each time Steam opened or closed the hidraw node, and Steam's joystick scan crashed now and then on that.
 
+The stick ADC reads high when pushed up, so the device tree reverses both Y ranges
+([0001](patches/0001-dts-rg-ds-invert-stick-y.patch)). Mainline adc-joystick inverted each axis around the range of
+the axis with the channel's index instead of its own, which turned left Y into its negative
+([0002](patches/0002-input-adc-joystick-invert-around-the-axis-own-range.patch)). Each unit's sticks rest off
+centre (5-17 % on the first unit) and reach unevenly, and the RG DS stores no factory calibration, so Steam's own
+joystick calibration (shown only for the original Steam Controller) cannot fix it. **Calibrate sticks** on the bottom
+screen's Controls page runs `duodeck-stick-calibrate` once per unit: it records rest and both ends per axis in
+`/etc/inputplumber/calibration/adc-joystick`, and InputPlumber maps rest to centre and each end to full deflection.
+
 When Steam crashes, `duodeck-steam` starts it again inside the session. The crashed Steam's web helper keeps running
 for about 10 s after the crash. A Steam started in that time fails to launch its own web helper until the old one is
 gone. Its home screen then ignored the controller in 9 of 20 crash restarts, for as long as it was tested (50 s),

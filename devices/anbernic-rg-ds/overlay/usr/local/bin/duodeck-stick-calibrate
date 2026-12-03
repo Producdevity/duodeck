@@ -1,0 +1,207 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""duodeck-stick-calibrate [--status FILE] [--seconds N] [--reset]: measure this unit's sticks' rest and ends.
+
+Let go of both sticks when it starts, then roll both around their edges until it finishes. InputPlumber reads the
+result when it opens the sticks (it is restarted here) and maps rest to centre and each end to full deflection.
+--status keeps FILE updated with the phase and the sticks' live positions as JSON, for the bottom screen's
+Calibrate sticks. --reset removes the calibration.
+"""
+import argparse
+import fcntl
+import glob
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+
+NAME = "adc-joystick"
+CALIBRATION = "/etc/inputplumber/calibration/" + NAME
+AXIS_NAMES = {0: "Left stick X", 1: "Left stick Y", 3: "Right stick X", 4: "Right stick Y"}
+STICKS = {"left": (0, 1), "right": (3, 4)}
+SETTLE_SECONDS = 1.0
+REST_SECONDS = 2.0
+SAMPLE_INTERVAL = 0.005
+STATUS_INTERVAL = 0.05
+
+
+class Failed(Exception):
+    pass
+
+
+class Status:
+    def __init__(self, path):
+        self.path = path
+        self.last = 0.0
+        self.started = int(time.time())
+        self.sticks = None
+
+    def write(self, phase, message, left=None, sticks=None, detail=None, force=True):
+        now = time.monotonic()
+        if not self.path or (not force and now - self.last < STATUS_INTERVAL):
+            return
+        self.last = now
+        self.sticks = sticks or self.sticks
+        state = {"started": self.started, "phase": phase, "message": message}
+        if detail:
+            state["detail"] = detail
+        if left is not None:
+            state["left"] = round(max(left, 0.0), 1)
+        if self.sticks:
+            state["sticks"] = self.sticks
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, self.path)
+
+
+def find_event():
+    for path in sorted(glob.glob("/sys/class/input/event*")):
+        try:
+            with open(path + "/device/name") as f:
+                if f.read().strip() == NAME:
+                    return path
+        except OSError:
+            continue
+    raise Failed("The sticks were not found")
+
+
+def dt_u32s(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    return struct.unpack(">%dI" % (len(data) // 4), data)
+
+
+def device_tree_axes(sys_event):
+    """{code: (low, high, fuzz)} as the driver reports them: a reversed abs-range is reported in order, inverted."""
+    node = os.path.realpath(sys_event + "/device/device/of_node")
+    axes = {}
+    for axis in sorted(glob.glob(node + "/axis@*")):
+        code = dt_u32s(axis + "/linux,code")[0]
+        low, high = sorted(dt_u32s(axis + "/abs-range"))
+        fuzz = dt_u32s(axis + "/abs-fuzz")[0] if os.path.exists(axis + "/abs-fuzz") else 0
+        axes[code] = (low, high, fuzz)
+    if not axes:
+        raise Failed("The sticks' axes were not found")
+    return axes
+
+
+def read_values(fd, codes):
+    values = {}
+    for code in codes:
+        buf = bytearray(24)
+        fcntl.ioctl(fd, 0x80184540 + code, buf)  # EVIOCGABS(code)
+        values[code] = struct.unpack("6i", buf)[0]
+    return values
+
+
+def live(axes, values, samples):
+    """Each stick's position and the farthest points reached so far, -1..1 over the device tree range."""
+    def norm(code, value):
+        low, high, _ = axes[code]
+        return round((2 * value - low - high) / (high - low), 3)
+    out = {}
+    for stick, (x, y) in STICKS.items():
+        if x in axes and y in axes:
+            out[stick] = {
+                "at": [norm(x, values[x]), norm(y, values[y])],
+                "x": [norm(x, min(samples[x], default=values[x])), norm(x, max(samples[x], default=values[x]))],
+                "y": [norm(y, min(samples[y], default=values[y])), norm(y, max(samples[y], default=values[y]))],
+            }
+    return out
+
+
+def sample(fd, axes, seconds, status, phase, message):
+    codes = sorted(axes)
+    samples = {code: [] for code in codes}
+    start = time.monotonic()
+    while (elapsed := time.monotonic() - start) < seconds:
+        values = read_values(fd, codes)
+        for code, value in values.items():
+            samples[code].append(value)
+        status.write(phase, message, seconds - elapsed, live(axes, values, samples), force=False)
+        time.sleep(SAMPLE_INTERVAL)
+    return samples
+
+
+def calibrate(status, seconds):
+    sys_event = find_event()
+    axes = device_tree_axes(sys_event)
+    codes = sorted(axes)
+    fd = os.open("/dev/input/" + os.path.basename(sys_event), os.O_RDONLY)
+    try:
+        let_go = "Let go of both sticks"
+        print(let_go, flush=True)
+        sample(fd, axes, SETTLE_SECONDS, status, "rest", let_go)
+        rest_samples = sample(fd, axes, REST_SECONDS, status, "rest", let_go)
+        rest = {}
+        for code in codes:
+            low, high, fuzz = axes[code]
+            values = sorted(rest_samples[code])
+            rest[code] = values[len(values) // 2]
+            if values[-1] - values[0] > 2 * max(fuzz, 8) or abs(rest[code] - (low + high) / 2) > (high - low) / 4:
+                raise Failed(f"{AXIS_NAMES.get(code, code)} moved. Let go of both sticks at the start.")
+
+        roll_message = "Slowly roll both sticks around their edges"
+        print(roll_message, flush=True)
+        roll = sample(fd, axes, seconds, status, "roll", roll_message)
+    finally:
+        os.close(fd)
+
+    lines = []
+    for code in codes:
+        low, high, fuzz = axes[code]
+        # The input core holds back changes smaller than half the fuzz, so a full push can stop that short of the
+        # farthest value seen.
+        end_low, end_high = min(roll[code]) + fuzz // 2, max(roll[code]) - fuzz // 2
+        if min(rest[code] - end_low, end_high - rest[code]) < (high - low) / 4:
+            raise Failed(f"{AXIS_NAMES.get(code, code)} did not reach its edges. Roll both sticks all the way round.")
+        lines.append(f"{code} {end_low} {rest[code]} {end_high}")
+        print(f"{AXIS_NAMES.get(code, code)}: {end_low} {rest[code]} {end_high}")
+
+    status.write("saving", "Saving")
+    os.makedirs(os.path.dirname(CALIBRATION), exist_ok=True)
+    tmp = CALIBRATION + ".tmp"
+    with open(tmp, "w") as f:
+        f.write("# axis code, low end, rest, high end: written by duodeck-stick-calibrate\n")
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, CALIBRATION)
+    restart_inputplumber()
+
+
+def restart_inputplumber():
+    subprocess.run(["systemctl", "restart", "inputplumber.service"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--status", help="JSON progress file")
+    parser.add_argument("--seconds", type=float, default=10.0, help="time to roll the sticks")
+    parser.add_argument("--reset", action="store_true")
+    args = parser.parse_args()
+    status = Status(args.status)
+
+    if args.reset:
+        if os.path.exists(CALIBRATION):
+            os.remove(CALIBRATION)
+        restart_inputplumber()
+        print("stick calibration removed")
+        return
+
+    try:
+        calibrate(status, args.seconds)
+    except Failed as err:
+        status.write("failed", "Calibration failed", detail=str(err))
+        sys.exit(str(err))
+    except Exception:
+        status.write("failed", "Calibration failed", detail="See journalctl -u duodeck-stick-calibrate")
+        raise
+    status.write("done", "Sticks calibrated")
+    print("saved")
+
+
+if __name__ == "__main__":
+    main()

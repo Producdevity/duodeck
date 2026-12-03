@@ -1,0 +1,7 @@
+// The bottom screen's Calibrate sticks runs as the steam user.
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "steam" &&
+      action.lookup("verb") == "start" && action.lookup("unit") == "duodeck-stick-calibrate.service") {
+    return polkit.Result.YES;
+  }
+});

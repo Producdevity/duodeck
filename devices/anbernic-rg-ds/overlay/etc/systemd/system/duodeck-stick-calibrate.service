@@ -1,0 +1,6 @@
+[Unit]
+Description=Measure the sticks' rest and ends for InputPlumber
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/duodeck-stick-calibrate --status /run/duodeck-stick-calibrate.json

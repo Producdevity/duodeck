@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
 # Adapted from ROCKNIX's anbernic_rgds.yaml. Buttons map by position, not by the printed letter.
-# Stick directions pass through unchanged. Per ROCKNIX both Y axes need inverting for this wiring; upstream
-# InputPlumber cannot invert them here, so that belongs in the device tree (not yet checked by hand).
+# Stick directions pass through unchanged: the device tree reverses both Y axes, and duodeck-stick-calibrate sets
+# each unit's centre and reach.
 # InputPlumber's "North" and "West" follow Linux's BTN_X/BTN_Y numbering: its North is the Deck's X (left) and
 # its West is the Deck's Y (top). The RG DS sends BTN_NORTH from the top button and BTN_WEST from the left one.
 version: 2
