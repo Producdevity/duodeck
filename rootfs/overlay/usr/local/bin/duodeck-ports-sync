@@ -31,8 +31,6 @@ PM_EXE = "/usr/local/bin/duodeck-portmaster"
 EMU_EXE = "/usr/local/bin/duodeck-emu"
 OWNED = (PORT_EXE, PM_EXE, EMU_EXE)
 PORTS_COLLECTION, EMULATORS_COLLECTION = "PortMaster", "Emulators"
-RENAMED_COLLECTIONS = {"Nintendo GameCube (Experimental)": "Nintendo GameCube",
-                       "Nintendo Wii (Experimental)": "Nintendo Wii"}
 LIB = "/usr/lib/duodeck/python"
 STEAM = Path.home() / ".local/share/Steam"
 DATA = Path.home() / ".local/share/duodeck"
@@ -475,34 +473,6 @@ def create_cloud_collection(cfg, name, write):
     return cid
 
 
-def edit_cloud_collection(cfg, cid, write, name=None):
-    """Renames a collection in Steam's cloud storage copy, or with no name marks it deleted, and lists its key as
-    modified so Steam uploads the change."""
-    storage = cfg / "cloudstorage"
-    path, modified = storage / "cloud-storage-namespace-1.json", storage / "cloud-storage-namespace-1.modified.json"
-    entries = json.loads(path.read_text())
-    key = "user-collections." + cid
-    stamp = max([int(time.time())] + [e.get("timestamp", 0) for _, e in entries])
-    for i, (k, entry) in enumerate(entries):
-        if k != key:
-            continue
-        if name is None:
-            entries[i][1] = {"key": key, "timestamp": stamp, "is_deleted": True, "version": entry.get("version")}
-        else:
-            entry["value"] = json.dumps(dict(json.loads(entry["value"]), name=name), separators=(",", ":"),
-                                        ensure_ascii=False)
-            entry["timestamp"] = stamp
-        break
-    else:
-        return
-    try:
-        keys = json.loads(modified.read_text())
-    except FileNotFoundError:
-        keys = []
-    write(path, json.dumps(entries, separators=(",", ":"), ensure_ascii=False).encode())
-    write(modified, json.dumps(keys + ([key] if key not in keys else []), separators=(",", ":")).encode())
-
-
 def writer(cfg):
     done = set()
 
@@ -592,14 +562,6 @@ def main():
     if local is None or None in cids.values():
         print("duodeck-ports-sync: Steam has not synced its collections here yet, leaving the collections for later")
         cids = {}
-    stale = {}
-    for old, new in RENAMED_COLLECTIONS.items():
-        old_id = cloud_collection(cfg, old) if cids else None
-        if old_id:
-            stale[old_id] = new if cids.get(new) == "" else None
-            if stale[old_id]:
-                cids[new] = old_id
-            changes.append("%s collection %s" % ("rename" if stale[old_id] else "remove", old))
     for name, cid in cids.items():
         if cid == "":
             changes.append("create collection %s with %d shortcuts" % (name, len(keep[name])))
@@ -633,10 +595,6 @@ def main():
     if data != raw:
         write(path, data)
     changed = False
-    for old_id, new in stale.items():
-        edit_cloud_collection(cfg, old_id, write, new)
-        if not new and collections.pop(old_id, None) is not None:
-            changed = True
     for name, cid in cids.items():
         if cid == "":
             cid = create_cloud_collection(cfg, name, write)
@@ -695,17 +653,17 @@ def file_sha(path):
         return None
 
 
-def ours(path, name, record, legacy):
+def ours(path, name, record):
     """Whether the file is absent or still what this job wrote: Steam keeps custom artwork under the same names."""
     current = file_sha(path)
     if current is None:
         return True
     stored = record.get(name)
-    return legacy if stored is None else stored == current
+    return stored == current
 
 
-def write_owned(path, name, data, record, legacy):
-    if not ours(path, name, record, legacy):
+def write_owned(path, name, data, record):
+    if not ours(path, name, record):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     put_file(path, data)
@@ -713,8 +671,8 @@ def write_owned(path, name, data, record, legacy):
     return True
 
 
-def remove_owned(path, name, record, legacy):
-    if ours(path, name, record, legacy):
+def remove_owned(path, name, record):
+    if ours(path, name, record):
         path.unlink(missing_ok=True)
         record.pop(name, None)
 
@@ -753,7 +711,6 @@ def art_main():
     state = load_json(STATE)
     web = load_json(WEB_STATE)
     files = load_json(FILES_STATE)
-    legacy = set(state)
     grid = cfg / "grid"
     start = time.time()
     done = 0
@@ -776,18 +733,17 @@ def art_main():
             print("duodeck-ports-sync: no artwork for %s: %s" % (p["name"], e))
             continue
         record = files.setdefault(str(appid), {})
-        old = str(appid) in legacy
         grid.mkdir(parents=True, exist_ok=True)
         for kind, suffix in GRID_SUFFIX.items():
             target = grid / ("%d%s.png" % (appid, suffix))
             if kind in images:
-                write_owned(target, suffix or "wide", images[kind], record, old)
+                write_owned(target, suffix or "wide", images[kind], record)
             else:
-                remove_owned(target, suffix or "wide", record, old)
+                remove_owned(target, suffix or "wide", record)
         if "icon" in images:
-            write_owned(icon_path(appid), "icon", images["icon"], record, old)
+            write_owned(icon_path(appid), "icon", images["icon"], record)
         else:
-            remove_owned(icon_path(appid), "icon", record, old)
+            remove_owned(icon_path(appid), "icon", record)
         state[str(appid)] = p["fingerprint"]
         web.pop(str(appid), None)
         rewritten.add(appid)
@@ -813,12 +769,11 @@ def art_main():
                 continue
             images = scrape[0].images(found)
             record = files.setdefault(str(appid), {})
-            old = str(appid) in legacy
             for kind, suffix in GRID_SUFFIX.items():
                 if kind in images:
-                    write_owned(grid / ("%d%s.png" % (appid, suffix)), suffix or "wide", images[kind], record, old)
+                    write_owned(grid / ("%d%s.png" % (appid, suffix)), suffix or "wide", images[kind], record)
             if "icon" in images:
-                write_owned(icon_path(appid), "icon", images["icon"], record, old)
+                write_owned(icon_path(appid), "icon", images["icon"], record)
             web[str(appid)] = web_key
             save()
         except Exception as e:  # noqa: BLE001
