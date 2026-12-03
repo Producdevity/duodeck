@@ -232,7 +232,6 @@ def select_lock():
 def selection():
     data = read_json(os.path.join(ROOT, "selection.json"), {}) or {}
     data.setdefault("global", {})
-    data.setdefault("games", {})
     return data
 
 
@@ -782,7 +781,7 @@ def selections_using(kind, version):
     users = []
     if sel["global"].get(kind) == version:
         users.append("global")
-    for app, kinds in list(sel["games"].items()) + list(user_game_components().items()):
+    for app, kinds in user_game_components().items():
         if kinds.get(kind) == version and app not in users:
             users.append(app)
     return users
@@ -800,7 +799,6 @@ def remove(kind, version, force=False):
             raise Failure("in_use", "selected for %s; --force puts those back to the default" % ", ".join(users),
                           users=users)
         if users:
-            _migrate_selection_unlocked()
             sel = selection()
             for u in users:
                 if u == "global":
@@ -1641,42 +1639,17 @@ FEX_VARS = {"FEX_TSOENABLED": "tso", "FEX_X87REDUCEDPRECISION": "x87_reduced_pre
 
 
 def game_components(appid):
-    out = dict(selection()["games"].get(str(appid), {})) if appid else {}
-    if appid and str(appid).isdigit():
-        try:
-            loaded = profiles().load(appid)
-        except Exception:  # noqa: BLE001 - a broken profile must not stop a game
-            return out
-        if loaded["profile"]:
-            out.update({k: v for k, v in (loaded["profile"].get("components") or {}).items()})
-    return out
-
-
-def _migrate_selection_unlocked():
-    P = profiles()
-    sel = selection()
-    if not sel["games"]:
-        return 0
-    for appid, kinds in sel["games"].items():
-        user = P.user_layer(appid)
-        comps = dict(kinds)
-        comps.update(user.get("components") or {})
-        user["components"] = comps
-        P.save_user(appid, user)
-    count = len(sel["games"])
-    sel["games"] = {}
-    write_json(os.path.join(ROOT, "selection.json"), sel)
-    return count
-
-
-def migrate_selection():
-    with select_lock():
-        return _migrate_selection_unlocked()
+    if not (appid and str(appid).isdigit()):
+        return {}
+    try:
+        loaded = profiles().load(appid)
+    except Exception:  # noqa: BLE001 - a broken profile must not stop a game
+        return {}
+    return dict((loaded["profile"] or {}).get("components") or {})
 
 
 def _set_game_component_unlocked(appid, kind, version):
     P = profiles()
-    _migrate_selection_unlocked()
     user = P.user_layer(appid)
     comps = user.setdefault("components", {})
     if version in ("default", ""):
@@ -1874,7 +1847,6 @@ def profile_edit(appid):
 
 def profile_check():
     P = profiles()
-    moved = migrate_selection()
     problems, items = 0, []
     for appid in P.profiled_appids():
         item = profile_summary(appid)
@@ -1889,7 +1861,7 @@ def profile_check():
         problems += 1 if bad else 0
         items.append(item)
     rendered = P.render_all()
-    return {"profiles": items, "problems": problems, "rendered": rendered, "selection_moved": moved}
+    return {"profiles": items, "problems": problems, "rendered": rendered}
 
 
 # Launch options -> profile keys
@@ -2498,7 +2470,6 @@ def run(argv, progress=None):
         except profiles().ProfileError as e:
             raise Failure(e.code, e.message)
     elif cmd == "tools":
-        migrate_selection()
         with Lock():
             changed = write_tools()
             gc_farms()
