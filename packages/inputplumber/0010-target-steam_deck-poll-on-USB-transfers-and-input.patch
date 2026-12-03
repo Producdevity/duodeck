@@ -1,0 +1,140 @@
+Subject: [PATCH] target/steam_deck: poll on USB transfers and input instead of
+ every 4 ms
+
+The Deck target waits on the virtual USB socket and on input. A state change answers the held controller
+transfer at once, and an unchanged state is reported once a second instead of every 16 ms. The frame counter
+counts reports. Queued chord events still use the 4 ms poll rate. Needs virtual-usb's as_raw_fd().
+---
+ src/input/target/steam_deck.rs | 66 ++++++++++++++++------------------
+ 1 file changed, 30 insertions(+), 36 deletions(-)
+
+diff --git a/src/input/target/steam_deck.rs b/src/input/target/steam_deck.rs
+index cc5da13..661658d 100644
+--- a/src/input/target/steam_deck.rs
++++ b/src/input/target/steam_deck.rs
+@@ -52,7 +52,7 @@ use crate::{
+     },
+ };
+ 
+-use super::{InputError, OutputError, TargetInputDevice, TargetOutputDevice};
++use super::{InputError, OutputError, PollWait, TargetInputDevice, TargetOutputDevice};
+ 
+ /// Configuration of the target SteamDeck device.
+ #[derive(Debug, Clone)]
+@@ -78,10 +78,8 @@ const MIN_CHORD_TIME: Duration = Duration::from_millis(80);
+ 
+ // Interrupt IN endpoint of the controller interface.
+ const GAMEPAD_EP: u8 = 3;
+-// While the state does not change, the controller report is sent this often. A change is sent at the next poll.
+-const IDLE_REPORT_INTERVAL: Duration = Duration::from_millis(16);
+-// Upper bound on queued USB transfers handled per poll.
+-const MAX_XFERS_PER_POLL: usize = 16;
++// An unchanged state is still reported this often, as a real Deck never stops reporting. A change is sent at once.
++const IDLE_REPORT_INTERVAL: Duration = Duration::from_secs(1);
+ 
+ pub struct SteamDeckDevice {
+     board_serial: String,
+@@ -238,7 +236,7 @@ impl SteamDeckDevice {
+     }
+ 
+     /// Handle any non-standard IN transfers (device -> host) for the gamepad iface
+-    fn handle_xfer_in(&self, xfer: Xfer) -> Option<Reply> {
++    fn handle_xfer_in(&mut self, xfer: Xfer) -> Option<Reply> {
+         // IN transfers do not have a setup request.
+         let endpoint = xfer.ep;
+ 
+@@ -406,7 +404,10 @@ impl SteamDeckDevice {
+     }
+ 
+     // Handle IN transfers (device -> host) for the gamepad interface
+-    fn handle_xfer_in_gamepad(&self, xfer: Xfer) -> Reply {
++    fn handle_xfer_in_gamepad(&mut self, xfer: Xfer) -> Reply {
++        let frame = self.state.frame.to_primitive();
++        self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
++
+         // Pack the state
+         let report_data = match self.state.pack() {
+             Ok(data) => data,
+@@ -998,31 +999,12 @@ impl TargetInputDevice for SteamDeckDevice {
+         Some(ready)
+     }
+ 
+-    /// Stop the virtual USB read/write threads
++    /// Detach the virtual USB device
+     fn stop(&mut self) -> Result<(), InputError> {
+         log::trace!("Stopping virtual Deck controller");
+-        let xfer = {
+-            let Some(device) = self.device.as_mut() else {
+-                return Ok(());
+-            };
++        if let Some(device) = self.device.as_mut() {
+             device.stop();
+-            device.blocking_read()?
+-        };
+-
+-        // Handle any non-standard transfers
+-        if let Some(xfer) = xfer {
+-            let reply = self.handle_xfer(xfer);
+-
+-            let Some(device) = self.device.as_mut() else {
+-                return Ok(());
+-            };
+-            // Write to the device if a reply is necessary
+-            if let Some(reply) = reply {
+-                device.write(reply)?;
+-            }
+         }
+-
+-        log::trace!("Finished stopping");
+         Ok(())
+     }
+ 
+@@ -1057,10 +1039,6 @@ impl TargetOutputDevice for SteamDeckDevice {
+             self.config_rx = None;
+         }
+ 
+-        // Increment the frame
+-        let frame = self.state.frame.to_primitive();
+-        self.state.frame = Integer::from_primitive(frame.wrapping_add(1));
+-
+         // Take every transfer the host has queued, without blocking. IN transfers on the mouse and keyboard
+         // endpoints never carry data, so they are left unanswered, as a real device NAKs them; answering them
+         // with empty data made the host resubmit at once, and each poll handled only one transfer, so most of
+@@ -1072,10 +1050,8 @@ impl TargetOutputDevice for SteamDeckDevice {
+             let Some(device) = self.device.as_mut() else {
+                 return Ok(vec![]);
+             };
+-            for _ in 0..MAX_XFERS_PER_POLL {
+-                if let Some(xfer) = device.read()? {
+-                    xfers.push(xfer);
+-                }
++            while let Some(xfer) = device.read()? {
++                xfers.push(xfer);
+             }
+             device.take_unlinked()
+         };
+@@ -1132,6 +1108,24 @@ impl TargetOutputDevice for SteamDeckDevice {
+         Ok(vec![])
+     }
+ 
++    /// Once the device exists, poll only when there is input, a USB transfer, or a held report to renew.
++    /// Queued chord events still need the poll rate.
++    fn poll_wait(&self) -> PollWait {
++        let Some(device) = self.device.as_ref() else {
++            return PollWait::Interval;
++        };
++        if !self.queued_events.is_empty() {
++            return PollWait::Interval;
++        }
++        PollWait::Events {
++            fd: device.as_raw_fd(),
++            deadline: self
++                .pending_report
++                .as_ref()
++                .map(|_| self.last_report + IDLE_REPORT_INTERVAL),
++        }
++    }
++
+     /// Returns the possible output events this device is capable of emitting
+     fn get_output_capabilities(&self) -> Result<Vec<OutputCapability>, OutputError> {
+         Ok(vec![

@@ -1,0 +1,205 @@
+Subject: [PATCH] target: let a target device wait for events instead of
+ polling at its poll rate
+
+Every target driver woke up at its poll rate (4 ms for the Deck, 8 ms for DBus) whether or not anything had
+happened. A target device can now return PollWait::Events from poll_wait(): the driver then polls it when a
+command arrives, when its file descriptor becomes readable, or at a deadline. The DBus target has nothing to
+poll and only wakes up for commands. Ticks missed while waiting are not made up in a burst.
+---
+ src/input/target/dbus.rs |  12 ++++-
+ src/input/target/mod.rs  | 113 +++++++++++++++++++++++++++++++++++----
+ 2 files changed, 113 insertions(+), 12 deletions(-)
+
+diff --git a/src/input/target/dbus.rs b/src/input/target/dbus.rs
+index 7ce4729..2e1320b 100644
+--- a/src/input/target/dbus.rs
++++ b/src/input/target/dbus.rs
+@@ -23,8 +23,8 @@ use crate::{
+ };
+ 
+ use super::{
+-    client::TargetDeviceClient, InputError, OutputError, TargetDeviceTypeId, TargetInputDevice,
+-    TargetOutputDevice,
++    client::TargetDeviceClient, InputError, OutputError, PollWait, TargetDeviceTypeId,
++    TargetInputDevice, TargetOutputDevice,
+ };
+ 
+ /// The threshold for axis inputs to be considered "pressed"
+@@ -461,6 +461,14 @@ impl TargetInputDevice for DBusDevice {
+ }
+ 
+ impl TargetOutputDevice for DBusDevice {
++    /// Nothing to poll: input arrives as commands
++    fn poll_wait(&self) -> PollWait {
++        PollWait::Events {
++            fd: None,
++            deadline: None,
++        }
++    }
++
+     fn on_output_capabilities_changed(
+         &mut self,
+         capabilities: HashSet<OutputCapability>,
+diff --git a/src/input/target/mod.rs b/src/input/target/mod.rs
+index 5f04c15..e32326f 100644
+--- a/src/input/target/mod.rs
++++ b/src/input/target/mod.rs
+@@ -19,8 +19,9 @@ use std::{
+     env,
+     error::Error,
+     io,
++    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+     sync::{Arc, Mutex, MutexGuard},
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ use debug::DebugDevice;
+@@ -28,8 +29,10 @@ use horipad_steam::HoripadSteamDevice;
+ use steam_deck_uhid::SteamDeckUhidDevice;
+ use thiserror::Error;
+ use tokio::{
++    io::{unix::AsyncFd, Interest},
+     sync::mpsc::{self, error::TryRecvError},
+     task::JoinHandle,
++    time::MissedTickBehavior,
+ };
+ use unified_gamepad::UnifiedGamepadDevice;
+ 
+@@ -420,6 +423,11 @@ pub trait TargetOutputDevice {
+         Ok(vec![])
+     }
+ 
++    /// Returns how the target driver waits before it polls the device again
++    fn poll_wait(&self) -> PollWait {
++        PollWait::Interval
++    }
++
+     /// Called when the output capabilities of the source device(s) change.
+     fn on_output_capabilities_changed(
+         &mut self,
+@@ -429,6 +437,59 @@ pub trait TargetOutputDevice {
+     }
+ }
+ 
++/// How the [TargetDriver] waits between polls of a target device
++pub enum PollWait {
++    /// Poll at the driver's poll rate
++    Interval,
++    /// Poll when a command arrives, when `fd` is readable, and at `deadline`. poll() must then
++    /// read `fd` until it would block.
++    Events {
++        fd: Option<RawFd>,
++        deadline: Option<Instant>,
++    },
++}
++
++/// A duplicate of a target device's file descriptor, registered with the runtime
++struct WatchedFd {
++    source: RawFd,
++    fd: OwnedFd,
++}
++
++impl AsRawFd for WatchedFd {
++    fn as_raw_fd(&self) -> RawFd {
++        self.fd.as_raw_fd()
++    }
++}
++
++impl WatchedFd {
++    fn register(source: RawFd) -> io::Result<AsyncFd<Self>> {
++        let fd = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, 0) };
++        if fd < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
++        AsyncFd::with_interest(Self { source, fd }, Interest::READABLE)
++    }
++}
++
++async fn readable(fd: &Option<AsyncFd<WatchedFd>>) {
++    match fd {
++        Some(fd) => {
++            if let Ok(mut guard) = fd.readable().await {
++                guard.clear_ready();
++            }
++        }
++        None => std::future::pending().await,
++    }
++}
++
++async fn until(deadline: Option<Instant>) {
++    match deadline {
++        Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
++        None => std::future::pending().await,
++    }
++}
++
+ /// Options for running a target device
+ #[derive(Debug)]
+ pub struct TargetDriverOptions {
+@@ -524,6 +585,8 @@ impl<T: TargetInputDevice + TargetOutputDevice + Send + 'static> TargetDriver<T>
+ 
+                 log::debug!("Target device running: {}", self.dbus.path());
+                 let mut interval = tokio::time::interval(self.options.poll_rate);
++                interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
++                let mut watched: Option<AsyncFd<WatchedFd>> = None;
+                 loop {
+                     // Find any scheduled events that are ready to be sent
+                     let mut ready_events = vec![];
+@@ -592,16 +655,46 @@ impl<T: TargetInputDevice + TargetOutputDevice + Send + 'static> TargetDriver<T>
+                         }
+                     }
+ 
+-                    // Sleep for the configured duration or until a command is sent
+-                    tokio::select! {
+-                        _ = interval.tick() => (),
+-                        Some(cmd) = rx.recv() => {
+-                            let mut implementation = self.implementation.lock().unwrap();
+-                            let result = Self::process_command(&self.type_id, &mut composite_device, &metrics_tx, &mut implementation, cmd);
+-                            if let Err(e) = result {
+-                                log::debug!("Error processing received command: {e}");
+-                                break;
++                    let wait = if self.scheduled_events.is_empty() {
++                        self.implementation.lock().unwrap().poll_wait()
++                    } else {
++                        PollWait::Interval
++                    };
++                    // A closed channel ends the loop at the next receive_commands().
++                    let cmd = match wait {
++                        PollWait::Interval => tokio::select! {
++                            _ = interval.tick() => None,
++                            cmd = rx.recv() => cmd,
++                        },
++                        PollWait::Events { fd, deadline } => {
++                            if watched.as_ref().map(|w| w.get_ref().source) != fd {
++                                watched = fd.and_then(|fd| {
++                                    WatchedFd::register(fd)
++                                        .inspect_err(|e| {
++                                            log::error!("Failed to watch target device: {e}")
++                                        })
++                                        .ok()
++                                });
+                             }
++                            tokio::select! {
++                                cmd = rx.recv() => cmd,
++                                _ = readable(&watched) => None,
++                                _ = until(deadline) => None,
++                            }
++                        }
++                    };
++                    if let Some(cmd) = cmd {
++                        let mut implementation = self.implementation.lock().unwrap();
++                        let result = Self::process_command(
++                            &self.type_id,
++                            &mut composite_device,
++                            &metrics_tx,
++                            &mut implementation,
++                            cmd,
++                        );
++                        if let Err(e) = result {
++                            log::debug!("Error processing received command: {e}");
++                            break;
+                         }
+                     }
+                 }

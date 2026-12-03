@@ -1,0 +1,574 @@
+Subject: [PATCH] Read and write the vhci-hcd socket on the caller's thread
+
+Each USB/IP command went through a reader thread and a channel, and each reply through a channel and a
+writer thread, so every transfer woke three threads. The socket is now non-blocking: read() parses commands
+from it directly and returns None when there are none, as_raw_fd() lets the caller wait on it, and a reply is
+sent in one write. blocking_read() is gone.
+---
+ Cargo.toml                  |   1 -
+ examples/steam_deck/main.rs |   2 +-
+ src/virtual_usb.rs          | 435 ++++++++----------------------------
+ 3 files changed, 99 insertions(+), 339 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 26fd6be..b9f08fd 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -10,7 +10,6 @@ libudev = "0.3.0"
+ log = { version = "0.4.22", optional = true }
+ packed_struct = "0.10.1"
+ simple_logger = "5.0.0"
+-socketpair = "0.19.4"
+ 
+ [features]
+ log = ["dep:log"]
+diff --git a/examples/steam_deck/main.rs b/examples/steam_deck/main.rs
+index d32ef25..6675460 100644
+--- a/examples/steam_deck/main.rs
++++ b/examples/steam_deck/main.rs
+@@ -426,7 +426,7 @@ fn main() {
+         }
+ 
+         // Read from the device
+-        let xfer = match virtual_device.blocking_read() {
++        let xfer = match virtual_device.read() {
+             Ok(xfer) => xfer,
+             Err(e) => {
+                 log::error!("Error reading from device: {e:?}");
+diff --git a/src/virtual_usb.rs b/src/virtual_usb.rs
+index 1e35fc3..a03d226 100644
+--- a/src/virtual_usb.rs
++++ b/src/virtual_usb.rs
+@@ -1,16 +1,16 @@
+ use std::{
+     error::Error,
+-    io::{Read, Write},
+-    os::fd::AsFd,
+-    sync::mpsc::{channel, Receiver, Sender, TryRecvError},
+-    thread,
++    io::{ErrorKind, Read, Write},
++    os::{
++        fd::{AsFd, AsRawFd, RawFd},
++        unix::net::UnixStream,
++    },
+ };
+ 
+ use packed_struct::{
+     types::{Integer, IntegerAsBytes, SizedInteger},
+     PackedStruct, PackedStructSlice, PrimitiveEnum,
+ };
+-use socketpair::{socketpair_stream, SocketpairStream};
+ 
+ use crate::{
+     usb::{
+@@ -132,12 +132,10 @@ pub struct VirtualUSBDevice {
+     pub port: Option<u8>,
+     /// The currently active configuration descriptor
+     current_config: Option<Configuration>,
+-    /// Sender for writing replies to the USBIP unix socket
+-    replies: Option<Sender<Reply>>,
+-    /// Receiver for reading commands from the USBIP unix socket
+-    commands: Option<Receiver<Command>>,
+-    /// Sender for sending stop signal to reader thread
+-    stop_sender: Option<Sender<Sender<()>>>,
++    /// Our end of the USBIP socket, non-blocking
++    socket: Option<UnixStream>,
++    /// Bytes read from the socket that do not yet form a whole command
++    rx_buf: Vec<u8>,
+     /// Sequence numbers of transfers the host has unlinked (cancelled)
+     unlinked: Vec<u32>,
+ }
+@@ -149,9 +147,8 @@ impl VirtualUSBDevice {
+             info,
+             port: None,
+             current_config: None,
+-            replies: None,
+-            commands: None,
+-            stop_sender: None,
++            socket: None,
++            rx_buf: Vec::new(),
+             unlinked: Vec::new(),
+         }
+     }
+@@ -163,7 +160,7 @@ impl VirtualUSBDevice {
+ 
+         // Create a unix socket pair. One side is used by the vhci-hcd kernel
+         // module, and the other is used by the VirtualUSBDevice.
+-        let (socket, vhci_hcd_socket) = socketpair_stream()?;
++        let (socket, vhci_hcd_socket) = UnixStream::pair()?;
+         let fd = vhci_hcd_socket.as_fd();
+ 
+         // Open the vhci-hcd driver
+@@ -180,108 +177,78 @@ impl VirtualUSBDevice {
+             return Err(format!("Failed to attach device: {e:?}").into());
+         }
+ 
+-        // Create a set of channels for communicating with the read/write threads
+-        let (writer_tx, writer_rx) = channel();
+-        self.replies = Some(writer_tx);
+-        let (reader_tx, reader_rx) = channel();
+-        self.commands = Some(reader_rx);
+-        let (stop_tx, stop_rx) = channel();
+-        self.stop_sender = Some(stop_tx);
+-
+-        // Spawn read and write threads
+-        let read_socket = socket.try_clone()?;
+-        thread::spawn(move || {
+-            #[cfg(feature = "log")]
+-            log::debug!("Spawning read handler");
+-            let mut handler = ReadHandler::new(read_socket, reader_tx, stop_rx);
+-            handler.run();
+-        });
+-        let write_socket = socket.try_clone()?;
+-        thread::spawn(move || {
+-            #[cfg(feature = "log")]
+-            log::debug!("Spawning write handler");
+-            let mut handler = WriteHandler::new(write_socket, writer_rx);
+-            handler.run();
+-        });
++        socket.set_nonblocking(true)?;
++        self.socket = Some(socket);
++        self.rx_buf.clear();
+ 
+         Ok(())
+     }
+ 
+-    /// Tear down the virtual USB device
++    /// Tear down the virtual USB device. vhci-hcd detaches it when the socket closes.
+     pub fn stop(&mut self) {
+-        // Send a stop signal and wait for the read thread to stop
+-        if let Some(stop_tx) = self.stop_sender.take() {
+-            let (tx, rx) = channel();
+-            if let Err(e) = stop_tx.send(tx) {
+-                #[cfg(feature = "log")]
+-                log::debug!("Failed to send stop signal: {e:?}");
+-            } else {
+-                thread::spawn(move || {
+-                    #[cfg(feature = "log")]
+-                    log::debug!("Waiting for read thread to stop");
+-                    if let Err(e) = rx.recv() {
+-                        #[cfg(feature = "log")]
+-                        log::debug!("Failed to get response from read thread");
+-                    }
+-                });
+-            }
+-        }
++        self.socket = None;
++    }
+ 
+-        // Drop the channels to force the read/write threads to stop
+-        //self.replies = None;
+-        //self.commands = None;
++    /// Returns the socket's file descriptor, which is readable when read() has work, once the
++    /// device is started.
++    pub fn as_raw_fd(&self) -> Option<RawFd> {
++        self.socket.as_ref().map(|s| s.as_raw_fd())
+     }
+ 
+-    /// To handle USB transfers, call read(). Before read() returns,
+-    /// VirtualUSBDevice will automatically handle standard USB requests
+-    /// (such as GET_STATUS, GET_DESCRIPTOR, SET_CONFIGURATION requests, and all
+-    /// IN transfers), and will only return from read() when there's an OUT
+-    /// transfer that it can't handle itself. The returned Xfer object
+-    /// represents the USB OUT transfer to be performed, and contains these
+-    /// fields:
+-    ///
+-    ///  - ep: the transfer's endpoint
+-    ///  - setupReq: if ep==0, the Setup packet
+-    ///  - data: the payload data
+-    ///  - len: the length of data
++    /// To handle USB transfers, call read() until it returns None. It reads
++    /// the commands the host has sent without blocking and handles standard
++    /// USB requests (such as GET_STATUS, GET_DESCRIPTOR, SET_CONFIGURATION) and
++    /// unlinks itself. It returns the first transfer that it can't handle
++    /// itself: an OUT transfer, which is already acknowledged, or an IN
++    /// transfer to answer with write(). None means that the socket has no
++    /// more data.
+     pub fn read(&mut self) -> Result<Option<Xfer>, Box<dyn Error>> {
+-        let Some(commands) = self.commands.as_ref() else {
+-            return Err("Device is not started".to_string().into());
+-        };
+-
+-        // Check for any command messages from the read thread.
+-        match commands.try_recv() {
+-            Ok(cmd) => self.handle_command(&cmd),
+-            Err(err) => match err {
+-                TryRecvError::Empty => Ok(None),
+-                TryRecvError::Disconnected => Err("Read thread stopped".to_string().into()),
+-            },
++        loop {
++            while let Some(cmd) = self.take_command()? {
++                if let Some(xfer) = self.handle_command(&cmd)? {
++                    return Ok(Some(xfer));
++                }
++            }
++            let Some(socket) = self.socket.as_mut() else {
++                return Err("Device is not started".to_string().into());
++            };
++            let mut buf = [0; 4096];
++            match socket.read(&mut buf) {
++                Ok(0) => return Err("VHCI-HCD socket closed".to_string().into()),
++                Ok(n) => self.rx_buf.extend_from_slice(&buf[..n]),
++                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
++                Err(e) if e.kind() == ErrorKind::Interrupted => (),
++                Err(e) => return Err(format!("Failed to read from VHCI-HCD socket: {e:?}").into()),
++            }
+         }
+     }
+ 
+-    /// Read from the virtual USB device in a blocking way.
+-    /// To handle USB transfers, call read(). Before read() returns,
+-    /// VirtualUSBDevice will automatically handle standard USB requests
+-    /// (such as GET_STATUS, GET_DESCRIPTOR, SET_CONFIGURATION requests, and all
+-    /// IN transfers), and will only return from read() when there's an OUT
+-    /// transfer that it can't handle itself. The returned Xfer object
+-    /// represents the USB OUT transfer to be performed, and contains these
+-    /// fields:
+-    ///
+-    ///  - ep: the transfer's endpoint
+-    ///  - setupReq: if ep==0, the Setup packet
+-    ///  - data: the payload data
+-    ///  - len: the length of data
+-    pub fn blocking_read(&mut self) -> Result<Option<Xfer>, Box<dyn Error>> {
+-        let Some(commands) = self.commands.as_ref() else {
+-            return Err("Device is not started".to_string().into());
++    /// Removes the first whole command from the read buffer
++    fn take_command(&mut self) -> Result<Option<Command>, Box<dyn Error>> {
++        if self.rx_buf.len() < USBIP_CMD_SIZE {
++            return Ok(None);
++        }
++        let buf = &self.rx_buf[..USBIP_CMD_SIZE];
++        let init = USBIPHeaderInit::unpack(buf.try_into()?)?;
++        let header = match init.base.command.to_primitive() {
++            USBIP_CMD_SUBMIT => USBIPCommandHeader::CmdSubmit(USBIPHeaderCmdSubmit::unpack(buf.try_into()?)?),
++            USBIP_CMD_UNLINK => USBIPCommandHeader::CmdUnlink(USBIPHeaderCmdUnlink::unpack(buf.try_into()?)?),
++            cmd_num => return Err(format!("Unknown USBIP command: {cmd_num}").into()),
+         };
+-
+-        // Check for any command messages from the read thread.
+-        match commands.recv() {
+-            Ok(cmd) => self.handle_command(&cmd),
+-            Err(_) => Err("read thread stopped".to_string().into()),
++        // Only OUT submits carry a payload
++        let payload_length = match header {
++            USBIPCommandHeader::CmdSubmit(submit) if submit.base.direction == UsbIpDirection::Out => {
++                submit.transfer_buffer_length.to_primitive() as usize
++            }
++            _ => 0,
++        };
++        if self.rx_buf.len() < USBIP_CMD_SIZE + payload_length {
++            return Ok(None);
+         }
++        let payload = self.rx_buf[USBIP_CMD_SIZE..USBIP_CMD_SIZE + payload_length].to_vec();
++        self.rx_buf.drain(..USBIP_CMD_SIZE + payload_length);
++
++        Ok(Some(Command { header, payload }))
+     }
+ 
+     /// Returns the sequence numbers of the transfers the host has unlinked
+@@ -295,11 +262,32 @@ impl VirtualUSBDevice {
+ 
+     /// To write data to an IN endpoint, call write() with the endpoint, data,
+     /// and length.
+-    pub fn write(&self, reply: Reply) -> Result<(), Box<dyn Error>> {
+-        let Some(replies) = self.replies.as_ref() else {
++    pub fn write(&mut self, reply: Reply) -> Result<(), Box<dyn Error>> {
++        let Some(socket) = self.socket.as_mut() else {
+             return Err("Device is not started".to_string().into());
+         };
+-        replies.send(reply)?;
++        let mut msg = match reply.header {
++            USBIPReplyHeader::RetSubmit(submit) => submit.pack()?.to_vec(),
++            USBIPReplyHeader::RetUnlink(unlink) => unlink.pack()?.to_vec(),
++        };
++        msg.extend_from_slice(&reply.payload);
++
++        let mut sent = 0;
++        while sent < msg.len() {
++            match socket.write(&msg[sent..]) {
++                Ok(n) => sent += n,
++                Err(e) if e.kind() == ErrorKind::Interrupted => (),
++                Err(e) if e.kind() == ErrorKind::WouldBlock => {
++                    // The kernel has not taken earlier replies yet; rare enough to block for
++                    socket.set_nonblocking(false)?;
++                    let result = socket.write_all(&msg[sent..]);
++                    socket.set_nonblocking(true)?;
++                    result.map_err(|e| format!("Failed to write reply: {e:?}"))?;
++                    sent = msg.len();
++                }
++                Err(e) => return Err(format!("Failed to write reply: {e:?}").into()),
++            }
++        }
+ 
+         Ok(())
+     }
+@@ -352,7 +340,7 @@ impl VirtualUSBDevice {
+ 
+     /// Handle command submit to any other USB endpoint.
+     #[allow(non_snake_case)]
+-    fn handle_command_submit_epX(&self, cmd: &Command) -> Result<Option<Xfer>, Box<dyn Error>> {
++    fn handle_command_submit_epX(&mut self, cmd: &Command) -> Result<Option<Xfer>, Box<dyn Error>> {
+         #[cfg(feature = "log")]
+         log::debug!("handle submit epX");
+         let USBIPCommandHeader::CmdSubmit(header) = cmd.header else {
+@@ -368,7 +356,7 @@ impl VirtualUSBDevice {
+ 
+     /// Handle command submit OUT to any other USB endpoint.
+     #[allow(non_snake_case)]
+-    fn handle_command_submit_epX_out(&self, cmd: &Command) -> Result<Option<Xfer>, Box<dyn Error>> {
++    fn handle_command_submit_epX_out(&mut self, cmd: &Command) -> Result<Option<Xfer>, Box<dyn Error>> {
+         #[cfg(feature = "log")]
+         log::debug!("handle submit epX OUT");
+         let USBIPCommandHeader::CmdSubmit(header) = cmd.header else {
+@@ -710,12 +698,7 @@ impl VirtualUSBDevice {
+     }
+ 
+     /// Reply to the given command and write it to the USBIP unix socket.
+-    fn reply(&self, cmd: &Command, data: &[u8], status: i32) -> Result<(), Box<dyn Error>> {
+-        // Get the write channel to send replies
+-        let Some(replies) = self.replies.as_ref() else {
+-            return Err("Write thread is not running to send replies".into());
+-        };
+-
++    fn reply(&mut self, cmd: &Command, data: &[u8], status: i32) -> Result<(), Box<dyn Error>> {
+         // Get the base header from the command
+         let header = match cmd.header {
+             USBIPCommandHeader::CmdSubmit(submit) => submit.base,
+@@ -791,10 +774,7 @@ impl VirtualUSBDevice {
+             _ => return Err("Unknown command to reply to".into()),
+         };
+ 
+-        // Send the reply to the write thread
+-        replies.send(reply)?;
+-
+-        Ok(())
++        self.write(reply)
+     }
+ 
+     /// Returns the USB speed from the given bcdUSB value in the device
+@@ -812,225 +792,6 @@ impl VirtualUSBDevice {
+     }
+ }
+ 
+-/// [WriteHandler] waits for write commands from the [VirtualUSBDevice] and
+-/// writes the data to the usbip socket.
+-struct WriteHandler {
+-    socket: SocketpairStream,
+-    virt_device: Receiver<Reply>,
+-}
+-
+-impl WriteHandler {
+-    fn new(socket: SocketpairStream, device: Receiver<Reply>) -> Self {
+-        Self {
+-            socket,
+-            virt_device: device,
+-        }
+-    }
+-
+-    /// Run the write handler
+-    fn run(&mut self) {
+-        loop {
+-            // Wait for writes from the virtual USB device.
+-            let reply = match self.virt_device.recv() {
+-                Ok(msg) => msg,
+-                Err(_) => {
+-                    #[cfg(feature = "log")]
+-                    log::debug!("Channel closed. Stopping write handler.");
+-                    break;
+-                }
+-            };
+-
+-            // Write the reply to the unix socket
+-            if let Err(e) = self.write(reply) {
+-                #[cfg(feature = "log")]
+-                log::debug!("Error writing reply: {e:?}");
+-                break;
+-            }
+-        }
+-    }
+-
+-    /// Write the given reply to the unix socket
+-    fn write(&mut self, reply: Reply) -> Result<(), Box<dyn Error>> {
+-        #[cfg(feature = "log")]
+-        log::debug!("Got reply to write");
+-        // Write the message header to the socket
+-        let result = match reply.header {
+-            USBIPReplyHeader::RetSubmit(submit) => {
+-                #[cfg(feature = "log")]
+-                log::debug!("Write: {submit}");
+-                self.socket.write(&submit.pack()?)
+-            }
+-            USBIPReplyHeader::RetUnlink(unlink) => {
+-                #[cfg(feature = "log")]
+-                log::debug!("Write: {unlink}");
+-                self.socket.write(&unlink.pack()?)
+-            }
+-        };
+-        if let Err(e) = result {
+-            return Err(format!("Failed to write message header: {e:?}").into());
+-        }
+-        if reply.payload.is_empty() {
+-            return Ok(());
+-        }
+-
+-        // Write the message payload to the socket if one exists
+-        #[cfg(feature = "log")]
+-        log::debug!("Writing payload with size: {}", reply.payload.len());
+-        #[cfg(feature = "log")]
+-        log::debug!("Payload: {:x?}", reply.payload.as_slice());
+-        match self.socket.write(reply.payload.as_slice()) {
+-            Ok(bytes_written) => {
+-                #[cfg(feature = "log")]
+-                log::debug!("Wrote {bytes_written} bytes")
+-            }
+-            Err(e) => {
+-                return Err(format!("Failed to write message payload: {e:?}").into());
+-            }
+-        }
+-
+-        Ok(())
+-    }
+-}
+-
+-/// [ReadHandler] handles reading data from the usbip socket and sending it
+-/// to the [VirtualUSBDevice].
+-struct ReadHandler {
+-    socket: SocketpairStream,
+-    virt_device: Sender<Command>,
+-    stop_rx: Receiver<Sender<()>>,
+-}
+-
+-impl ReadHandler {
+-    fn new(
+-        socket: SocketpairStream,
+-        device: Sender<Command>,
+-        stop_rx: Receiver<Sender<()>>,
+-    ) -> Self {
+-        Self {
+-            socket,
+-            virt_device: device,
+-            stop_rx,
+-        }
+-    }
+-
+-    /// Run the read handler
+-    fn run(&mut self) {
+-        loop {
+-            // Check to see if the thread should stop
+-            match self.stop_rx.try_recv() {
+-                Ok(tx) => {
+-                    if let Err(e) = tx.send(()) {
+-                        #[cfg(feature = "log")]
+-                        log::debug!("Failed to send stop confirmation");
+-                    }
+-                    break;
+-                }
+-                Err(e) => match e {
+-                    TryRecvError::Empty => (),
+-                    TryRecvError::Disconnected => {
+-                        #[cfg(feature = "log")]
+-                        log::debug!("Channel closed. Stopping read handler.");
+-                    }
+-                },
+-            }
+-
+-            // Read commands from the unix socket
+-            let cmd = match self.read() {
+-                Ok(cmd) => cmd,
+-                Err(e) => {
+-                    #[cfg(feature = "log")]
+-                    log::debug!("Error reading commands: {e:?}");
+-                    break;
+-                }
+-            };
+-
+-            // Send the command to the virtual USB device
+-            if self.virt_device.send(cmd).is_err() {
+-                #[cfg(feature = "log")]
+-                log::debug!("Channel closed. Stopping read handler.");
+-                break;
+-            }
+-        }
+-    }
+-
+-    /// Read messages from the unix socket
+-    fn read(&mut self) -> Result<Command, Box<dyn Error>> {
+-        // Read data from the device into a buffer
+-        let mut buf = [0; USBIP_CMD_SIZE];
+-
+-        // Read commands from the socket
+-        if let Err(e) = self.socket.read_exact(&mut buf) {
+-            return Err(format!("Failed to read from VHCI-HCD socket: {e:?}").into());
+-        }
+-
+-        let header = USBIPHeaderInit::unpack(&buf)?;
+-        #[cfg(feature = "log")]
+-        log::debug!("Got header: {header:?}");
+-
+-        // Unpack the appropriate header based on the command
+-        let header = match header.base.command.to_primitive() {
+-            USBIP_CMD_SUBMIT => USBIPCommandHeader::CmdSubmit(USBIPHeaderCmdSubmit::unpack(&buf)?),
+-            USBIP_CMD_UNLINK => USBIPCommandHeader::CmdUnlink(USBIPHeaderCmdUnlink::unpack(&buf)?),
+-            _ => {
+-                let cmd_num = header.base.command.to_primitive();
+-                let err = format!("Unknown USBIP command: {cmd_num}");
+-                return Err(err.into());
+-            }
+-        };
+-
+-        // TODO: Remove this
+-        #[cfg(feature = "log")]
+-        log::debug!("Read command from socket");
+-        match header {
+-            USBIPCommandHeader::CmdSubmit(header) => {
+-                #[cfg(feature = "log")]
+-                log::debug!("{header}");
+-                if !header.setup.is_empty() {
+-                    #[cfg(feature = "log")]
+-                    log::debug!("{}", header.setup);
+-                }
+-            }
+-            USBIPCommandHeader::CmdUnlink(header) => {
+-                #[cfg(feature = "log")]
+-                log::debug!("{header}");
+-            }
+-        }
+-
+-        // Build the command based on the header
+-        let mut cmd = match header {
+-            USBIPCommandHeader::CmdSubmit(submit) => {
+-                // Set the payload length if this is data coming from the host
+-                let mut payload_length = 0;
+-                if submit.base.direction == UsbIpDirection::Out {
+-                    payload_length = submit.transfer_buffer_length.to_primitive() as usize;
+-                }
+-                Command {
+-                    header,
+-                    payload: Vec::with_capacity(payload_length),
+-                }
+-            }
+-            USBIPCommandHeader::CmdUnlink(_) => Command {
+-                header,
+-                payload: Vec::with_capacity(0),
+-            },
+-        };
+-
+-        // Read the payload if one exists
+-        let payload_size = cmd.payload.capacity();
+-        if payload_size > 0 {
+-            #[cfg(feature = "log")]
+-            log::debug!("Reading payload with size: {}", payload_size);
+-            cmd.payload.resize(payload_size, 0);
+-            let payload_buf = cmd.payload.as_mut_slice();
+-            self.socket.read_exact(payload_buf)?;
+-        }
+-        #[cfg(feature = "log")]
+-        log::debug!("Cmd: {cmd:?}");
+-
+-        Ok(cmd)
+-    }
+-}
+-
+ /// [VirtualUSBDevice] builder for constructing a new custom virtual USB device
+ pub struct VirtualUSBDeviceBuilder {
+     info: Info,

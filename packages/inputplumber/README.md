@@ -1,9 +1,9 @@
 # InputPlumber with trackpads from a touchscreen
 
-Arch's InputPlumber 0.85.0 with six patches. The first two let the bottom screen's Trackpads page
+Arch's InputPlumber 0.85.0 with eleven patches. The first two let the bottom screen's Trackpads page
 ([docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads)) drive the two trackpads of the Steam Deck controller that
-InputPlumber presents to Steam, without a second controller. The next three cut its idle cost, and the last lets SDL
-programs use the controller.
+InputPlumber presents to Steam, without a second controller. `0003`-`0005` and `0008`-`0011` cut its CPU cost, `0006`
+lets SDL programs use the controller, and `0007` calibrates the sticks per unit.
 
 | Patch | Why |
 | --- | --- |
@@ -13,6 +13,11 @@ programs use the controller.
 | `0004` leaves idle IN transfers unanswered | The Deck target took one USB transfer per 4 ms poll and answered the mouse and keyboard endpoints with empty data, which the host resubmits at once. It now takes all queued transfers each poll, leaves mouse and keyboard IN transfers unanswered (a real device NAKs them), and holds the controller transfer until its state changes or 16 ms pass. |
 | `0005` (virtual-usb-rs, pinned commit) reports unlinked transfers | A held transfer can be cancelled by the host, for example when Steam closes the device. vhci-hcd detaches the device if it gets a reply to a cancelled transfer, so `take_unlinked()` tells the target which held transfers to drop. The build points Cargo at the patched copy. |
 | `0006` (virtual-usb-rs) acknowledges OUT transfers with their length | Every OUT transfer, a feature report among them, was acknowledged as 0 bytes sent, so `HIDIOCSFEATURE` returned 0. SDL's Steam Deck driver needs the full 65 bytes when it turns the controller's mouse emulation off, and otherwise leaves the controller unopened. LÖVE programs such as the first-start setup screen then saw no controller. |
+| `0007` per-unit stick calibration | A gamepad source reads `/etc/inputplumber/calibration/<device name>` if present (rest and both ends per axis) and maps each axis piecewise to its full range. |
+| `0008` sources wait on input and commands | A source still woke every 2.5 ms while it had input and every 16 ms while idle, to look for commands. Each command now also signals an eventfd, and a source with a device fd waits on both without a timeout. |
+| `0009` target devices can wait for events | Every target driver woke at its poll rate: 4 ms for the Deck, 8 ms for the D-Bus target that always exists. A target can now ask to be polled only on a command, a readable fd or a deadline. The D-Bus target wakes only for commands. |
+| `0010` the Deck target polls on USB transfers and input | It waits on the virtual USB socket and on input. A change answers the held controller transfer at once; an unchanged state is reported once a second instead of every 16 ms. Queued chord events keep the 4 ms poll. |
+| `0011` (virtual-usb-rs) reads and writes the socket directly | Each USB/IP command passed through a reader thread and a channel, and each reply through a channel and a writer thread. `read()` now parses the non-blocking socket itself, `as_raw_fd()` lets the target wait on it, and a reply is one write. |
 
 The stock 0.85.0 offers no other way: D-Bus `SendEvent` takes no touch values and asks polkit on every call, a
 capability map cannot carry a touch position, and a second virtual controller would show Steam another gamepad.
@@ -50,6 +55,19 @@ kernel logs `urb->status -104` for the cancelled transfers and no disconnect.
 `0006`: a 65-byte feature report written to the controller's hidraw node returns 65 (it returned 0 before). The
 first-start setup screen lists one controller, `Steam Deck`, and the D-pad, A, B, X, Y and Start drive its pages. Steam
 moves its focus on a D-pad press.
+
+`0008`-`0011`, Steam at home, sticks polled every 8 ms, 1.5 against 1.6 in one run:
+
+| | 1.5 | 1.6 |
+| --- | --- | --- |
+| Idle: InputPlumber CPU, context switches | 3.8% of a core, about 925/s | 0.0-0.15%, 4-7/s |
+| Idle: controller reports | 54/s | 1/s |
+| Stick moving, 125 samples/s of four axes: CPU | 7.3-7.5% (147-151 µs per axis event) | 5.3-5.5% (105-111 µs) |
+| Stick moving: context switches | about 1770/s | about 550/s |
+| Stick moving: report interval | 7.7 ms median, 10th-90th percentile 7.6-9.2, max 20 | 8.0 ms, 7.8-8.2, max 9.7-15 |
+
+Each sample reaches Steam as one report as soon as it is read. After a Steam restart the controller stayed attached
+(`urb->status -104` for the cancelled transfers, no disconnect), and Steam + left stick still sets the brightness.
 
 ## Restarting InputPlumber
 
