@@ -1,0 +1,727 @@
+Subject: [PATCH] panvk: read the vertex range of indexed draws on the CPU for DXVK
+
+A Job Manager GPU needs the vertex range of an indexed draw before the
+draw runs. PanVK found it with GPU jobs for every vkCmdDrawIndexed: a
+compute job for the index minimum and maximum, a helper job and a
+descriptor copy ahead of the draw, all on the vertex/tiler slot. With the
+new driconf option pan_host_index_range, on for DXVK, the range is read
+from the index buffer's memory when the draw is recorded and the draw
+takes the direct path. Direct3D index data written by the CPU is final
+when the draw call is made, and DXVK records the Vulkan draw after that.
+Buffers written by transfer commands, queries, fill or update fall back
+to the GPU path until the submission that wrote them has completed; the
+CPU caches are invalidated before the first read after such a write.
+Buffers that shaders or transform feedback can write always use the GPU
+path. Memory the application has not mapped gets a read-only mapping.
+Index memory is mapped uncached, so it is copied in 4 KiB chunks before
+the scan.
+---
+ src/panfrost/vulkan/00-panvk-defaults.conf   |   7 ++
+ src/panfrost/vulkan/jm/panvk_cmd_buffer.h    |  25 +++++
+ src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c |  13 +++
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c   | 160 ++++++++++++++++++++++++++-
+ src/panfrost/vulkan/jm/panvk_vX_cmd_query.c  |   2 +
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c  |  58 ++++++++++
+ src/panfrost/vulkan/panvk_buffer.c           |   2 +
+ src/panfrost/vulkan/panvk_buffer.h           |  10 ++
+ src/panfrost/vulkan/panvk_cmd_draw.h         |   4 +
+ src/panfrost/vulkan/panvk_device.h           |  14 +++
+ src/panfrost/vulkan/panvk_device_memory.c    |  27 +++++
+ src/panfrost/vulkan/panvk_device_memory.h    |   5 +
+ src/panfrost/vulkan/panvk_drirc_gen.py       |   7 ++
+ src/panfrost/vulkan/panvk_vX_cmd_draw.c      |   2 +
+ src/panfrost/vulkan/panvk_vX_cmd_meta.c      |  34 ++++++
+ src/panfrost/vulkan/panvk_vX_device.c        |   2 +
+ 16 files changed, 370 insertions(+), 2 deletions(-)
+diff --git a/src/panfrost/vulkan/00-panvk-defaults.conf b/src/panfrost/vulkan/00-panvk-defaults.conf
+index af097dd..b990f0b 100644
+--- a/src/panfrost/vulkan/00-panvk-defaults.conf
++++ b/src/panfrost/vulkan/00-panvk-defaults.conf
+@@ -10,5 +10,12 @@
+                -->
+             <option name="pan_enable_vertex_pipeline_stores_atomics" value="true" />
+         </engine>
++        <engine engine_name_match="DXVK">
++            <!--
++               Direct3D index data written by the CPU is final when the draw call is
++               made, and DXVK records the Vulkan draw after that.
++               -->
++            <option name="pan_host_index_range" value="true" />
++        </engine>
+     </device>
+ </driconf>
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index 7f2cc78..f6de0ed 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -14,6 +14,7 @@
+ 
+ #include "vulkan/runtime/vk_command_buffer.h"
+ 
++#include "panvk_buffer.h"
+ #include "panvk_cmd_desc_state.h"
+ #include "panvk_cmd_dispatch.h"
+ #include "panvk_cmd_draw.h"
+@@ -28,6 +29,8 @@
+ #include "pan_jc.h"
+ 
+ #include "util/list.h"
++#include "util/u_atomic.h"
++#include "util/u_dynarray.h"
+ 
+ #include "genxml/gen_macros.h"
+ 
+@@ -100,6 +103,11 @@ struct panvk_cmd_buffer {
+    struct list_head push_sets;
+    struct panvk_batch *cur_batch;
+ 
++   /* Buffers written by transfer commands, and the ID their gpu_write gets
++    * until this command buffer is submitted (pan_host_index_range). */
++   struct util_dynarray written_buffers;
++   uint64_t write_id;
++
+    struct {
+       struct panvk_cmd_graphics_state gfx;
+       struct panvk_cmd_compute_state compute;
+@@ -114,6 +122,23 @@ struct panvk_cmd_buffer {
+ VK_DEFINE_HANDLE_CASTS(panvk_cmd_buffer, vk.base, VkCommandBuffer,
+                        VK_OBJECT_TYPE_COMMAND_BUFFER)
+ 
++static inline void
++panvk_cmd_mark_buffer_written(struct panvk_cmd_buffer *cmdbuf,
++                              struct panvk_buffer *buffer)
++{
++   if (!to_panvk_device(cmdbuf->vk.base.device)->host_index_range)
++      return;
++
++   p_atomic_set(&buffer->gpu_write,
++                PANVK_BUFFER_WRITE_PENDING | cmdbuf->write_id);
++
++   if (!util_dynarray_contains(&cmdbuf->written_buffers,
++                               struct panvk_buffer *) ||
++       util_dynarray_top(&cmdbuf->written_buffers, struct panvk_buffer *) !=
++          buffer)
++      util_dynarray_append(&cmdbuf->written_buffers, buffer);
++}
++
+ #define panvk_cmd_buffer_obj_list_init(cmdbuf, list_name)                      \
+    list_inithead(&(cmdbuf)->list_name)
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 4272962..6c4010a 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -546,6 +546,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+    panvk_pool_reset(&cmdbuf->tls_pool);
+    panvk_pool_reset(&cmdbuf->varying_pool);
+    panvk_cmd_buffer_obj_list_reset(cmdbuf, push_sets);
++   util_dynarray_clear(&cmdbuf->written_buffers);
+ 
+    memset(&cmdbuf->state, 0, sizeof(cmdbuf->state));
+ }
+@@ -573,6 +574,7 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+    panvk_pool_cleanup(&cmdbuf->tls_pool);
+    panvk_pool_cleanup(&cmdbuf->varying_pool);
+    panvk_cmd_buffer_obj_list_cleanup(cmdbuf, push_sets);
++   util_dynarray_fini(&cmdbuf->written_buffers);
+    vk_command_buffer_finish(&cmdbuf->vk);
+    vk_free(&dev->vk.alloc, cmdbuf);
+ }
+@@ -647,6 +649,7 @@ panvk_create_cmdbuf(struct vk_command_pool *vk_pool, VkCommandBufferLevel level,
+                    &var_pool_props);
+ 
+    list_inithead(&cmdbuf->batches);
++   util_dynarray_init(&cmdbuf->written_buffers, NULL);
+    *cmdbuf_out = &cmdbuf->vk;
+    return VK_SUCCESS;
+ }
+@@ -662,8 +665,18 @@ panvk_per_arch(BeginCommandBuffer)(VkCommandBuffer commandBuffer,
+                                    const VkCommandBufferBeginInfo *pBeginInfo)
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+ 
+    vk_command_buffer_begin(&cmdbuf->vk, pBeginInfo);
+ 
++   /* Writes of command buffers that may run more than once never count as
++    * complete. */
++   util_dynarray_clear(&cmdbuf->written_buffers);
++   cmdbuf->write_id =
++      dev->host_index_range &&
++            (pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
++         ? p_atomic_inc_return(&dev->jm_submits.last_write_id)
++         : 0;
++
+    return VK_SUCCESS;
+ }
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 192e04e..fcbc5eb 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -21,6 +21,7 @@
+ #include "panvk_cmd_precomp.h"
+ #include "poly/geometry.h"
+ #include "panvk_device.h"
++#include "panvk_device_memory.h"
+ #include "panvk_entrypoints.h"
+ #include "panvk_image.h"
+ #include "panvk_image_view.h"
+@@ -86,8 +87,7 @@ struct panvk_draw_data {
+ static bool
+ is_indirect_draw(const struct panvk_draw_data *draw)
+ {
+-   return draw->info.indirect.buffer_dev_addr != 0 ||
+-          draw->info.index.index_size != 0;
++   return draw->info.indirect.buffer_dev_addr != 0;
+ }
+ 
+ static bool
+@@ -920,6 +920,12 @@ panvk_emit_tiler_primitive(struct panvk_cmd_buffer *cmdbuf,
+ 
+       /* In case of indirect draw, the descriptor will be patched at runtime */
+       cfg.index_count = is_indirect_draw(draw) ? 1 : draw->info.vertex.count;
++      if (!is_indirect_draw(draw) && draw->info.index.index_size) {
++         cfg.indices = draw->info.index.buffer_dev_addr +
++                       draw->info.index.offset * draw->info.index.index_size;
++         cfg.base_vertex_offset =
++            (int64_t)draw->info.vertex.base - draw->info.vertex.raw_offset;
++      }
+ 
+       cfg.low_depth_cull = cfg.high_depth_cull =
+          vk_rasterization_state_depth_clip_enable(rs);
+@@ -1790,6 +1796,129 @@ panvk_per_arch(CmdDraw)(VkCommandBuffer commandBuffer, uint32_t vertexCount,
+    panvk_cmd_draw(cmdbuf, &draw);
+ }
+ 
++static bool
++jm_submit_complete(struct panvk_device *dev, uint64_t seqno)
++{
++   if (seqno <= p_atomic_read(&dev->jm_submits.completed))
++      return true;
++
++   /* The slot may hold a later submission, which completes after this one. */
++   simple_mtx_lock(&dev->jm_submits.lock);
++   const unsigned slot = seqno % PANVK_JM_SUBMIT_SYNCS;
++   const uint64_t slot_seqno = dev->jm_submits.seqnos[slot];
++   const bool complete =
++      slot_seqno >= seqno &&
++      !pan_kmod_sync_wait(dev->kmod.dev, &dev->jm_submits.syncs[slot], 1, 0, 0,
++                          NULL);
++   if (complete && slot_seqno > dev->jm_submits.completed)
++      p_atomic_set(&dev->jm_submits.completed, slot_seqno);
++   simple_mtx_unlock(&dev->jm_submits.lock);
++
++   return complete;
++}
++
++/* Shaders and transform feedback can write buffers with these usages without
++ * a transfer command. */
++#define PANVK_DEVICE_WRITE_BUFFER_USAGE                                        \
++   (VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |                                       \
++    VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |                                 \
++    VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |                        \
++    VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT |                \
++    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
++
++/* The vertex range of a direct indexed draw, read from the index buffer's
++ * memory when the draw is recorded. Without it, the range is computed
++ * by GPU jobs that run serially on the vertex/tiler chain, before each draw.
++ * Transfer writes to the buffer must be complete; host writes are taken as
++ * final once the draw is recorded (pan_host_index_range). Returns false when
++ * the GPU must compute the range. */
++static bool
++host_index_range(const struct panvk_cmd_buffer *cmdbuf, uint32_t first_index,
++                 uint32_t index_count, uint32_t *min_index,
++                 uint32_t *max_index)
++{
++   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++   struct panvk_buffer *buf = cmdbuf->state.gfx.ib.buffer;
++   const uint32_t index_size = cmdbuf->state.gfx.ib.index_size;
++
++   if (!dev->host_index_range || !buf || !buf->mem ||
++       (buf->vk.usage & PANVK_DEVICE_WRITE_BUFFER_USAGE) ||
++       ((uint64_t)first_index + index_count) * index_size >
++          cmdbuf->state.gfx.ib.size)
++      return false;
++
++   const uint64_t gpu_write = p_atomic_read(&buf->gpu_write);
++   if ((gpu_write & PANVK_BUFFER_WRITE_PENDING) ||
++       (gpu_write && !jm_submit_complete(dev, gpu_write)))
++      return false;
++
++   const uint8_t *host = panvk_device_memory_read_map(buf->mem);
++   if (!host)
++      return false;
++
++   if (gpu_write) {
++      /* Cached mappings may hold lines from before the GPU wrote. */
++      pan_kmod_queue_bo_map_sync(buf->mem->bo, buf->mem_offset,
++                                 (void *)(host + buf->mem_offset), buf->vk.size,
++                                 PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH_AND_INVALIDATE);
++      pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
++
++      /* Spare later draws the check, unless a new write came in. */
++      p_atomic_cmpxchg(&buf->gpu_write, gpu_write, 0);
++   }
++
++   const uint8_t *src = host + buf->mem_offset + cmdbuf->state.gfx.ib.offset +
++                        (uint64_t)first_index * index_size;
++   /* With primitive restart, the restart index (the largest value) wraps to
++    * 0 in hi, so it never counts there; in lo it can only win alone. */
++   const uint32_t inc =
++      cmdbuf->vk.dynamic_graphics_state.ia.primitive_restart_enable ? 1 : 0;
++   uint32_t lo = UINT32_MAX, hi = 0;
++
++   /* Index memory is usually mapped uncached, where wide copies are far
++    * cheaper than loading one index at a time. */
++   uint8_t chunk[4096] __attribute__((aligned(16)));
++   for (uint64_t left = (uint64_t)index_count * index_size; left;) {
++      const uint32_t size = MIN2(left, sizeof(chunk));
++      memcpy(chunk, src, size);
++
++#define SCAN(type)                                                             \
++   for (uint32_t i = 0; i < size / sizeof(type); i++) {                        \
++      const type v = ((const type *)chunk)[i];                                 \
++      lo = MIN2(lo, v);                                                        \
++      hi = MAX2(hi, (type)(v + inc));                                          \
++   }
++
++      switch (index_size) {
++      case 1:
++         SCAN(uint8_t);
++         break;
++      case 2:
++         SCAN(uint16_t);
++         break;
++      default:
++         SCAN(uint32_t);
++         break;
++      }
++
++#undef SCAN
++
++      src += size;
++      left -= size;
++   }
++
++   if (inc && !hi) {
++      /* Only restart indices. */
++      *min_index = 1;
++      *max_index = 0;
++      return true;
++   }
++
++   *min_index = lo;
++   *max_index = hi - inc;
++   return true;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
+                                uint32_t indexCount, uint32_t instanceCount,
+@@ -1805,6 +1934,33 @@ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
+     * firstInstnace. */
+    assert(firstInstance < INT32_MAX);
+ 
++   uint32_t min_index, max_index;
++   if (host_index_range(cmdbuf, firstIndex, indexCount, &min_index,
++                        &max_index)) {
++      /* Only primitive restart indices. */
++      if (min_index > max_index)
++         return;
++
++      const uint32_t vertex_range = max_index - min_index + 1;
++      struct panvk_draw_data draw = {
++         .info = {
++            .index = panvk_draw_info_index(cmdbuf, firstIndex),
++            .vertex.base = vertexOffset,
++            .vertex.raw_offset = (int32_t)min_index + vertexOffset,
++            .vertex.count = indexCount,
++            .instance.base = firstInstance,
++            .instance.count = instanceCount,
++            .prim = panvk_get_client_prim(cmdbuf),
++         },
++         .vertex_range = vertex_range,
++         .padded_vertex_count =
++            padded_vertex_count(cmdbuf, vertex_range, instanceCount),
++      };
++
++      panvk_cmd_draw(cmdbuf, &draw);
++      return;
++   }
++
+    struct pan_ptr indirect_index_alloc = panvk_cmd_alloc_dev_mem(
+       cmdbuf, desc, sizeof(struct VkDrawIndexedIndirectCommand), 8);
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+index 707ee80..3a149b5 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -250,6 +250,8 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
+    VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
+    VK_FROM_HANDLE(panvk_buffer, dst_buffer, dstBuffer);
+ 
++   panvk_cmd_mark_buffer_written(cmd, dst_buffer);
++
+    /* XXX: Do we really need that barrier when EndQuery already handle it? */
+    if ((flags & VK_QUERY_RESULT_WAIT_BIT) && cmd->cur_batch != NULL) {
+       close_batch(cmd, true);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 5dc79e0..093ffd5 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -250,6 +250,37 @@ panvk_signal_event_syncobjs(struct panvk_gpu_queue *queue,
+    }
+ }
+ 
++/* Numbers the submission and publishes it as the last transfer write of the
++ * buffers its command buffers wrote, unless a command buffer recorded later
++ * wrote them too. */
++static void
++panvk_queue_track_buffer_writes(struct panvk_gpu_queue *queue,
++                                const struct vk_queue_submit *submit)
++{
++   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++
++   simple_mtx_lock(&dev->jm_submits.lock);
++   const uint64_t seqno = ++dev->jm_submits.submitted;
++   const unsigned slot = seqno % PANVK_JM_SUBMIT_SYNCS;
++   panvk_queue_copy_sync(queue, queue->last_sync, dev->jm_submits.syncs[slot]);
++   dev->jm_submits.seqnos[slot] = seqno;
++   simple_mtx_unlock(&dev->jm_submits.lock);
++
++   for (uint32_t i = 0; i < submit->command_buffer_count; i++) {
++      struct panvk_cmd_buffer *cmdbuf =
++         container_of(submit->command_buffers[i], struct panvk_cmd_buffer, vk);
++
++      if (!cmdbuf->write_id)
++         continue;
++
++      util_dynarray_foreach(&cmdbuf->written_buffers, struct panvk_buffer *,
++                            buffer)
++         p_atomic_cmpxchg(&(*buffer)->gpu_write,
++                          PANVK_BUFFER_WRITE_PENDING | cmdbuf->write_id,
++                          seqno);
++   }
++}
++
+ VkResult
+ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_submit *submit)
+ {
+@@ -353,6 +384,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+       panvk_queue_copy_sync(queue, queue->last_sync, syncobj->syncobj);
+    }
+ 
++   if (to_panvk_device(queue->vk.base.device)->host_index_range)
++      panvk_queue_track_buffer_writes(queue, submit);
++
+    return VK_SUCCESS;
+ }
+ 
+@@ -406,6 +440,25 @@ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
+ 
+    queue->last_sync = queue->vt_sync;
+ 
++   if (device->host_index_range) {
++      simple_mtx_init(&device->jm_submits.lock, mtx_plain);
++      for (unsigned i = 0; i < PANVK_JM_SUBMIT_SYNCS; i++) {
++         int ret = pan_kmod_sync_create(device->kmod.dev,
++                                        DRM_SYNCOBJ_CREATE_SIGNALED,
++                                        &device->jm_submits.syncs[i]);
++         if (ret) {
++            for (unsigned j = 0; j < i; j++)
++               pan_kmod_sync_destroy(device->kmod.dev,
++                                     device->jm_submits.syncs[j]);
++            for (unsigned j = 0; j < ARRAY_SIZE(syncs); j++)
++               pan_kmod_sync_destroy(device->kmod.dev, *syncs[j]);
++            simple_mtx_destroy(&device->jm_submits.lock);
++            result = panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
++            goto err_finish_queue;
++         }
++      }
++   }
++
+    queue->vk.driver_submit = panvk_per_arch(gpu_queue_submit);
+    *out_queue = &queue->vk;
+    return VK_SUCCESS;
+@@ -430,6 +483,11 @@ void panvk_per_arch(destroy_gpu_queue)(struct vk_queue *vk_queue)
+       pan_kmod_sync_destroy(dev->kmod.dev, queue->heap_sync[i]);
+    for (unsigned i = 0; i < PANVK_JM_POLY_HEAP_SLOTS; i++)
+       pan_kmod_sync_destroy(dev->kmod.dev, queue->poly_heap_sync[i]);
++   if (dev->host_index_range) {
++      for (unsigned i = 0; i < PANVK_JM_SUBMIT_SYNCS; i++)
++         pan_kmod_sync_destroy(dev->kmod.dev, dev->jm_submits.syncs[i]);
++      simple_mtx_destroy(&dev->jm_submits.lock);
++   }
+    vk_free(&dev->vk.alloc, queue);
+ }
+ 
+diff --git a/src/panfrost/vulkan/panvk_buffer.c b/src/panfrost/vulkan/panvk_buffer.c
+index 9301fc7..69970c1 100644
+--- a/src/panfrost/vulkan/panvk_buffer.c
++++ b/src/panfrost/vulkan/panvk_buffer.c
+@@ -89,6 +89,8 @@ panvk_BindBufferMemory2(VkDevice _device, uint32_t bindInfoCount,
+          *bind_status->pResult = VK_SUCCESS;
+ 
+       buffer->vk.device_address = mem->addr.dev + pBindInfos[i].memoryOffset;
++      buffer->mem = mem;
++      buffer->mem_offset = pBindInfos[i].memoryOffset;
+ 
+       panvk_address_binding_report(device, &buffer->vk.base,
+                                    buffer->vk.device_address, buffer->vk.size,
+diff --git a/src/panfrost/vulkan/panvk_buffer.h b/src/panfrost/vulkan/panvk_buffer.h
+index 5b3b47f..255d55f 100644
+--- a/src/panfrost/vulkan/panvk_buffer.h
++++ b/src/panfrost/vulkan/panvk_buffer.h
+@@ -11,11 +11,21 @@
+ #include "vk_buffer.h"
+ 
+ struct panvk_priv_bo;
++struct panvk_device_memory;
+ 
+ struct panvk_buffer {
+    struct vk_buffer vk;
++   struct panvk_device_memory *mem;
++   uint64_t mem_offset;
++
++   /* Last transfer write to the buffer, for the JM host index range: 0 if
++    * none, a JM queue submission number, or PANVK_BUFFER_WRITE_PENDING with
++    * the write ID of the command buffer that recorded it, 0 if unknown. */
++   uint64_t gpu_write;
+ };
+ 
++#define PANVK_BUFFER_WRITE_PENDING (1ull << 63)
++
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_buffer, vk.base, VkBuffer,
+                                VK_OBJECT_TYPE_BUFFER)
+ 
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 610382f..8a7412a 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -27,6 +27,8 @@
+ #include "pan_fb.h"
+ #include "pan_props.h"
+ 
++struct panvk_buffer;
++
+ #define MAX_VBS 16
+ 
+ #if PAN_ARCH < 10
+@@ -217,6 +219,8 @@ struct panvk_cmd_graphics_state {
+       uint64_t dev_addr;
+       uint64_t size;
+       uint8_t index_size;
++      struct panvk_buffer *buffer;
++      uint64_t offset;
+    } ib;
+ 
+    struct {
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 3074256..74bc2ae 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -39,6 +39,8 @@
+  * buffers reset it, while fragment jobs of earlier ones may still read it. */
+ #define PANVK_JM_POLY_HEAP_SLOTS 2
+ 
++#define PANVK_JM_SUBMIT_SYNCS 8
++
+ struct panvk_precomp_cache;
+ struct panvk_device_draw_context;
+ 
+@@ -119,6 +121,18 @@ struct panvk_device {
+ 
+    struct panvk_device_draw_context* draw_ctx;
+ 
++   /* pan_host_index_range, and what it needs to know about JM queue
++    * submissions: whether one is complete, from a ring of out-fences. */
++   bool host_index_range;
++   struct {
++      simple_mtx_t lock;
++      uint64_t last_write_id;
++      uint64_t submitted;
++      uint64_t completed;
++      uint64_t seqnos[PANVK_JM_SUBMIT_SYNCS];
++      uint32_t syncs[PANVK_JM_SUBMIT_SYNCS];
++   } jm_submits;
++
+    struct {
+       bool initialized;
+       /* Only used on CSF, to synchronize initialization between multiple
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index 3e302ef..7123713 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -266,6 +266,9 @@ panvk_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
+       assert(!ret);
+    }
+ 
++   if (mem->read_map)
++      os_munmap(mem->read_map, pan_kmod_bo_size(mem->bo));
++
+    panvk_address_binding_report(device, &mem->vk.base, mem->addr.dev,
+                                 pan_kmod_bo_size(mem->bo),
+                                 VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
+@@ -381,6 +384,30 @@ panvk_UnmapMemory2KHR(VkDevice _device,
+    return VK_SUCCESS;
+ }
+ 
++const void *
++panvk_device_memory_read_map(struct panvk_device_memory *mem)
++{
++   void *host = p_atomic_read(&mem->addr.host);
++   if (host)
++      return host;
++
++   void *map = p_atomic_read(&mem->read_map);
++   if (map || mem->vk.import_handle_type)
++      return map;
++
++   map = pan_kmod_bo_mmap(mem->bo, PROT_READ, MAP_SHARED, NULL);
++   if (map == MAP_FAILED)
++      return NULL;
++
++   void *prev = p_atomic_cmpxchg(&mem->read_map, NULL, map);
++   if (prev) {
++      os_munmap(map, pan_kmod_bo_size(mem->bo));
++      return prev;
++   }
++
++   return map;
++}
++
+ static VkResult
+ sync_memory_ranges(struct panvk_device *device, uint32_t memoryRangeCount,
+                    const VkMappedMemoryRange *pMemoryRanges,
+diff --git a/src/panfrost/vulkan/panvk_device_memory.h b/src/panfrost/vulkan/panvk_device_memory.h
+index 6fc545b..88e4e6a 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.h
++++ b/src/panfrost/vulkan/panvk_device_memory.h
+@@ -25,9 +25,14 @@ struct panvk_device_memory {
+        * PANVK_DEBUG=dump. */
+       void *host_mapping;
+    } debug;
++
++   /* Read-only mapping for when the application has not mapped the memory. */
++   void *read_map;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_device_memory, vk.base, VkDeviceMemory,
+                                VK_OBJECT_TYPE_DEVICE_MEMORY)
+ 
++const void *panvk_device_memory_read_map(struct panvk_device_memory *mem);
++
+ #endif
+diff --git a/src/panfrost/vulkan/panvk_drirc_gen.py b/src/panfrost/vulkan/panvk_drirc_gen.py
+index 3f91aa5..0c49f03 100644
+--- a/src/panfrost/vulkan/panvk_drirc_gen.py
++++ b/src/panfrost/vulkan/panvk_drirc_gen.py
+@@ -36,6 +36,13 @@ def declare_options():
+           "Enable fragmentStoresAndAtomics and vertexPipelineStoresAndAtomics on any "
+           "architecture. (This may not work reliably and is for debug purposes only!)",
+           c_name="force_enable_shader_atomics"),
++        B("pan_host_index_range", False,
++          "On Job Manager GPUs, read the vertex range of indexed draws from the "
++          "index buffer when the draw is recorded, instead of computing it with "
++          "GPU jobs before each draw. Only correct for applications that finish "
++          "writing index data, and recording the transfers that write it, "
++          "before recording the draws that read it",
++          c_name="host_index_range"),
+     ]
+ 
+     debug_options = []
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index 596ada0..b78690f 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -1074,5 +1074,7 @@ panvk_per_arch(CmdBindIndexBuffer2)(VkCommandBuffer commandBuffer,
+        * index buffer size. */
+       cmdbuf->state.gfx.ib.dev_addr = PAN_ARCH >= 10 ? 0x1000 : 0;
+    }
++   cmdbuf->state.gfx.ib.buffer = buf;
++   cmdbuf->state.gfx.ib.offset = offset;
+    cmdbuf->state.gfx.ib.index_size = vk_index_type_to_bytes(indexType);
+ }
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index c2bb16d..f2d4cc2 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -9,6 +9,7 @@
+ #include "panvk_entrypoints.h"
+ #include "panvk_meta.h"
+ #include "panvk_tracepoints.h"
++#include "vk_common_entrypoints.h"
+ #if PAN_ARCH >= 10
+ #include "csf/panvk_instr.h"
+ #endif
+@@ -547,6 +548,31 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
+    meta_compute_end(cmdbuf, &save);
+ }
+ 
++#if PAN_ARCH < 10
++VKAPI_ATTR void VKAPI_CALL
++panvk_per_arch(CmdCopyBuffer2)(VkCommandBuffer commandBuffer,
++                               const VkCopyBufferInfo2 *pCopyBufferInfo)
++{
++   VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   VK_FROM_HANDLE(panvk_buffer, dst, pCopyBufferInfo->dstBuffer);
++
++   panvk_cmd_mark_buffer_written(cmdbuf, dst);
++   vk_common_CmdCopyBuffer2(commandBuffer, pCopyBufferInfo);
++}
++
++VKAPI_ATTR void VKAPI_CALL
++panvk_per_arch(CmdCopyImageToBuffer2)(
++   VkCommandBuffer commandBuffer,
++   const VkCopyImageToBufferInfo2 *pCopyImageToBufferInfo)
++{
++   VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   VK_FROM_HANDLE(panvk_buffer, dst, pCopyImageToBufferInfo->dstBuffer);
++
++   panvk_cmd_mark_buffer_written(cmdbuf, dst);
++   vk_common_CmdCopyImageToBuffer2(commandBuffer, pCopyImageToBufferInfo);
++}
++#endif
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdFillBuffer)(VkCommandBuffer commandBuffer, VkBuffer dstBuffer,
+                               VkDeviceSize dstOffset, VkDeviceSize fillSize,
+@@ -557,6 +583,10 @@ panvk_per_arch(CmdFillBuffer)(VkCommandBuffer commandBuffer, VkBuffer dstBuffer,
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(cmdbuf->vk.base.device->physical);
+ 
++#if PAN_ARCH < 10
++   panvk_cmd_mark_buffer_written(cmdbuf, buffer);
++#endif
++
+    uint64_t addr = panvk_buffer_gpu_ptr(buffer, dstOffset);
+    uint64_t range = panvk_buffer_range(buffer, dstOffset, fillSize) & ~3ULL;
+    if (!range)
+@@ -604,9 +634,13 @@ panvk_per_arch(CmdUpdateBuffer)(VkCommandBuffer commandBuffer,
+                                 VkDeviceSize dataSize, const void *pData)
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   VK_FROM_HANDLE(panvk_buffer, buffer, dstBuffer);
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    struct panvk_cmd_meta_compute_save_ctx save = {0};
+ 
++#if PAN_ARCH < 10
++   panvk_cmd_mark_buffer_written(cmdbuf, buffer);
++#endif
+    meta_compute_start(cmdbuf, &save);
+    vk_meta_update_buffer(&cmdbuf->vk, &dev->meta, dstBuffer, dstOffset,
+                          dataSize, pData);
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 97cd36a..a859b92 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -511,6 +511,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+     */
+    device->vk.command_dispatch_table = &device->cmd_dispatch;
+    device->vk.command_buffer_ops = &panvk_per_arch(cmd_buffer_ops);
++   device->host_index_range =
++      PAN_ARCH < 10 && instance->drirc.misc.host_index_range;
+    device->vk.shader_ops = &panvk_per_arch(device_shader_ops);
+    device->vk.check_status = panvk_device_check_status;
+    device->vk.get_timestamp = panvk_device_get_timestamp;
