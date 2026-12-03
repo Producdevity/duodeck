@@ -1,0 +1,26 @@
+arm64: dts: rg-ds: invert both stick Y axes
+
+The stick ADC reads high when pushed up; evdev expects up to be low. A reversed abs-range makes adc-joystick
+invert the axis, as the mainline RG353 and RG503 device trees do. ROCKNIX instead inverts in a patched InputPlumber
+("invert: true" on ABS_Y and ABS_RY), which upstream InputPlumber does not have.
+
+--- a/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts	2026-11-26 06:59:00
++++ b/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts	2026-11-26 06:59:00
+@@ -50,7 +50,7 @@
+ 			reg = <1>;
+ 			abs-flat = <32>;
+ 			abs-fuzz = <32>;
+-			abs-range = <15 940>;
++			abs-range = <940 15>;
+ 			linux,code = <ABS_RY>;
+ 		};
+ 
+@@ -58,7 +58,7 @@
+ 			reg = <2>;
+ 			abs-flat = <32>;
+ 			abs-fuzz = <32>;
+-			abs-range = <15 940>;
++			abs-range = <940 15>;
+ 			linux,code = <ABS_Y>;
+ 		};
+ 

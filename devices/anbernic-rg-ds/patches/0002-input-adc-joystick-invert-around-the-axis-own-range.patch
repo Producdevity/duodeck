@@ -1,0 +1,60 @@
+Input: adc-joystick - invert an axis around its own range
+
+adc_joystick_invert() was given the channel index and read that axis code's limits, so an inverted channel was
+mirrored around another axis's range. On the RG DS, channel 2 is ABS_Y and ABS_Z has no limits: up/down read
+-val. Mirror around the axis's device tree range instead, which also keeps inversion independent of userspace
+changing the limits with EVIOCSABS.
+
+--- a/drivers/input/joystick/adc-joystick.c
++++ b/drivers/input/joystick/adc-joystick.c
+@@ -16,6 +16,7 @@
+ struct adc_joystick_axis {
+ 	u32 code;
+ 	bool inverted;
++	s32 range[2];
+ };
+ 
+ struct adc_joystick {
+@@ -26,13 +27,9 @@
+ 	struct adc_joystick_axis axes[] __counted_by(num_chans);
+ };
+ 
+-static int adc_joystick_invert(struct input_dev *dev,
+-			       unsigned int axis, int val)
++static int adc_joystick_invert(const struct adc_joystick_axis *axis, int val)
+ {
+-	int min = input_abs_get_min(dev, axis);
+-	int max = input_abs_get_max(dev, axis);
+-
+-	return (max + min) - val;
++	return axis->range[0] + axis->range[1] - val;
+ }
+ 
+ static void adc_joystick_poll(struct input_dev *input)
+@@ -45,7 +42,7 @@
+ 		if (ret < 0)
+ 			return;
+ 		if (joy->axes[i].inverted)
+-			val = adc_joystick_invert(input, i, val);
++			val = adc_joystick_invert(&joy->axes[i], val);
+ 		input_report_abs(input, joy->axes[i].code, val);
+ 	}
+ 	input_sync(input);
+@@ -95,7 +92,7 @@
+ 		else
+ 			val &= GENMASK(msb, 0);
+ 		if (joy->axes[i].inverted)
+-			val = adc_joystick_invert(joy->input, i, val);
++			val = adc_joystick_invert(&joy->axes[i], val);
+ 		input_report_abs(joy->input, joy->axes[i].code, val);
+ 	}
+ 
+@@ -179,6 +176,8 @@
+ 			axes[i].inverted = true;
+ 			swap(range[0], range[1]);
+ 		}
++		axes[i].range[0] = range[0];
++		axes[i].range[1] = range[1];
+ 
+ 		if (fwnode_property_read_u32(child, "abs-fuzz", &fuzz))
+ 			fuzz = 0;
