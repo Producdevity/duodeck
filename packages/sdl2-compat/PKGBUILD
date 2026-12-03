@@ -1,0 +1,35 @@
+# sdl2-compat with a fix for SDL2 games that save and restore the render scale under a logical size (OpenBlok's
+# game screen shrank to nothing). Based on Arch Linux's extra/sdl2-compat.
+pkgname=sdl2-compat
+pkgver=2.32.74
+pkgrel=1.1
+pkgdesc='An SDL2 compatibility layer that uses SDL3 behind the scenes'
+arch=(aarch64)
+url='https://github.com/libsdl-org/sdl2-compat'
+license=(Zlib)
+depends=(sdl3 glibc)
+makedepends=(cmake ninja)
+conflicts=(sdl2)
+provides=("sdl2=$pkgver")
+replaces=(sdl2)
+source=("https://github.com/libsdl-org/sdl2-compat/releases/download/release-$pkgver/sdl2-compat-$pkgver.tar.gz"
+        0001-render-remove-the-logical-scale-in-SDL_RenderSetScale.patch)
+sha512sums=('9130719dc57137c22fe9d553fdae0400e6d9ad4fa55592dc942b4d79e3654478c494b932eebcfbe2f89da2f43bf37ea7705dcaea94c9bb5b01c655802cbd3b12'
+            '8fa75a7c8b6f8a11470958e00d3e74d75d98af3a29967274d3af81312f5e4781ef28a16936b1d831a7be76408b08e6bb18afc78adee507f331d3a70f4ef4d0a1')
+
+prepare() {
+  cd "sdl2-compat-$pkgver"
+  patch -Np1 -i ../0001-render-remove-the-logical-scale-in-SDL_RenderSetScale.patch
+}
+
+build() {
+  CFLAGS+=' -ffat-lto-objects'
+  cmake -S "sdl2-compat-$pkgver" -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=None
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  ln -s sdl2-compat.pc "$pkgdir/usr/lib/pkgconfig/sdl2.pc"
+  install -Dm644 "sdl2-compat-$pkgver/LICENSE.txt" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

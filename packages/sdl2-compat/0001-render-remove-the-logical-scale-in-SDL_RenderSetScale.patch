@@ -1,0 +1,59 @@
+Subject: [PATCH] render: remove the logical scale in SDL_RenderSetScale()
+
+SDL_RenderGetScale() reports the user scale times the logical scale, as SDL2
+did, but SDL_RenderSetScale() passed its argument to SDL3 as the user scale
+alone. An app that saves the scale and sets it back, with a logical size set,
+multiplied the logical scale in once per frame: the picture shrank to nothing
+within a few frames.
+---
+diff --git a/src/sdl2_compat.c b/src/sdl2_compat.c
+index b185240..6f2200e 100644
+--- a/src/sdl2_compat.c
++++ b/src/sdl2_compat.c
+@@ -6087,6 +6087,26 @@ SDL_RenderGetClipRect(SDL_Renderer *renderer, SDL_Rect *rect)
+     SDL3_GetRenderClipRect(renderer, rect);
+ }
+ 
++SDL_DECLSPEC int SDLCALL
++SDL_RenderSetScale(SDL_Renderer *renderer, float scaleX, float scaleY)
++{
++    int w = 0, h = 0;
++    SDL_FRect rect;
++
++    /* SDL2's scale includes the logical scale, as SDL_RenderGetScale() reports it */
++    if (SDL3_GetRenderLogicalPresentation(renderer, &w, &h, NULL) &&
++        SDL3_GetRenderLogicalPresentationRect(renderer, &rect)) {
++        if (w > 0 && rect.w > 0.0f) {
++            scaleX /= rect.w / w;
++        }
++        if (h > 0 && rect.h > 0.0f) {
++            scaleY /= rect.h / h;
++        }
++    }
++
++    return SDL3_SetRenderScale(renderer, scaleX, scaleY) ? 0 : -1;
++}
++
+ SDL_DECLSPEC void SDLCALL
+ SDL_RenderGetScale(SDL_Renderer *renderer, float *scaleX, float *scaleY)
+ {
+diff --git a/src/sdl3_syms.h b/src/sdl3_syms.h
+index 1836419..f587c06 100644
+--- a/src/sdl3_syms.h
++++ b/src/sdl3_syms.h
+@@ -587,7 +587,6 @@ SDL3_SYM(bool,RenderPresent,(SDL_Renderer *a),(a),return)
+ SDL3_SYM(SDL_Surface *,RenderReadPixels,(SDL_Renderer *a, const SDL_Rect *b),(a,b),return)
+ SDL3_SYM(bool,RenderRect,(SDL_Renderer *a, const SDL_FRect *b),(a,b),return)
+ SDL3_SYM(bool,RenderRects,(SDL_Renderer *a, const SDL_FRect *b, int c),(a,b,c),return)
+-SDL3_SYM_RENAMED_RETCODE(bool,RenderSetScale,SetRenderScale,(SDL_Renderer *a, float b, float c),(a,b,c),return)
+ SDL3_SYM_RENAMED_RETCODE(bool,RenderSetVSync,SetRenderVSync,(SDL_Renderer *a, int b),(a,b),return)
+ SDL3_SYM(bool,RenderTexture,(SDL_Renderer *a, SDL_Texture *b, const SDL_FRect *c, const SDL_FRect *d),(a,b,c,d),return)
+ SDL3_SYM(bool,RenderTextureRotated,(SDL_Renderer *a, SDL_Texture *b, const SDL_FRect *c, const SDL_FRect *d, double e, const SDL_FPoint *f, SDL_FlipMode g),(a,b,c,d,e,f,g),return)
+@@ -639,6 +638,7 @@ SDL3_SYM(bool,SetRenderClipRect,(SDL_Renderer *a, const SDL_Rect *b),(a,b),retur
+ SDL3_SYM_PASSTHROUGH_RETCODE(bool,SetRenderDrawBlendMode,(SDL_Renderer *a, SDL_BlendMode b),(a,b),return)
+ SDL3_SYM_PASSTHROUGH_RETCODE(bool,SetRenderDrawColor,(SDL_Renderer *a, Uint8 b, Uint8 c, Uint8 d, Uint8 e),(a,b,c,d,e),return)
+ SDL3_SYM(bool,SetRenderLogicalPresentation,(SDL_Renderer *a, int b, int c, SDL_RendererLogicalPresentation d),(a,b,c,d),return)
++SDL3_SYM(bool,SetRenderScale,(SDL_Renderer *a, float b, float c),(a,b,c),return)
+ SDL3_SYM(bool,SetRenderTarget,(SDL_Renderer *a, SDL_Texture *b),(a,b),return)
+ SDL3_SYM(bool,SetRenderViewport,(SDL_Renderer *a, const SDL_Rect *b),(a,b),return)
+ SDL3_SYM(bool,SetStringProperty,(SDL_PropertiesID a, const char *b, const char *c),(a,b,c),return)
