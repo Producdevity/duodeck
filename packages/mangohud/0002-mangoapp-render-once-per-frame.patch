@@ -1,0 +1,45 @@
+Subject: [PATCH] mangoapp: render once per frame of the app
+
+mangoapp set new_frame when the first frame message arrived and never cleared it,
+so its main loop drew and swapped at the display rate whether or not a new frame
+had come. With Steam's UI idle that kept mangoapp, Xwayland and gamescope busy at
+60 Hz. The loop now waits for the next frame message, as MangoHud's master branch
+does.
+---
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -10,6 +10,7 @@
+ #include "imgui_impl_glfw.h"
+ #include "imgui_impl_opengl3.h"
+ #include <stdio.h>
++#include <chrono>
+ #include <thread>
+ #include <unistd.h>
+ #include "../overlay.h"
+@@ -387,7 +388,7 @@
+         glfwPollEvents();
+         real_params = get_params();
+         check_keybinds(*real_params);
+-        if (!real_params->no_display && new_frame){
++        if (!real_params->no_display){
+             if (mangoapp_paused){
+                 glfwShowWindow(window);
+                 render(window, *real_params);
+@@ -399,6 +400,17 @@
+                 if (gpus)
+                     for (auto gpu : gpus->available_gpus)
+                         gpu->resume();
++            }
++
++            // One render per frame of the app: otherwise mangoapp draws at the display rate.
++            {
++                std::unique_lock<std::mutex> lk(mangoapp_m);
++                mangoapp_cv.wait_for(lk, std::chrono::milliseconds(100), [&] {
++                    return new_frame || get_params()->no_display;
++                });
++                if (get_params()->no_display || !new_frame)
++                    continue;
++                new_frame = false;
+             }
+ 
+             {
