@@ -29,8 +29,13 @@ match the source. A 32-bit Direct3D 9 test that writes a Proton log, 4 alternati
 8.3, 1.5 and 6.3 s with the copies, 93, 128, 68 and 78 ms without them. Data written in the first minute fell from
 about 105 MB to 36 MB.
 
-Balatro with warm file caches starts in 29 s (46.7 s with cold caches): about 13 s in Steam's launch tasks and two
-pressure-vessel containers, 8 s in Proton and Wine's services, 8 s from the game's process to its first frame.
+Balatro, Play to first frame: 28.6 s with warm file caches, 34.5 s after dropping them and 35.9 s as the first start
+after a reboot (3 reboots, 35.7-36.3 s). Of the warm start, about 3 s are Steam's launch tasks with the skipped
+evaluator, 6-10 s pressure-vessel's container, 8-12 s Proton, Wine's services and the prefix, and 7-8 s the game's
+process to its first frame. After a reboot the start also frees about 950 MB of memory, 90-370 MB of it by compressing
+Steam's into zram. Reading the files of the last start back into memory once the home screen was idle did not change
+the first start after a reboot (5 reboots, 35.0-36.6 s): the start still read about 210 MB from the SD card, against
+about 230 MB without it.
 
 - **Xalia** lets a gamepad drive the windows of Windows launchers (Hotline Miami's, for example), so it stays on. A game
   without a launcher window starts about 3 s sooner with `PROTON_USE_XALIA=0 %command%` (8 pairs, faster in 7).
@@ -221,6 +226,10 @@ Quit button (about 23 s that once); Steam's Exit Game ends Java before it writes
 the record Java builds an AOT cache in `~/.cache/duodeck-java` (67 MB, about 45 s at low priority, outside Steam). A new
 record is made when the game or Java changes; `DUODECK_JAVA_AOT=0 duodeck-java %command%` turns this off. The game's
 "Total time to load" was 62.0-62.8 s without the cache and 34.5-38.6 s with it, about 40 % less.
+
+From Play to the first frame of the menu with the AOT cache: 9.1-9.3 s with warm file caches (4 starts), 12.5-15.6 s
+after dropping them (3 starts, about 140 MB read from the SD card) and 18.4-25.1 s as the first start after a reboot (5
+reboots, the slowest when started about 2 minutes after the boot).
 
 Through Steam, Mindustry runs the main menu at 58.0-60.0 fps and Ground Zero at 55.2-59.3 fps (slowest 5 % 20-23 ms, GPU
 43-45 % busy, CPU 53-63 %); the game's main thread uses 77-83 % of a core. The gamepad works through Steam's template for
