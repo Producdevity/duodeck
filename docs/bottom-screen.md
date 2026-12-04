@@ -174,7 +174,7 @@ How it works:
   screen.
 - Leaving the page stops the helper with `SIGTERM`; it lifts both pads and releases any click first.
 
-Off the page the bottom screen is a touchscreen for the app as before.
+Off the page the bottom screen is a touchscreen for the app.
 
 Latency, with a finger written into the panel's event node at 125 Hz (the GT911's report rate): touch to the Deck report
 Steam reads (hidraw) 2.2 ms median, 6.1-9.3 ms p95; touch to the dot drawn 8.4-10 ms median, 16-29 ms p95. The app wakes

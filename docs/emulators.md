@@ -69,8 +69,8 @@ of the right shape wins, in this order:
 Only an equal title matches in every source: "Street Fighter II" is not "Street Fighter III", and an edition or disc tag
 in a title makes it a different game. Two games of one name at a source are no match.
 
-Any type no scraped source has is filled by libretro's covers and the artwork made on the device, as before. Game titles go
-to the three services, and ROM file names go to ScreenScraper.
+Any type no scraped source has is filled by libretro's covers and the artwork made on the device. Game titles go to
+the three services, and ROM file names go to ScreenScraper.
 
 **Settings** are plain text in `~/.config/duodeck/artwork.conf` of the Steam user, created private with comments on
 first use (`duodeck-artwork path`). One `Key=value` per line:
@@ -89,7 +89,7 @@ on and never shows a value; saving an empty field clears the setting.
 **Never fetched twice.** Downloads are kept in `~/.cache/duodeck/artwork/<source>/`. A game a source does not know is
 remembered for 14 days, and a game a source knows only in part is asked again after the same time. A rejected login, an
 exhausted ScreenScraper quota or a service that fails three times in a row stops that source for the rest of the run;
-none of it stops the others. With no settings and no network the job behaves as before, except that the Steam store is on
+none of it stops the others. With no settings the job asks only the Steam store, which is on
 by default; `SteamStore=off` turns it off. Login values are only sent to the service they belong to, and only on its API
 calls, never with a picture download.
 

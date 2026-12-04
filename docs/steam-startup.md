@@ -5,14 +5,14 @@ Time from the start of the Steam session to Steam's home screen on the RG DS (fl
 
 Result: no change to the image.
 - A warm start is limited by one CPU thread in Steam's web UI.
-- A cold start speeds up only if Steam's files are read ahead of time. At boot that read cannot start early enough to pay for itself.
+- A cold start speeds up only if Steam's files are read ahead of time. At boot that read cannot start early enough to
+  pay for itself.
 
 The one rule that matters: never clear the web UI's code cache (`Default/Code Cache/js`) in an updater or a session script. It saves about 11 s.
 
 ## Timing
 
-Seconds from the start of the Steam session to Steam's home screen with artwork, 3 runs each (flags `-gamepadui
--steamos3 -steampal -steamdeck`, signed in): 35.7 to 37.7 when Steam is relaunched inside the running session (warm),
+Seconds to the home screen with artwork, 3 runs each: 35.7 to 37.7 when Steam is relaunched inside the running session (warm),
 44.2 to 46.3 after a restart with the page cache dropped, which is what a boot looks like (cold). `duodeck-steam` takes
 1.3 to 1.5 s before it starts Steam, and none of it is waiting.
 
@@ -29,9 +29,11 @@ initramfs.
 
 ## Start-up movie
 
-Steam's own SteamOS start-up movie is 1920x1200 VP9 at 60 fps, decoded on the CPU while Steam loads. With it, the home screen comes about 7 s later.
+Steam's own SteamOS start-up movie is 1920x1200 VP9 at 60 fps, decoded on the CPU while Steam loads. With it, the
+home screen comes about 7 s later.
 
-Steam plays a file of the same name from `config/uioverrides/movies` instead. `duodeck-steam` puts one there according to `STARTUP_MOVIE` in `/etc/duodeck/session.conf`:
+Steam plays a file of the same name from `config/uioverrides/movies` instead. `duodeck-steam` puts one there
+according to `STARTUP_MOVIE` in `/etc/duodeck/session.conf`:
 
 | Value | Movie (640x480 VP8, 30 fps, in `/usr/share/duodeck`) |
 | --- | --- |
@@ -41,4 +43,5 @@ Steam plays a file of the same name from `config/uioverrides/movies` instead. `d
 | `black` | Half a second of black |
 | `steam` | Steam's own movie |
 
-A `steam_os_startup.webm` of your own in that folder is kept. `duodeck-steam` replaces only a file it placed itself, which it recognises by its content or by the checksum in `.duodeck-movie`.
+A `steam_os_startup.webm` of your own in that folder is kept. `duodeck-steam` replaces only a file it placed itself,
+which it recognises by its content or by the checksum in `.duodeck-movie`.

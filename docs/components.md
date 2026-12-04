@@ -29,8 +29,8 @@ The first start through a new tool takes longer: Proton links the game's prefix 
 showed its window after 115-120 s the first time and after 45 s the next time (105 s with Valve's Proton).
 
 A game's component choices are part of its [profile](profiles.md): `set <appid> <kind> <version>` writes them there, and
-for a game that has a profile they now also apply when Steam runs the game with Valve's Proton, not only with a
-DuoDeck tool (the hook in `user_settings.py` starts Proton again from a copy of its folder, as for the Direct3D split).
+for a game that has a profile they also apply when Steam runs the game with Valve's Proton, not only with a DuoDeck
+tool (the hook in `user_settings.py` starts Proton again from a copy of its folder, as for the Direct3D split).
 The global choice still applies only through DuoDeck's tools. The tool list also holds `duodeck-linux-scout` for
 Linux games on Steam's runtime; it has no components, only the profile.
 

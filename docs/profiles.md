@@ -35,8 +35,8 @@ The shipped profiles are the files in `/usr/share/duodeck/profiles/`. Every key,
 `fex` keys: `tso` (`FEX_TSOENABLED`), `x87_reduced_precision`, `gl_thunks` (FEX's OpenGL pass-through to the
 handheld's driver), `glthread` (Mesa's GL worker thread), `multiblock`. How each reaches FEX depends on the route
 (below); a key a route cannot use is logged as ignored, for example `gl_thunks` under Proton. On Steam's runtime route
-`gl_thunks`, `glthread` and `multiblock` are on for every game without a profile; `false` opts a game out. `components` takes the
-same kinds and versions as `duodeck-components set`. `args.add` goes right after the game's executable (`args.exe`;
+`gl_thunks`, `glthread` and `multiblock` are on for every game without a profile; `false` opts a game out. `components`
+takes the same kinds and versions as `duodeck-components set`. `args.add` goes right after the game's executable (`args.exe`;
 the end of the command when absent), so the game's own and Steam's arguments come later and win. A Source game stops at
 512 characters of command line; `profile check` warns past about 450.
 
@@ -45,11 +45,10 @@ the end of the command when absent), so the game's own and Steam's arguments com
 Lowest first: `session.conf`, the shipped profile (common, then the SoC's, then the device's; a missing one is
 skipped), your override, Steam's launch options. The SoC and device come from `/etc/duodeck/device` (`DEVICE=`,
 `SOC=`, written by the image build from `devices/<name>/device.conf`; the RG DS is `anbernic-rg-ds` and `rk3568`, the
-names of the folders); `DUODECK_DEVICE` and `DUODECK_SOC` override it
-in tests. Layers merge key by key, `null` removes a key, and a list is replaced: a device file that changes `args.add`
-or `files` must restate the whole list. A device's `files` sources are looked up in its own folder, then the SoC's,
-then the common one. A profile variable goes in
-when the variable is unset or still holds the `session.conf` value. Otherwise a launch option set it, its value
+names of the folders); `DUODECK_DEVICE` and `DUODECK_SOC` override it in tests. Layers merge key by key, `null`
+removes a key, and a list is replaced: a device file that changes `args.add` or `files` must restate the whole list. A
+device's `files` sources are looked up in its own folder, then the SoC's, then the common one. A profile variable goes
+in when the variable is unset or still holds the `session.conf` value. Otherwise a launch option set it, its value
 stays and the launch record says so (`"from": "launch_options"`, with the profile's value). A launch option that sets
 the FEX settings (`STEAM_COMPAT_FEX_CONFIG`, `FEX_APP_CONFIG`) keeps FEX's side of the profile out of the way.
 
@@ -70,8 +69,8 @@ The first hook of a launch sets `DUODECK_PROFILE_APPLIED=<appid>`; later hooks o
 ### Why a tool of its own on the runtime route
 
 Steam runs a program's own Linux tool alone, without the FEX and runtime layers. So the tool builds the chain Steam
-wraps around its own tools (the FEX tool, the container runtime, scout inside it): it reads `commandline` from the `toolmanifest.vdf` of each layer (FEX-Emu, SteamLinuxRuntime_soldier,
-SteamLinuxRuntime), sets `STEAM_COMPAT_TOOL_PATHS` and `STEAM_COMPAT_MOUNTS` as Steam does, and runs it. Valve's
+wraps around its own tools (the FEX tool, the container runtime, scout inside it): it reads `commandline` from the
+`toolmanifest.vdf` of each layer (FEX-Emu, SteamLinuxRuntime_soldier, SteamLinuxRuntime), sets `STEAM_COMPAT_TOOL_PATHS` and `STEAM_COMPAT_MOUNTS` as Steam does, and runs it. Valve's
 runtime changes are followed because the command lines come from the manifests at each launch. A launch option on such
 a game still works, because the tool changes nothing the options set.
 
@@ -99,14 +98,15 @@ next Steam start (with a `.duodeck.bak` copy), before Steam starts. An entry tha
 other entries still apply.
 
 `profile set 370360 components.dxvk sarek-1.14.1` and `duodeck-components set` write the same thing: a game's
-component choice is part of its profile. Components now apply under Valve's Proton as well as under DuoDeck's tools,
-for a game that has a profile.
+component choice is part of its profile. For a game that has a profile, components apply under Valve's Proton as well
+as under DuoDeck's tools.
 
 ## Migration
 
 `profile migrate` reads each account's `LaunchOptions` and sorts them: `VAR=x` before `%command%` into `env` (or
 `fex.*` for known keys), words after it into `args.add`, `duodeck-sarek` into `components.dxvk`. Anything it does not
-know stays in the launch options and is reported. With APPIDs it looks at those games only. Without `--apply` it prints the plan and writes nothing.
+know stays in the launch options and is reported. With APPIDs it looks at those games only. Without `--apply` it
+prints the plan and writes nothing.
 
 ## Reverting
 
@@ -121,8 +121,8 @@ DuoDeck changes two things in Steam's files: a game's compatibility tool (`profi
 
 ## Files
 
-A profile may place files in a game's folder (a config file for the game's engine). They pass a guard: a relative path inside the
-install folder, no `..`, no link out; never under `userdata`, `compatdata` or `steamapps`; never a save path
+A profile may place files in a game's folder (a config file for the game's engine). They pass a guard: a relative path
+inside the install folder, no `..`, no link out; never under `userdata`, `compatdata` or `steamapps`; never a save path
 (`save/`, `*.sav`); never a file listed in the game's `remotecache.vdf`; and only a file DuoDeck placed itself, checked
 by its sha256 in `profiles/.placed.json`. An identical file already there is left alone and not recorded, so `off`
 never removes it; a different one is left and reported. The `remotecache.vdf` check only knows files Steam Cloud has
@@ -130,8 +130,8 @@ already synced: a path it has not seen yet passes, so keep profile files away fr
 
 ## The launch record
 
-`launches/<appid>.json`: time, hook, route, the IDs Steam gave the launch, the device, the profile layers (with their scope and sha256),
-each variable with where it came from, the arguments added, the files, the FEX app config, warnings and errors. The
+`launches/<appid>.json`: time, hook, route, the IDs Steam gave the launch, the device, the profile layers (with their
+scope and sha256), each variable with where it came from, the arguments added, the files, the FEX app config, warnings and errors. The
 native hook writes `launches/<appid>.native.log` instead. `status` shows the last launch and flags a game whose
 Steam tool is not the profile's.
 
