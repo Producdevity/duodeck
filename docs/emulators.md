@@ -263,6 +263,32 @@ it beats the run-to-run spread. None of these beat it, so the builds and the lau
 for the Cortex-A55 (20.33 against 20.39 fps), Azahar built with `-mcpu=cortex-a55` and LTO (49.7 against 50.0 fps), and
 holding `/dev/cpu_dma_latency` at 0 while melonDS or Dolphin runs.
 
+Dolphin 2609b on GameCube games, in emulated vblanks per second over the same stretch of each game (60 is full
+speed), mean of three alternated runs with the spread in brackets:
+
+| Scene | Bound by | Before | After |
+| --- | --- | --- | --- |
+| A platformer's title screen | GPU vertex/tiler work | 29.7 (0.5) | 51.3 (0.5) |
+| An action-adventure's title screen | GPU fragment work | 29.5 (0.4) | 30.6 (0.1) |
+| A racing game's intro | Dolphin's CPU thread | 19.2 (0.3) | 19.2 (0.2), host index range only |
+
+- PanVK finds the vertex range of every indexed draw with jobs on the GPU's vertex/tiler slot. Mesa patch `0011`'s
+  driconf option `pan_host_index_range` reads it on the CPU instead, and `/usr/share/drirc.d/10-duodeck-panvk.conf`
+  now sets it for Dolphin too: Dolphin writes index data with the CPU before it records the draw. On the
+  platformer the vertex/tiler slot went from 98 % to 17 % busy.
+- `CPUCull = True` in Dolphin's `GFX.ini` drops draws whose vertices are all culled before they reach the GPU, with
+  no change to the picture: 29.7 to 36.5 on its own on the platformer. Settings are copied on first start only, so
+  an existing Dolphin setup gets it from Reset settings.
+- Not kept: OpenGL ES instead of Vulkan (31.3 on the platformer, 26.6 on the action-adventure: Panfrost's GL driver
+  then holds the video thread at 77 %), pinning the CPU thread to its own core (17.2 against 18.3), transparent huge
+  pages (TLB walks are under 1 % of the misses), Dolphin master (18.6 against 18.3) and `JITFollowBranch = False`
+  (5 % fewer CPU-thread cycles, inside the run-to-run spread).
+- The CPU thread spends 43 % of its cycles waiting for instructions: the JIT's code does not fit the 32 KB
+  instruction cache or the 512 KB shared L3, and most of its DRAM reads are instruction fetches.
+- `SyncOnSkipIdle = False` brings both GPU-bound scenes to full speed and the racing intro from 30 % to 76 %, but
+  the games then draw every other vblank (27 to 33 fps shown) and Dolphin rates it as risky for stability, so it
+  stays on.
+
 - Dolphin's CMake appends `-march=armv8-a+crc` after the flags it is given, so `-mcpu=cortex-a55` alone only
   changes instruction scheduling. The ISA needs `-DFLAG_C_HAVE_ARCH_ARMV8=OFF -DFLAG_CXX_HAVE_ARCH_ARMV8=OFF`
   and the `-march` flag in `CMAKE_C_FLAGS_RELEASE` and `CMAKE_CXX_FLAGS_RELEASE`. Dolphin's CPU thread stays at
