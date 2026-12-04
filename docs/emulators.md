@@ -270,7 +270,7 @@ speed), mean of three alternated runs with the spread in brackets:
 | --- | --- | --- | --- |
 | A platformer's title screen | GPU vertex/tiler work | 29.7 (0.5) | 51.3 (0.5) |
 | An action-adventure's title screen | GPU fragment work | 29.5 (0.4) | 30.6 (0.1) |
-| A racing game's intro | Dolphin's CPU thread | 19.2 (0.3) | 19.2 (0.2), host index range only |
+| A racing game's intro | Dolphin's CPU thread | 19.2 (0.3) | 19.2 (0.2); with both changes 19.4 against 19.1 (2 pairs) |
 
 - PanVK finds the vertex range of every indexed draw with jobs on the GPU's vertex/tiler slot. Mesa patch `0011`'s
   driconf option `pan_host_index_range` reads it on the CPU instead, and `/usr/share/drirc.d/10-duodeck-panvk.conf`
