@@ -171,11 +171,16 @@ until the game's overview is loaded (at most 120 s), so such a launch starts onc
 
 `holdrelease` is not an effect either. Steam repeats a held direction with a timer in the page and stops it when its
 release message arrives (see [Where a press goes](#where-a-press-goes)). `steam-effects` reads InputPlumber's virtual
-Steam controller (`hidraw`, Valve's vendor id) and sends each D-pad release to `SharedJSContext` as an F21-F24 key-up,
-keys Steam does not map. Key events take Chromium's input queue, so the page sees them before Steam's own message. The
-page script finds Steam's repeat generator by what it does (a class with `DispatchButtonDown` whose generator calls
-`setInterval`), not by name, and stops it on that key-up. If no such generator is found within 2 minutes it adds
-nothing, and Steam repeats as before.
+Steam controller (`hidraw`, Valve's vendor id). When neither the D-pad nor the left stick holds a direction any more, it
+sends that release to `SharedJSContext` as an F21-F24 key-up, keys Steam does not map. Steam's UI presses a direction
+from the left stick at 65 % deflection and releases it below 62 %; the watcher counts the stick as holding from 60 %, so
+it never sends a release before Steam would. Key events take Chromium's input queue, so the page sees them before
+Steam's own message. The page script finds Steam's repeat generator by what it does (a class with `DispatchButtonDown`
+whose generator calls `setInterval`), not by name, and stops it on that key-up. If no such generator is found within 2
+minutes it adds nothing, and Steam repeats as before.
+
+Steam itself sends a direction's release when either the D-pad or the stick lets go of it, even if the other still holds
+it, so holding both and letting go of one stops the repeat, with or without `holdrelease`.
 
 `STEAM_UI_LIGHT_EFFECTS=0` turns the effects off; the pipe, the relay, `launchwait` and `holdrelease` stay.
 
@@ -233,6 +238,12 @@ is older in the queue, so it runs first and starts one more move. In one traced 
 the extra move started at 1642 ms and Steam's release ran at 1712 ms. Stock, 10 of 18 holds (0.6, 1.0 and 1.5 s) moved
 one card too far, more often the longer the hold. With `holdrelease`, 0 of 18 did, measured alternately on the home
 screen. Taps, the moves made while held and the first repeat (429 ms against 433 ms) stayed the same.
+
+The same A/B on the library grid, Quick Access and a Settings list (6 holds each way at 0.6, 1.0 and 1.5 s): a repeat
+that Steam's schedule made due after the release still ran in 8, 21 and 13 of 36 holds stock, and in 1, 0 and 0 with
+`holdrelease`. The left stick held on the library grid went from 3 of 36 to 0. In the remaining hold the repeat was due
+14 ms after the release, and the busy page got the release 53 ms after it. A repeat due just before the release can
+still start a few ms after it, as stock. Taps (one move) and the first repeat (411-421 ms) did not change.
 
 The device tree polls the Quick Access key (an ADC key) every 8 ms instead of 64
 (`devices/anbernic-rg-ds/patches/0003-*`), which takes about 28 ms off that key on average.

@@ -46,9 +46,10 @@ rebuilt when Steam adds styles. <options> is a comma list:
             for the next frame; with focusfirst, about 60 ms off the first frame after a press
   launchwait  in SharedJSContext, a game launched while Steam is still starting waits for Steam's UI to load the
             game's details instead of stalling for good at ShowInterstitials (not a visual effect)
-  holdrelease  a held D-pad stops repeating when the controller reports the release: this reads InputPlumber's
-            virtual Steam controller and sends each D-pad release to SharedJSContext as a key event, which the page
-            handles before Steam's own release message (not a visual effect)
+  holdrelease  a held direction stops repeating when the controller reports the release: this reads InputPlumber's
+            virtual Steam controller and, once neither the D-pad nor the left stick holds a direction, sends its
+            release to SharedJSContext as a key event, which the page handles before Steam's own release message
+            (not a visual effect)
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import json
 import os
@@ -640,10 +641,28 @@ HOLDRELEASE_JS = r"""
 
 
 class DpadWatch:
-    """D-pad releases on InputPlumber's virtual Steam controller (Valve hidraw nodes, Deck state reports), sent as
-    key-up events to each SharedJSContext session for HOLDRELEASE_JS."""
+    """Direction releases on InputPlumber's virtual Steam controller (Valve hidraw nodes, Deck state reports), sent
+    as key-up events to each SharedJSContext session for HOLDRELEASE_JS."""
 
     KEYS = {0: ("F21", 0x84), 1: ("F22", 0x85), 2: ("F23", 0x86), 3: ("F24", 0x87)}  # report byte 9: up right left down
+    # Steam's UI presses a direction from the left stick at 65 % deflection on the axis, more off the axis, and
+    # releases it below 62 %. Counting the stick from 60 % and within 67.5 degrees of a direction errs towards held,
+    # which leaves that release to Steam.
+    STICK = (0.6 * 32767) ** 2
+    SECTOR = 0.38
+
+    @classmethod
+    def held(cls, d):
+        bits = d[9] & 15
+        if len(d) >= 52:
+            x, y = struct.unpack_from("<2h", d, 48)  # left stick, y up
+            m2 = x * x + y * y
+            if m2 >= cls.STICK:
+                lim = cls.SECTOR * cls.SECTOR * m2
+                for bit, v in enumerate((y, x, -x, -y)):
+                    if v > 0 and v * v > lim:
+                        bits |= 1 << bit
+        return bits
 
     def __init__(self, pipe, sessions):
         self.pipe, self.sessions = pipe, sessions
@@ -685,7 +704,8 @@ class DpadWatch:
                             continue
                         if len(d) < 10 or d[0] != 1 or d[2] != 9:
                             continue
-                        gone, held[fd] = held[fd] & ~d[9] & 15, d[9] & 15
+                        now = self.held(d)
+                        gone, held[fd] = held[fd] & ~now, now
                         for bit in range(4):
                             if gone & (1 << bit):
                                 self.release(bit)
