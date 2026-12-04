@@ -9,6 +9,17 @@ settings, and DuoDeck never lowers quality by default. Settings that do lower it
 override ([Portal](games.md#lower-settings-opt-in) has an example). A profile never touches saves, and Steam's launch
 options still win over it.
 
+## When a game gets a profile
+
+- A fix that helps many games goes in the general default (the image, `session.conf`, a driver or tool setting), not
+  in profiles. A profile is for what belongs to one game, such as its start arguments or a FEX setting only it needs.
+- A Steam game's own settings live in its profile, never in a check for its app ID in code. A setting the format
+  cannot hold yet gets a new profile key.
+- Settings for an emulator or engine as a whole stay with it (its template, or a driver setting matched by its name);
+  settings for one emulated game stay in that emulator's own per-game files.
+- Every shipped profile states its measured gain in `notes` and points to the measurement in `evidence`. A setting
+  without a measurement is not shipped.
+
 ## Where profiles live
 
 | What | Path |
