@@ -42,7 +42,8 @@ if [ -d "$scout" ]; then
   [ -d "$legacy" ] && export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$legacy/x86_64:$legacy/i386"
 fi
 
-# Profile: rendered per app by "duodeck-components profile render" (docs/profiles.md); a launch option wins; DUODECK_PROFILE=0 / DUODECK_PROFILES=0 switch it off.
+# Profile: rendered per app by "duodeck-components profile render" (docs/profiles.md). A launch option wins;
+# DUODECK_PROFILE=0 or DUODECK_PROFILES=0 switches it off.
 profiles_off() {
   [ "$(sed -n 's/^[[:space:]]*DUODECK_PROFILES=\([^#]*\).*/\1/p' /etc/duodeck/session.conf 2>/dev/null | tail -n 1 | tr -d "\"' \t")" = 0 ]
 }
