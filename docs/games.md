@@ -27,7 +27,18 @@ needs 15-25 s to write that back while the game starts, and any file write by th
 for an ext4 journal commit queued behind it. The same hook leaves a copy in place when its size and modification time
 match the source. A 32-bit Direct3D 9 test that writes a Proton log, 4 alternating starts per arm: longest frame 1.3,
 8.3, 1.5 and 6.3 s with the copies, 93, 128, 68 and 78 ms without them. Data written in the first minute fell from
-about 105 MB to 36 MB.
+about 105 MB to 36 MB. Measured again on 2026-12-04 with the current image: 84, 72, 83 and 109 ms, 28-30 MB.
+Proton Experimental (ARM64) with the hook: 45, 59, 903 and 76 ms. GE-Proton 11-14 writes 178 MB of Wine's `+seh`
+channel into that log at every start, so it ran with the log minus `+seh`: 72-97 MB written without the hook and 33-36 MB
+with it. Interleaved with Proton 11.0 (ARM64) under the same log, both had a frame of 1-2 s in 1 or 2 of 4 starts, a
+write by the test waiting for the journal. What each start still rewrites is mostly FEX's code cache (5.4 MB) and the
+prefix's `system.reg` (3.9 MB).
+
+Without the skip, 2 of 10 starts of the same test hung until killed. A thread had waited 6-7 s for the ext4 journal
+while wineserver was reading its memory. The kernel lacked `CONFIG_CROSS_MEMORY_ATTACH`, so wineserver used ptrace:
+it stops the thread and gives up waiting after 3 s. The stop still arrives later and leaves the game's other threads
+stopped for good. The skip only made such waits rarer. The kernel now has the option: 0 of 10 starts without the skip
+hung.
 
 Balatro, Play to first frame: 28.6 s with warm file caches, 34.5 s after dropping them and 35.9 s as the first start
 after a reboot (3 reboots, 35.7-36.3 s). Of the warm start, about 3 s are Steam's launch tasks with the skipped
@@ -54,6 +65,12 @@ the prefix up, starts Proton again from a copy of its folder built from symlinks
 `~/.local/share/Steam/duodeck-sarek/`. The copy's DXVK folder holds Sarek's `d3d11`, `d3d10core` and `dxgi`, and `d3d9`
 is switched back to Wine's own, so Wine's `d3d10.dll` calls Sarek's `d3d10core`. The copy is rebuilt when Proton or
 Sarek changes. Proton's folder and the game's folder are not changed.
+
+`duodeck-steam` copies the hook into Steam's Proton builds and into GE-Proton builds that `duodeck-components` installed,
+and `duodeck-components` also copies it at install. Proton 11.0 (ARM64), Proton Experimental (ARM64) and GE-Proton 11-14
+split this way. Valve's x86-64 Proton - Experimental has no ARM64 DXVK folder, so it gets no split. GE-Proton replaces
+links in the prefix to builtin DLLs outside its own folder with copies; the hook makes it count its original folder as
+its own, so a GE prefix is 415 MB instead of 1.1 GB (367 MB without the hook).
 
 - `DUODECK_D3D11=wined3d %command%` as launch options puts everything on WineD3D for that game;
   `DUODECK_D3D11=wined3d` in `session.conf` does it for every game.

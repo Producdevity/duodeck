@@ -101,7 +101,8 @@ Only the game uses it: Steam, gamescope and other games keep the system Mesa. Th
 pointed at the component's files.
 
 **Proton (`proton`).** GE-Proton's ARM64 builds, as a base for DuoDeck's tools. Valve's Proton stays Steam's to
-install and update.
+install and update. An installed build gets DuoDeck's `user_settings.py`, so Direct3D 10 and 11 games run on
+DXVK-Sarek and the per-start copy skip applies ([games.md](games.md)).
 
 ## Where builds come from
 
