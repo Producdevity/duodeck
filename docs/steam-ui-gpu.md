@@ -120,8 +120,8 @@ for the web helper start. It:
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so opening
    them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,launchwait <dir>`
-   (only `launchwait` with `STEAM_UI_LIGHT_EFFECTS=0`), which
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,launchwait,holdrelease <dir>`
+   (only `launchwait,holdrelease` with `STEAM_UI_LIGHT_EFFECTS=0`), which
    opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
@@ -169,7 +169,15 @@ while Steam is still loading, not from the Play button, which appears later) thr
 `ShowInterstitials` until Steam restarts. `launchwait` holds game action events and `GetActiveGameActions`, in order,
 until the game's overview is loaded (at most 120 s), so such a launch starts once Steam is ready.
 
-`STEAM_UI_LIGHT_EFFECTS=0` turns the effects off; the pipe, the relay and `launchwait` stay.
+`holdrelease` is not an effect either. Steam repeats a held direction with a timer in the page and stops it when its
+release message arrives (see [Where a press goes](#where-a-press-goes)). `steam-effects` reads InputPlumber's virtual
+Steam controller (`hidraw`, Valve's vendor id) and sends each D-pad release to `SharedJSContext` as an F21-F24 key-up,
+keys Steam does not map. Key events take Chromium's input queue, so the page sees them before Steam's own message. The
+page script finds Steam's repeat generator by what it does (a class with `DispatchButtonDown` whose generator calls
+`setInterval`), not by name, and stops it on that key-up. If no such generator is found within 2 minutes it adds
+nothing, and Steam repeats as before.
+
+`STEAM_UI_LIGHT_EFFECTS=0` turns the effects off; the pipe, the relay, `launchwait` and `holdrelease` stay.
 
 ### Results
 
@@ -218,9 +226,15 @@ the IPC to the page take about 5 ms; Steam's carousel scroll animation then runs
 CPU-bound page task (React render, style, paint) commits the frame 160 ms later; raster, GPU draw and swap take 100 ms.
 The scroll animation is Steam's design.
 
-Releasing a held D-pad reaches the controller report in 0.8 ms but the page 149-628 ms later (median 242), because the page
-is busy re-rendering each repeat and Steam's held-direction repeat is a timer in the page: every hold moves one card too
-far. The device tree polls the Quick Access key (an ADC key) every 8 ms instead of 64
+Steam repeats a held direction with a timer in the page: 400 ms, then every 50 ms. The release reaches the controller
+report in under 1 ms and the web helper's renderer within about 6 ms. There it waits behind Steam's other messages to
+the page, which Chromium runs one per task, between frames that take 100-400 ms while a card scrolls. The repeat timer
+is older in the queue, so it runs first and starts one more move. In one traced 1.0 s hold, the release came at 1005 ms,
+the extra move started at 1642 ms and Steam's release ran at 1712 ms. Stock, 10 of 18 holds (0.6, 1.0 and 1.5 s) moved
+one card too far, more often the longer the hold. With `holdrelease`, 0 of 18 did, measured alternately on the home
+screen. Taps, the moves made while held and the first repeat (429 ms against 433 ms) stayed the same.
+
+The device tree polls the Quick Access key (an ADC key) every 8 ms instead of 64
 (`devices/anbernic-rg-ds/patches/0003-*`), which takes about 28 ms off that key on average.
 
 ### Measured without gain

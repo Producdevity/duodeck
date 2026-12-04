@@ -46,15 +46,20 @@ rebuilt when Steam adds styles. <options> is a comma list:
             for the next frame; with focusfirst, about 60 ms off the first frame after a press
   launchwait  in SharedJSContext, a game launched while Steam is still starting waits for Steam's UI to load the
             game's details instead of stalling for good at ShowInterstitials (not a visual effect)
+  holdrelease  a held D-pad stops repeating when the controller reports the release: this reads InputPlumber's
+            virtual Steam controller and sends each D-pad release to SharedJSContext as a key event, which the page
+            handles before Steam's own release message (not a visual effect)
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import json
 import os
 import queue
+import select
 import shutil
 import socket
 import struct
 import sys
 import threading
+import time
 
 PAGE_JS = r"""
 (() => {
@@ -567,6 +572,131 @@ LAUNCHWAIT_JS = r"""
 """
 
 
+# Steam repeats a held direction with a timer in the page (400 ms, then every 50 ms) and stops it when its release
+# message arrives. That message waits behind Steam's other messages to the page, which Chromium hands over one per
+# task, while the page renders the last move; the timer, older in the queue, moved one card further. Key events take
+# Chromium's input queue, which runs first. F21-F24 are keys Steam does not map.
+HOLDRELEASE_JS = r"""
+(() => {
+  if (window.__duodeckHoldReleaseState) return 'again';
+  window.__duodeckHoldReleaseState = 'waiting';
+  let tries = 0;
+  const patch = () => {
+    const c = self.webpackChunksteamui;
+    if (!c || c.push === Array.prototype.push) return false;
+    let req;
+    c.push([[Symbol('duodeck')], {}, (r) => { req = r; }]);
+    if (!req || !req.m) return false;
+    const get = (id) => req.c ? req.c[id] && req.c[id].exports : req(id);
+    let gen = null;
+    for (const id of Object.keys(req.m)) {
+      const src = String(req.m[id] || '');
+      if (!src.includes('m_inputRepeatGenerator') || !src.includes('firstRepeatInterval_ms')) continue;
+      for (const v of Object.values(get(id) || {})) {
+        if (typeof v !== 'function' || !v.prototype || typeof v.prototype.DispatchButtonDown !== 'function') continue;
+        try { gen = new v().m_ButtonRepeatHandler.m_inputRepeatGenerator; } catch (e) {}
+      }
+    }
+    const p = gen && Object.getPrototypeOf(gen);
+    if (!p || !('m_ActiveInputId' in gen) || typeof p.Reset !== 'function' ||
+        !String(p.HandleInputButtonDown).includes('setInterval')) return false;
+    const active = new Set();
+    if (!Object.prototype.hasOwnProperty.call(p, '__duodeckHoldRelease')) {
+      const down = p.__duodeckHoldRelease = p.HandleInputButtonDown;
+      p.HandleInputButtonDown = function (...a) {
+        const r = down.apply(this, a);
+        if (this.m_ActiveInputId !== undefined) {
+          this.__duodeckSince = performance.timeOrigin + performance.now();
+          active.add(this);
+        }
+        return r;
+      };
+    }
+    const buttons = { F21: 9, F22: 12, F23: 11, F24: 10 };  // Steam's DIR_UP, DIR_RIGHT, DIR_LEFT, DIR_DOWN
+    window.__duodeckHoldReleased = 0;
+    window.__duodeckHoldRelease = (e) => {
+      const b = buttons[e.code];
+      if (b === undefined) return;
+      // a repeat that started after the release belongs to a newer press
+      const at = performance.timeOrigin + e.timeStamp;
+      for (const g of active) {
+        if (g.m_ActiveInputId === undefined) active.delete(g);
+        else if (g.m_ActiveInputId === b && g.__duodeckSince <= at) {
+          g.Reset();
+          active.delete(g);
+          window.__duodeckHoldReleased++;
+        }
+      }
+    };
+    addEventListener('keyup', window.__duodeckHoldRelease, { capture: true });
+    window.__duodeckHoldReleaseState = 'patched';
+    return true;
+  };
+  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  loop();
+  return 'installed';
+})()
+"""
+
+
+class DpadWatch:
+    """D-pad releases on InputPlumber's virtual Steam controller (Valve hidraw nodes, Deck state reports), sent as
+    key-up events to each SharedJSContext session for HOLDRELEASE_JS."""
+
+    KEYS = {0: ("F21", 0x84), 1: ("F22", 0x85), 2: ("F23", 0x86), 3: ("F24", 0x87)}  # report byte 9: up right left down
+
+    def __init__(self, pipe, sessions):
+        self.pipe, self.sessions = pipe, sessions
+        threading.Thread(target=self.run, daemon=True).start()
+
+    @staticmethod
+    def nodes():
+        found = []
+        for h in sorted(os.listdir("/sys/class/hidraw")):
+            try:
+                with open("/sys/class/hidraw/%s/device/uevent" % h) as f:
+                    if ":000028DE:" in f.read().upper():
+                        found.append("/dev/" + h)
+            except OSError:
+                pass
+        return found
+
+    def release(self, bit):
+        code, vk = self.KEYS[bit]
+        for session in list(self.sessions):
+            self.pipe.send("Input.dispatchKeyEvent", session, type="keyUp", code=code, key=code,
+                           windowsVirtualKeyCode=vk, timestamp=time.time())
+
+    def run(self):
+        while True:
+            fds = []
+            for path in self.nodes():
+                try:
+                    fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+            held = dict.fromkeys(fds, 0)
+            try:
+                while fds:
+                    for fd in select.select(fds, [], [], 10)[0]:
+                        try:
+                            d = os.read(fd, 64)
+                        except BlockingIOError:
+                            continue
+                        if len(d) < 10 or d[0] != 1 or d[2] != 9:
+                            continue
+                        gone, held[fd] = held[fd] & ~d[9] & 15, d[9] & 15
+                        for bit in range(4):
+                            if gone & (1 << bit):
+                                self.release(bit)
+            except OSError:
+                pass
+            for fd in fds:
+                os.close(fd)
+            # the controller was removed or is not there yet
+            time.sleep(5)
+
+
 class Pipe:
     def __init__(self, fifo):
         self.out = open(os.path.join(fifo, "in"), "wb", buffering=0)
@@ -797,9 +927,10 @@ class Relay:
             pass
 
 
-def handler(pipe, js=None, shared_js=None):
+def handler(pipe, js=None, shared_js=None, shared_sessions=None):
     attaching = {}  # request id -> (target id, script)
     attached = set()
+    sessions = {}  # target id -> session id, SharedJSContext only
     pipe.send("Target.setDiscoverTargets", discover=True)
 
     def consider(info):
@@ -820,7 +951,10 @@ def handler(pipe, js=None, shared_js=None):
         if method in ("Target.targetCreated", "Target.targetInfoChanged"):
             consider(m["params"]["targetInfo"])
         elif method == "Target.targetDestroyed":
-            attached.discard(m["params"]["targetId"])
+            tid = m["params"]["targetId"]
+            attached.discard(tid)
+            if shared_sessions is not None:
+                shared_sessions.discard(sessions.pop(tid, None))
         elif m.get("id") in attaching:
             tid, src = attaching.pop(m["id"])
             session = (m.get("result") or {}).get("sessionId")
@@ -830,6 +964,9 @@ def handler(pipe, js=None, shared_js=None):
             # documents this window loads later (Steam UI reloads), then the current one
             pipe.send("Page.addScriptToEvaluateOnNewDocument", session, source=src)
             pipe.send("Runtime.evaluate", session, expression=src)
+            if src is shared_js and shared_sessions is not None:
+                sessions[tid] = session
+                shared_sessions.add(session)
 
     return handle
 
@@ -846,10 +983,13 @@ def main():
         print(f"steam-effects: no relay socket: {e!r}", file=sys.stderr)
     try:
         shared_scripts = {"snapscroll": SNAPSCROLL_JS, "navpin": NAVPIN_JS, "focusfirst": FOCUSFIRST_JS,
-                          "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS}
+                          "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS, "holdrelease": HOLDRELEASE_JS}
         shared = ";\n".join(js for k, js in shared_scripts.items() if opts.get(k))
         page = PAGE_JS.replace("__OPTS__", json.dumps(opts)) if set(opts) - set(shared_scripts) else None
-        handle = handler(pipe, page, shared or None)
+        shared_sessions = set()
+        if opts.get("holdrelease"):
+            DpadWatch(pipe, shared_sessions)
+        handle = handler(pipe, page, shared or None, shared_sessions)
         for m in pipe.messages():
             if relay and relay.route(m):
                 continue

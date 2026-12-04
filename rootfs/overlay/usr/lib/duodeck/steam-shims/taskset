@@ -10,8 +10,8 @@ if [ "$1" = 0x7c ]; then
   # AllowUndamagedNonrootRenderPassToSkip lets the compositor reuse render passes that did not change.
   feat=AllowUndamagedNonrootRenderPassToSkip
   for a; do case $a in --enable-features=*) feat=${a#--enable-features=},$feat ;; esac; done
-  # launchwait is a launch fix, not an effect, so it runs whatever STEAM_UI_LIGHT_EFFECTS says
-  opts=launchwait
+  # launchwait and holdrelease are fixes, not effects, so they run whatever STEAM_UI_LIGHT_EFFECTS says
+  opts=launchwait,holdrelease
   [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && opts=anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,$opts
   # WEBHELPER_EXTRA_ARGS is a list of words
   if fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") && mkfifo "$fifo/in" "$fifo/out"; then
