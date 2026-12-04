@@ -29,6 +29,8 @@ the screen. Frames on screen per s, GPU off against on:
 | Quick Access open over Balatro, game fps | 28.4-28.6 | 28.4-28.5 |
 | Cold session start to home screen | 50.0-50.5 s | 46.5-47.8 s |
 
+- The Quick Access row was measured before linear client buffers. With them the game holds about 34 fps with the GPU on
+  ([Web helper flags](#web-helper-flags)).
 - With a game in front, Steam's UI does no GPU work in either mode.
 - With the GPU off, Quick Access over a game leaves the screen left of the menu black. With the GPU on the game shows
   there.
@@ -67,9 +69,34 @@ The frame time goes to render passes that come from Steam's CSS: 12 backdrop blu
 100 px), 13 elements with blur, saturate and brightness filters, 11 multiply blends, 3 masks and 44 opacity groups on
 the home page. Command-line switches cannot change that; [Light effects](#light-effects) does.
 
-Quick Access over a game: the game drops from 34 to about 28 fps with the menu open and still and to about 22 fps while
-moving through it. gamescope composites the menu on the GPU because the display has one plane that can take the menu's
-AFBC buffer (see `packages/gamescope/README.md`).
+Quick Access over a game (Balatro at its main menu, three rounds): the game runs at 33.6-35.4 fps alone, about 34 with
+the menu open and still, and 26-28 while moving through it ([Performance overlay](#performance-overlay)). With linear
+client buffers gamescope shows the menu on its own display plane; before that it composited the menu on the GPU and the
+game dropped to about 28 with the menu still (see `packages/gamescope/README.md`).
+
+## Performance overlay
+
+With `PERF_OVERLAY=1` gamescope runs MangoHud's `mangoapp`. It cost Steam's UI about a sixth of its frames, fixed by two
+patches in `packages/mangohud`:
+
+- `0002`: once the first frame message came, mangoapp drew and swapped at the display rate, because it never cleared
+  the flag. It now draws once per frame of the app, as MangoHud's master branch does.
+- `0003`: while Steam's UI has focus the HUD is empty, yet each frame of the UI still sent a cleared mangoapp frame
+  through Xwayland and gamescope. It now sends one cleared frame and waits until the HUD has something to show.
+
+Overlay at level 1, old against new mangoapp in three alternating pairs, frames per s, mean (range):
+
+| | Before | After |
+| --- | --- | --- |
+| Home, D-pad left and right | 30.4 (26.6-33.3) | 35.9 (35.3-36.5) |
+| Quick Access on home, D-pad up and down | 31.3 (30.8-31.8) | 34.8 (34.3-35.2) |
+| Home idle, CPU of all 4 cores | 17-21 % | 12-13 % |
+| Quick Access over Balatro, still: game fps | 31.8-35.1 | 34.8-35.3 |
+| Quick Access over Balatro, D-pad up and down: game fps | 24.8-25.7 | 19.7-28.3 |
+
+The Balatro rows are three rounds in one session before and in two sessions after; five of the six rounds after ran at
+26.1-28.3, so over a game the gain is within the spread. While navigating on the home screen, Xwayland's CPU drops from
+22-24 % to 14 % of a core. Over a game the HUD draws and updates as before.
 
 ## Light effects
 
@@ -201,3 +228,13 @@ far. The device tree polls the Quick Access key (an ADC key) every 8 ms instead 
 Further web helper flags and ANGLE features, more CSS and React changes, look changes, pinning the page thread on its
 own CPU and other Mesa builds (26.3.1 as a separate build, Mesa main) were each measured against the shipped options in
 alternating fresh sessions and did not beat the spread, or were worse.
+
+### Where the CPU time goes
+
+While navigating, all four cores are 88-93 % busy and run at 0.12-0.15 instructions per cycle. About half of all cycles
+wait on memory loads and a third on instruction fetch (26 instruction cache refills per 1000 instructions, in
+Chromium's code). Page table walks are rare, so huge pages would gain little. No single function stands out.
+
+Xwayland copies each Steam UI frame instead of passing Chromium's buffer on. The web helper draws into a 32-bit child
+of a redirected 32-bit window, and Xwayland only flips a window whose pixmap is the toplevel's. A test client with
+the same window tree copies too, and costs Xwayland about 5 % of a core more at 38 frames per s than one that flips.
