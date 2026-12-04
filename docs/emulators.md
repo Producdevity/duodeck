@@ -274,7 +274,7 @@ speed), mean of three alternated runs with the spread in brackets:
 
 - PanVK finds the vertex range of every indexed draw with jobs on the GPU's vertex/tiler slot. Mesa patch `0011`'s
   driconf option `pan_host_index_range` reads it on the CPU instead, and `/usr/share/drirc.d/10-duodeck-panvk.conf`
-  now sets it for Dolphin too: Dolphin writes index data with the CPU before it records the draw. On the
+  sets it for Dolphin too: Dolphin writes index data with the CPU before it records the draw. On the
   platformer the vertex/tiler slot went from 98 % to 17 % busy.
 - `CPUCull = True` in Dolphin's `GFX.ini` drops draws whose vertices are all culled before they reach the GPU, with
   no change to the picture: 29.7 to 36.5 on its own on the platformer. Settings are copied on first start only, so
