@@ -59,8 +59,9 @@ The values read at rest did not change (mean and spread per axis within 0.7 raw)
 sticks report at 250 Hz reached the Deck report after 0.41 ms median, 0.50 ms with the sticks still. `CONFIG_HZ=1000`
 with the old poller also reaches 4 ms (poll-interval 3), but its polls follow the tick (244 reports/s, p99 spacing 5.9
 ms, p99 poll to report 3.0 ms) and it costs the whole system: 710 more timer interrupts per second at rest and 1.5 %
-(four threads) to 8 % (one thread) less `stress-ng` matrix throughput. Power draw was not measured: the device ran
-on USB power.
+(four threads) to 8 % (one thread) less `stress-ng` matrix throughput. On battery at Steam's home screen (2.22 W),
+polling every 4 ms drew 40 mW more than no polling at all (10 alternating 100 s pairs, standard error 10 mW); the step
+from 8 ms is about half of that. The interval can't be raised at runtime: sysfs caps it at the device tree's value.
 
 When Steam crashes, `duodeck-steam` starts it again inside the session. The crashed Steam's web helper keeps running
 for about 10 s after the crash. A Steam started in that time fails to launch its own web helper until the old one is

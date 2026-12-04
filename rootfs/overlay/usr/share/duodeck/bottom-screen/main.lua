@@ -260,7 +260,7 @@ local function slow_sample(now)
   local w = sys.wifi()
   if w and S.page == HOME and now - ssid_at > 60 then
     ssid_at = now
-    run("timeout 3 nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null; timeout 3 iwctl station " .. sys.quote(w.iface) .. " show 2>/dev/null", function(out)
+    run("timeout 3 nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null || timeout 3 iwctl station " .. sys.quote(w.iface) .. " show 2>/dev/null", function(out)
       ssid = sys.parse_ssid(out)
       if S.wifi then put("wifi", {iface = S.wifi.iface, dbm = S.wifi.dbm, ssid = ssid}) end
     end)
