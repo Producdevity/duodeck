@@ -79,7 +79,7 @@ game plays it shows only the first, above the tiles.
 - Sliders: a finger anywhere on the track or the handle sets the value and the slider follows that finger until it lifts,
   also when it leaves the card. Other fingers do not move it. The value shown changes at once; the backlight is written at
   most every 50 ms and the volume set at most every 0.2 s while the finger moves, and the last value always when it lifts.
-- Brightness never goes below 5 % of the maximum.
+- Brightness never goes below 5 % of the maximum (level 80, 1.2 % duty).
 - The speaker icon is the mute switch. Volume and mute changes made elsewhere (Steam, the volume keys) show within a
   second: the app reads the default sink whenever `pactl subscribe` reports a change. If that is not running the volume is
   read every 10 s on the Controls page.

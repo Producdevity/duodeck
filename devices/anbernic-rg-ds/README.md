@@ -24,6 +24,23 @@ Two 640x480 MIPI-DSI panels on separate DSI controllers (`dsi@fe060000`, `dsi@fe
 
 Each panel has its own Goodix touchscreen (`0416:038f`), on I2C buses `fe5c0000` and `fe5e0000`.
 
+Each panel's backlight is a `pwm-backlight` on a 25 kHz PWM (`fe700000` and `fe700010`) with a 24 MHz clock, so one
+tick is 41.7 ns (0.167 % duty) and the duty cannot be finer. The device tree gives both a table of 1601 levels
+(`max_brightness` 1600) that follows CIE 1931 lightness from 0.7 % duty (4 ticks) to 100 %
+([0005](patches/0005-dts-rg-ds-backlight-levels-that-start-at-a-visible-duty.patch)). Level 0 switches the backlight
+off. Without a table the kernel builds one that starts at 0 % duty and has 1666 levels. Steam writes its slider
+linearly into the level, and its saved lowest setting of 0.01 (level 16 of 1666) was 0 ns of duty: both screens stayed
+black. Duty at the PWM, read from `/sys/kernel/debug/pwm` on 2026-12-04:
+
+| Level | Default table (1666 levels) | New table (1600 levels) |
+| --- | --- | --- |
+| 16, Steam's 0.01 | 0 ns | 167 ns (0.7 %) |
+| 179 | 292 ns (1.2 %) | 542 ns (2.2 %) |
+| Maximum | 25000 ns | 25000 ns |
+
+The new table also gave 167 ns at levels 1 to 16, 209 ns at 32, 292 ns at 80 (5 %, the lowest the bottom screen app
+sets), 5292 ns at 800 and 0 ns at level 0. The default table gave 125 ns at level 100.
+
 ## Controls
 
 The built-in controls are several kernel input devices: `adc-joystick` (both sticks), `gpio-keys-control`

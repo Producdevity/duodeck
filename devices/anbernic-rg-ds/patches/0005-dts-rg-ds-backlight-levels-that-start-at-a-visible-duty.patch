@@ -1,0 +1,55 @@
+arm64: dts: rg-ds: backlight levels that start at a visible duty
+
+Steam writes its brightness slider linearly into /sys/class/backlight/*/brightness, and 1 % of 1666 is level 16. The
+table pwm-backlight builds without brightness-levels follows CIE 1931 lightness from 0 % duty, so level 16 is 0.1 %
+duty, under one tick of the 24 MHz PWM clock (0 after truncation), and both panels stay black. A Steam Deck's lowest
+setting is still visible.
+
+Both nodes now carry 1601 levels (51 values, 32 interpolated steps each) on the same curve from 0.7 % duty to 100 %.
+Level 0 still switches the backlight off. The RG353, RG-ARC and X55 device trees use levels that start at 0.4 % duty
+(ROCKNIX patch 0015).
+
+--- a/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts
+@@ -71,16 +71,41 @@
+ 		};
+ 	};
+ 
++	/*
++	 * Steam writes its slider linearly into the level, 1 % at the lowest. The default table gives 0.1 % duty
++	 * there and the panels look off. These levels follow CIE 1931 lightness from 0.7 % duty (4 ticks of the
++	 * 24 MHz PWM clock) to 100 %.
++	 */
+ 	backlight0: backlight0 {
+ 		compatible = "pwm-backlight";
+ 		enable-gpios = <&gpio4 RK_PA3 GPIO_ACTIVE_HIGH>;
+ 		pwms = <&pwm13 0 25000 0>;
++		brightness-levels = <
++			175 227 284 349 425 510 606 713
++			832 964 1109 1267 1441 1629 1833 2054
++			2291 2546 2820 3112 3424 3756 4109 4483
++			4880 5299 5741 6207 6698 7214 7756 8325
++			8921 9544 10196 10876 11587 12328 13099 13902
++			14738 15606 16507 17443 18414 19419 20461 21539
++			22655 23808 25000>;
++		num-interpolated-steps = <32>;
++		default-brightness-level = <800>;
+ 	};
+ 
+ 	backlight1: backlight1 {
+ 		compatible = "pwm-backlight";
+ 		enable-gpios = <&gpio4 RK_PA4 GPIO_ACTIVE_HIGH>;
+ 		pwms = <&pwm12 0 25000 0>;
++		brightness-levels = <
++			175 227 284 349 425 510 606 713
++			832 964 1109 1267 1441 1629 1833 2054
++			2291 2546 2820 3112 3424 3756 4109 4483
++			4880 5299 5741 6207 6698 7214 7756 8325
++			8921 9544 10196 10876 11587 12328 13099 13902
++			14738 15606 16507 17443 18414 19419 20461 21539
++			22655 23808 25000>;
++		num-interpolated-steps = <32>;
++		default-brightness-level = <800>;
+ 	};
+ 
+ 	/*
