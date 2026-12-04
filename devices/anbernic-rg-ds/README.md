@@ -13,6 +13,10 @@ otherwise.
 | GPU | Mali-G52 (arch 7.4.0, r1p0), devfreq 200-800 MHz |
 | Storage | 32 GB eMMC with the stock Android, one microSD slot |
 
+The CPU runs the kernel's default `performance` governor. On battery, `schedutil` drew 139 mW less at Steam's home
+screen (8 alternating 100 s pairs, standard error 20 mW), but in Balatro it saved nothing (4.42 W against 4.34 W) and
+lowered the 1 % low from 24.2 to 22.9 fps (4 alternating 40 s pairs), so it is not used.
+
 ## Displays and touch
 
 Two 640x480 MIPI-DSI panels on separate DSI controllers (`dsi@fe060000`, `dsi@fe070000`), both on DRM
