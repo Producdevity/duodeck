@@ -119,7 +119,7 @@ local function status_strip(S, show_clock)
 end
 
 local fade
-local function fade_image()
+local function art_fade_gradient()
   if not fade then
     local d = love.image.newImageData(1, 64)
     d:mapPixel(function(_, y)
@@ -201,7 +201,7 @@ local function home_playing(S)
     lg.setColor(1, 1, 1)
     lg.draw(p.art, (640 - iw * scale) / 2, 44 + (h - ih * scale) / 2, 0, scale, scale)
     lg.setScissor()
-    lg.draw(fade_image(), 0, art_bottom - 64, 0, 640, 1)
+    lg.draw(art_fade_gradient(), 0, art_bottom - 64, 0, 640, 1)
   else
     ui.set(c.card)
     lg.rectangle("fill", 0, 44, 640, art_bottom - 44)
@@ -556,8 +556,8 @@ local function trackpads(S)
     lg.setLineWidth(1)
   end
   for _, t in pairs(S.touches) do
-    local r = t.x < geom.split and geom.left or geom.right
-    if t.y < geom.strip then
+    local r = t.x < geom.pad_split_x and geom.left or geom.right
+    if t.y < geom.strip_top_y then
       local x = math.max(r.x, math.min(r.x + r.w, t.x))
       local y = math.max(r.y, math.min(r.y + r.h, t.y))
       ui.circle(x, y, 18, c.accent, 0.35)

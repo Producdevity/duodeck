@@ -363,7 +363,7 @@ local function focus_update()
   local path = sys.find_art(root, id)
   S.play = {
     appid = id, name = sys.app_name(root, id) or (id >= 2 ^ 31 and "Non-Steam game" or ("App " .. id)),
-    since = sys.game_since(id) or os.time(), art = path and load_art(path),
+    since = sys.game_started_at(id) or os.time(), art = path and load_art(path),
   }
   dirty = true
 end

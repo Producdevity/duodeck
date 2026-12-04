@@ -184,14 +184,14 @@ local function end_click(p)
 end
 
 local function finger_down(f, t)
-  if f.y >= geom.strip or t - start < SETTLE then return end
-  local p = f.x < geom.split and pads.L or pads.R
+  if f.y >= geom.strip_top_y or t - start < SETTLE then return end
+  local p = f.x < geom.pad_split_x and pads.L or pads.R
   if p.finger then return end
   if p.click_until then end_click(p) end
   f.pad, p.finger = p, f
   p.down_t, p.sx, p.sy, p.travel = t, f.x, f.y, 0
   send_pos(p, f.x, f.y, true)
-  if p.last_tap and t - p.last_tap < geom.again_time then
+  if p.last_tap and t - p.last_tap < geom.retap_window_s then
     p.drag = true
     set_press(p, true)
   end
@@ -210,9 +210,9 @@ local function finger_up(f, t)
     p.drag, p.last_tap = false, nil
     set_press(p, false)
     lift(p)
-  elseif t - p.down_t < geom.tap_time and p.travel < geom.tap_move then
+  elseif t - p.down_t < geom.tap_max_s and p.travel < geom.tap_max_move_px then
     set_press(p, true)
-    p.click_until, p.last_tap = t + geom.click_time, t
+    p.click_until, p.last_tap = t + geom.click_hold_s, t
   else
     p.last_tap = nil
     lift(p)

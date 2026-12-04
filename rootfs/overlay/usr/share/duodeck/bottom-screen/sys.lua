@@ -309,7 +309,7 @@ end
 
 -- Steam puts SteamAppId in the environment of a game's processes; the oldest of them started when the launch began.
 -- 100 is the kernel's clock tick rate (CLK_TCK).
-function M.game_since(appid)
+function M.game_started_at(appid)
   local uptime = tonumber((read("/proc/uptime") or ""):match("^([%d.]+)"))
   if not uptime then return nil end
   local oldest
