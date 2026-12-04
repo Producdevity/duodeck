@@ -86,18 +86,18 @@ libraries() {
     sort -u
 }
 # Proton imports user_settings.py from its own folder. DuoDeck's skips Steam's install-script run before a game when
-# that has nothing left to do (see the file). Copied, because Steam's container runtime does not see /usr. A
-# user_settings.py of the user's own is left alone.
+# that has nothing left to do (see the file). Copied, because Steam's container runtime does not see /usr. Steam's
+# Proton builds and those duodeck-components installed (GE-Proton) get it. A user_settings.py of the user's own is
+# left alone.
 proton_settings() {
   local src=/usr/lib/duodeck/proton/user_settings.py lib dir dst
   local layer='"compatmanager_layer_name"[[:space:]]*"proton"'
-  libraries | while IFS= read -r lib; do
-      for dir in "$lib"/steamapps/common/*/; do
-        grep -qs "$layer" "$dir/toolmanifest.vdf" && [ -f "$dir/proton" ] || continue
-        dst=$dir/user_settings.py
-        [ ! -e "$dst" ] || grep -qx '# duodeck-proton-user-settings' "$dst" || continue
-        cmp -s "$src" "$dst" || cp "$src" "$dst"
-      done
+  { libraries | while IFS= read -r lib; do printf '%s\n' "$lib"/steamapps/common/*/; done
+    printf '%s\n' "$HOME"/.local/share/duodeck/components/store/proton/*/; } | while IFS= read -r dir; do
+      grep -qs "$layer" "$dir/toolmanifest.vdf" && [ -f "$dir/proton" ] || continue
+      dst=$dir/user_settings.py
+      [ ! -e "$dst" ] || grep -qx '# duodeck-proton-user-settings' "$dst" || continue
+      cmp -s "$src" "$dst" || cp "$src" "$dst"
     done
 }
 # Steam's FEX tool (app 3127680) starts x86 Linux games that run in Steam's container runtime. DuoDeck's defaults for them

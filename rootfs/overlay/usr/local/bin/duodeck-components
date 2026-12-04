@@ -43,6 +43,7 @@ ROOT = os.environ.get("DUODECK_COMPONENTS_DIR", os.path.join(HOME, ".local/share
 STEAM = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(HOME, ".local/share/Steam")
 TOOLS_DIR = os.path.join(STEAM, "compatibilitytools.d")
 TOOL_PREFIX = "duodeck"
+PROTON_HOOK = "/usr/lib/duodeck/proton/user_settings.py"
 # Free space kept on the home file system after an install
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
@@ -757,7 +758,13 @@ def install(kind, version, file=None, sha256=None, progress=None, force=False):
 
 
 def post_install(kind, path):
-    """A GPU driver's JSON manifests name their libraries by absolute path, which is only known after install."""
+    """A GPU driver's JSON manifests name their libraries by absolute path, which is only known after install. A Proton
+    build gets DuoDeck's user_settings.py, which duodeck-steam otherwise copies only at Steam's next start."""
+    if kind == "proton":
+        hook = host_path(PROTON_HOOK)
+        if os.path.isfile(hook) and not os.path.exists(os.path.join(path, "user_settings.py")):
+            shutil.copy(hook, os.path.join(path, "user_settings.py"))
+        return
     if kind != "mesa":
         return
     for base, dirs, files in os.walk(os.path.join(path, "share")):

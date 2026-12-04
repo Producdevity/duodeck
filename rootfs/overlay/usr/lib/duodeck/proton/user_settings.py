@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # duodeck-proton-user-settings
 # duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports at start-up,
-# before it sets up the game's prefix. It does four things.
+# before it sets up the game's prefix. It does five things.
 #
 # 1. Direct3D 10 and 11 through DXVK-Sarek, unless DUODECK_D3D11=wined3d (docs/games.md). WineD3D runs Direct3D 9 on
 # this GPU but offers Direct3D 10 and 11 only at feature level 9_3 (shader model 4 needs GLSL 1.50, Panfrost has 1.40),
@@ -27,6 +27,10 @@
 # SD card takes 15-25 s to write that back, right while the game starts, and any file write by the game in that time
 # waits for an ext4 journal commit stuck behind it: stalls of 1.5-14 s. A copy whose size and modification time match
 # its source is left in place, and new copies get the source's modification time.
+#
+# 5. GE-Proton replaces links in the prefix to builtin DLLs outside its own folder with copies. Started from the copy
+# made of symlinks in 1, every link resolves outside it: about 700 MB of copies per prefix. Its original folder counts
+# as its own.
 import glob
 import os
 import shutil
@@ -434,10 +438,36 @@ def _keep_same_copies():
     main.try_copy = try_copy
 
 
+def _farm_builtins_own():
+    main = sys.modules["__main__"]
+    proton, compat = getattr(main, "g_proton", None), getattr(main, "g_compatdata", None)
+    replace = getattr(compat, "replace_foreign_builtin_links", None)
+    lib = getattr(proton, "lib_dir", None)
+    if not callable(replace) or not lib:
+        return
+    source = os.path.dirname(os.path.dirname(os.path.realpath(os.path.join(lib, "wine", "aarch64-windows"))))
+    if source == os.path.realpath(lib):
+        return
+
+    def replace_foreign_builtin_links(*args, **kwargs):
+        proton.lib_dir = source + "/"
+        try:
+            return replace(*args, **kwargs)
+        finally:
+            proton.lib_dir = lib
+
+    compat.replace_foreign_builtin_links = replace_foreign_builtin_links
+
+
 try:
     _keep_same_copies()
 except Exception as e:
     sys.stderr.write("duodeck: Proton copies its files into the prefix at every start: %r\n" % (e,))
+
+try:
+    _farm_builtins_own()
+except Exception as e:
+    sys.stderr.write("duodeck: GE-Proton may copy its builtin DLLs into the prefix: %r\n" % (e,))
 
 try:
     _profile()
