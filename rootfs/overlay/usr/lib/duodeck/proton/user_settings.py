@@ -19,7 +19,9 @@
 # finds each step's "has run" registry value already set and exits; on the RG DS that took 15-30 s of each launch.
 # This skips that run when every step is a "run process" step whose value is already set in the prefix's
 # system.reg. Anything else (a first launch, a new or changed step, another kind of step, a parse error) runs the
-# evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off.
+# evaluator as before. PROTON_SKIP_DONE_INSTALLSCRIPTS=0 in the environment turns the skip off. duodeck-steam also
+# runs this file as a script with Proton's arguments from the runtime's entry point, before the container is set up
+# (6-13 s of the run here): exit status 0 means skip, and nothing else in the file runs.
 #
 # 4. At every start Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again, about 115 MB. The
 # SD card takes 15-25 s to write that back, right while the game starts, and any file write by the game in that time
@@ -163,6 +165,9 @@ if os.environ.get("PROTON_SKIP_DONE_INSTALLSCRIPTS", "1") != "0":
     if skip:
         sys.stderr.write("duodeck: every install script step has run in this prefix, skipping the evaluator\n")
         sys.exit(0)
+
+if __name__ == "__main__":
+    sys.exit(1)
 
 
 _SAREK = ("/usr/share/duodeck/dxvk-sarek", "/run/host/usr/share/duodeck/dxvk-sarek")

@@ -16,6 +16,12 @@ of your own is left alone. A new or changed step, or a kind of step the check do
 `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in `session.conf` turns the skip off. Balatro, `RunGame` to first frame: 49.5, 60.0
 and 53.3 s without the skip, 40.6, 36.8 and 35.3 s with it.
 
+Proton only loads that file inside a container of Steam's runtime that pressure-vessel first sets up for the
+evaluator, so a skipped run still took about 13 s. `duodeck-steam` also adds a few lines to the runtime's
+`_v2-entry-point` (put back when Steam updates the runtime) that run the same check before the container: about 1 s. Balatro, Play to first frame,
+3 alternating starts per arm: 40.3 s without the lines and 34.5 s with them after dropping the file caches (spread
+0.5 s and 2.4 s), 36.1 s and 28.6 s with warm caches (spread 2.4 s and 0.9 s).
+
 At every start Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again, about 115 MB. The SD card
 needs 15-25 s to write that back while the game starts, and any file write by the game in that time can wait seconds
 for an ext4 journal commit queued behind it. The same hook leaves a copy in place when its size and modification time

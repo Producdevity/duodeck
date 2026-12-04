@@ -81,14 +81,17 @@ if [ ! -e "$movie" ] || cmp -s "$movie" "$black" || cmp -s "$movie" "$duo" || cm
   fi
 fi
 export PATH=/usr/lib/duodeck/steam-shims:$PATH
+libraries() {
+  { echo "$root"; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
+    sort -u
+}
 # Proton imports user_settings.py from its own folder. DuoDeck's skips Steam's install-script run before a game when
 # that has nothing left to do (see the file). Copied, because Steam's container runtime does not see /usr. A
 # user_settings.py of the user's own is left alone.
 proton_settings() {
   local src=/usr/lib/duodeck/proton/user_settings.py lib dir dst
-  local libs='s/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' layer='"compatmanager_layer_name"[[:space:]]*"proton"'
-  { echo "$root"; sed -n "$libs" "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
-    sort -u | while IFS= read -r lib; do
+  local layer='"compatmanager_layer_name"[[:space:]]*"proton"'
+  libraries | while IFS= read -r lib; do
       for dir in "$lib"/steamapps/common/*/; do
         grep -qs "$layer" "$dir/toolmanifest.vdf" && [ -f "$dir/proton" ] || continue
         dst=$dir/user_settings.py
@@ -104,8 +107,7 @@ proton_settings() {
 # updates the tool; this puts the lines back at the next start.
 fex_tool_defaults() {
   local lib tool
-  { echo "$root"; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
-    sort -u | while IFS= read -r lib; do
+  libraries | while IFS= read -r lib; do
       tool=$lib/steamapps/common/FEX-Emu/fex-compat-tool
       [ -f "$tool" ] || continue
       python3 -I - "$tool" <<'PY'
@@ -139,6 +141,44 @@ os.chmod(tmp, os.stat(path).st_mode & 0o7777)
 os.replace(tmp, path)
 PY
     done
+}
+# Before each start of a Windows game with install scripts, Steam sets up a container of its runtime for the evaluator,
+# which user_settings.py then skips: 6-13 s of the start here. These lines in the runtime's entry point run the same
+# check before the container. Steam rewrites the script when it updates the runtime; this puts them back.
+runtime_installscript_skip() {
+  local lib dir layer='"compatmanager_layer_name"[[:space:]]*"container-runtime"'
+  libraries | while IFS= read -r lib; do
+    for dir in "$lib"/steamapps/common/*/; do
+      grep -qs "$layer" "$dir/toolmanifest.vdf" && [ -f "$dir/_v2-entry-point" ] || continue
+      python3 -I - "$dir/_v2-entry-point" <<'PY'
+import os, sys
+path = sys.argv[1]
+anchor = 'if [ -h "${here}/var" ]; then\n'
+start, end = "# duodeck-installscripts\n", "# duodeck-installscripts end\n"
+lines = start + """if [ "$#" -eq 4 ] && [ "${1##*/}" = proton ] && [ "$2" = run ] && [ "${3##*/}" = iscriptevaluator.exe ] &&
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 -I /usr/lib/duodeck/proton/user_settings.py "$2" "$3" "$4"; then
+    exit 0
+fi
+""" + end
+text = open(path).read()
+if lines in text:
+    sys.exit(0)
+if start in text:
+    i = text.index(start)
+    j = text.find(end, i)
+    if j < 0:
+        sys.exit(0)
+    text = text[:i] + text[j + len(end):]
+if text.count(anchor) != 1:
+    sys.exit(0)
+tmp = path + ".duodeck"
+with open(tmp, "w") as f:
+    f.write(text.replace(anchor, lines + anchor))
+os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+os.replace(tmp, path)
+PY
+    done
+  done
 }
 # On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps, so it stays off. gamescope then
 # draws Night mode with the display's gamma table (packages/gamescope 0013).
@@ -198,6 +238,7 @@ while :; do
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile pending >>"$log" 2>&1
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile render >>"$log" 2>&1
   fex_tool_defaults
+  runtime_installscript_skip
   echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words
   # shellcheck disable=SC2086
