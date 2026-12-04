@@ -287,7 +287,9 @@ speed), mean of three alternated runs with the spread in brackets:
   instruction cache or the 512 KB shared L3, and most of its DRAM reads are instruction fetches.
 - `SyncOnSkipIdle = False` brings both GPU-bound scenes to full speed and the racing intro from 30 % to 76 %, but
   the games then draw every other vblank (27 to 33 fps shown) and Dolphin rates it as risky for stability, so it
-  stays on.
+  stays on. Dolphin's desktop interface has no switch for it. To turn it off for one game, open the game's
+  Properties > Game Config > Editor in Dolphin and add `SyncOnSkipIdle = False` under `[Core]`; for every game, change the line in
+  `~/.config/dolphin-emu/Dolphin.ini`.
 
 - Dolphin's CMake appends `-march=armv8-a+crc` after the flags it is given, so `-mcpu=cortex-a55` alone only
   changes instruction scheduling. The ISA needs `-DFLAG_C_HAVE_ARCH_ARMV8=OFF -DFLAG_CXX_HAVE_ARCH_ARMV8=OFF`
