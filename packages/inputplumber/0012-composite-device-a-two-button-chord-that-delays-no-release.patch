@@ -56,7 +56,7 @@ index 6fd02b5..40d642e 100644
      pub auto_manage: Option<bool>,
      #[serde(skip_serializing_if = "Option::is_none")]
      pub persist: Option<bool>,
-+    /// Two buttons that send a button of their own when pressed together.
++    /// Two buttons that send a keyboard key instead when pressed together.
 +    #[serde(skip_serializing_if = "Option::is_none")]
 +    pub hold_chord: Option<HoldChordConfig>,
 +}
