@@ -125,7 +125,8 @@ local function artwork(S, L, y)
   L.rows[#L.rows + 1] = {kind = "note", text = art_summary(d.art), x = MARGIN, y = y, w = W}
   y = y + 24
   for _, f in ipairs(M.art_fields) do
-    local row = {kind = "field", f = f, set = d.art and d.art.has and d.art.has[f.has], x = MARGIN, y = y, w = W, h = 60}
+    local known = d.art ~= nil and d.art.has ~= nil
+    local row = {kind = "field", f = f, known = known, set = known and d.art.has[f.has] == true, x = MARGIN, y = y, w = W, h = 60}
     L.rows[#L.rows + 1] = row
     L.targets[#L.targets + 1] = {id = "field:" .. f.key, x = row.x, y = y, w = W, h = 60, enabled = d.art ~= nil}
     y = y + 68
@@ -199,7 +200,8 @@ local function draw_field(S, r, y0)
   local pressed = S.pressed == "field:" .. r.f.key
   ui.shape(r.x, y, r.w, r.h, ui.radius, pressed and c.raised or c.card)
   ui.text(r.f.name, r.x + 16, y + 10, 18, c.text, nil, nil, true)
-  ui.text(r.set and "Set" or "Not set", r.x + 16, y + 35, 14, r.set and c.green or c.dim)
+  local word = not r.known and "Checking..." or (r.set and "Set" or "Not set")
+  ui.text(word, r.x + 16, y + 35, 14, r.known and r.set and c.green or c.dim)
   ui.text("Change", r.x + r.w - 116, y + 20, 16, c.accent, "right", 100, true)
 end
 

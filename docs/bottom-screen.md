@@ -142,10 +142,13 @@ update with it, so their cards only show the version.
 
 ### Artwork from the web
 
-Three fields: SteamGridDB API key, ScreenScraper user and password. Fields show Set or Not set, never the value. Tap a
-field to open the touch keyboard; a plugged-in keyboard also works. Saving an empty line clears the setting. The value
-reaches `duodeck-artwork set <Key>` through a private file, never a command line. `Fetch artwork now` runs
-`duodeck-artwork fetch`. docs/emulators.md, "Artwork from the web".
+Three fields: SteamGridDB API key, ScreenScraper user and password. Fields show Set or Not set, never the value, and
+"Checking..." (not tappable) until the state is known. The app reads the state once, 5 s after it starts, on a lane of its
+own (`duodeck-artwork --json status` takes about 1 s on the RG DS, mostly Python importing its HTTP libraries), reads it
+again every 30 s while the page is open and shows a saved change at once. Tap a field to open the touch keyboard; a
+plugged-in keyboard also works. Saving an empty line clears the setting. The value reaches `duodeck-artwork set <Key>`
+through a private file, never a command line. `Fetch artwork now` runs `duodeck-artwork fetch`. docs/emulators.md, "Artwork
+from the web".
 
 ## Trackpads
 

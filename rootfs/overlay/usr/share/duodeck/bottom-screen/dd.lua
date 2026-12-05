@@ -9,11 +9,15 @@ local D = {}
 local api
 local S
 local LANE = "dd"
+local ART_LANE = "art"
 local CLI = "duodeck-emulators --json "
 local OVERVIEW_GAP, JOBS_GAP = 30, 3
 local SLOP = 10
 
-local due = {overview = 0, jobs = 0, art = 0}
+-- The artwork state is read once shortly after the app starts, so the page knows it by the time it is first shown.
+local ART_PREFETCH = 5
+local due = {overview = 0, jobs = 0, art = ART_PREFETCH}
+local prefetched = false
 local last_jobs_seen = {}
 
 function D.init(a)
@@ -100,13 +104,13 @@ end
 
 local function refresh_art(now)
   due.art = now + OVERVIEW_GAP
-  api.run("duodeck-artwork --json status", function(out)
+  api.run("nice -n 19 duodeck-artwork --json status", function(out)
     local data = out and json.decode(out)
     if data and data.sources then
       S.dd.art = data
       dirty()
     end
-  end, LANE)
+  end, ART_LANE)
 end
 
 local function save_field(key, text)
@@ -119,8 +123,14 @@ local function save_field(key, text)
     api.run("duodeck-artwork --json set " .. key .. " < '" .. path .. "'; rm -f '" .. path .. "'", function(out)
       local r = out and json.decode(out)
       api.toast(r and r.ok and (text == "" and "Cleared" or "Saved") or "Could not save")
+      local art = S.dd.art
+      if r and r.ok and art and art.has then
+        for _, f in ipairs(settings.art_fields) do
+          if f.key == key then art.has[f.has] = text ~= "" end
+        end
+      end
       refresh_art(api.now())
-    end, LANE)
+    end, ART_LANE)
   end, LANE)
 end
 
@@ -249,10 +259,14 @@ end
 
 function D.tick(now)
   local d = S.dd
+  if not prefetched and now >= due.art then
+    prefetched = true
+    refresh_art(now)
+  end
   if S.page == D.PAGE then
     if now >= due.overview and not api.busy(LANE) then refresh_overview(now) end
     if now >= due.jobs and (d.jobs_running or due.jobs == 0) and not api.busy(LANE) then poll_jobs(now) end
-    if now >= due.art and not api.busy(LANE) and not keyboard.open then refresh_art(now) end
+    if now >= due.art and not api.busy(ART_LANE) and not keyboard.open then refresh_art(now) end
     if keyboard.tick(now) then dirty() end
     if d.jobs_running then
       for _, j in pairs(d.jobs) do

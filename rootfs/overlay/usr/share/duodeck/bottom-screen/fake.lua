@@ -6,7 +6,7 @@ M.names = {
   "home", "home-downloads", "home-playing", "home-playing-download", "home-playing-noart", "home-charging", "perf", "perf-stall", "perf-loading",
   "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "perf-idle", "controls", "controls-separate", "controls-muted", "controls-calibrate",
   "controls-calibrated", "controls-calibrate-failed", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
-  "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-keyboard", "duodeck-keyboard-secret",
+  "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-art-unknown", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
 local function art()
@@ -80,9 +80,10 @@ local function dd_state(S, name)
   }
   local keyboard = require("keyboard")
   keyboard.close()
-  if name == "duodeck-artwork" or name:find("^duodeck%-keyboard") then
+  if name == "duodeck-art-unknown" then d.art = nil end
+  if name == "duodeck-artwork" or name == "duodeck-art-unknown" or name:find("^duodeck%-keyboard") then
     d.scroll = 1e6
-    d.art.sources.screenscraper, d.art.has.screenscraperuser, d.art.has.screenscraperpass = true, true, true
+    if d.art then d.art.sources.screenscraper, d.art.has.screenscraperuser, d.art.has.screenscraperpass = true, true, true end
   end
   if name:find("^duodeck%-keyboard") then
     local secret = name == "duodeck-keyboard-secret"
@@ -95,7 +96,7 @@ local function dd_state(S, name)
   if name == "duodeck-loading" then d.emu = nil end
   if name == "duodeck-error" then d.emu, d.emu_error = nil, "The emulator manager did not answer." end
   S.dd = d
-  if name == "duodeck-end" or name == "duodeck-job" or name == "duodeck-error" or name == "duodeck-artwork" then
+  if name == "duodeck-end" or name == "duodeck-job" or name == "duodeck-error" or name == "duodeck-artwork" or name == "duodeck-art-unknown" then
     d.scroll = math.min(d.scroll, require("settings").max_scroll(S))
   end
 end
