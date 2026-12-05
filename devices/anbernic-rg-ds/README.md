@@ -38,8 +38,8 @@ black. Duty at the PWM, read from `/sys/kernel/debug/pwm` on 2026-12-04:
 | 179 | 292 ns (1.2 %) | 542 ns (2.2 %) |
 | Maximum | 25000 ns | 25000 ns |
 
-The new table also gave 167 ns at levels 1 to 16, 209 ns at 32, 292 ns at 80 (5 %, the lowest the bottom screen app
-sets), 5292 ns at 800 and 0 ns at level 0. The default table gave 125 ns at level 100.
+The new table also gave 167 ns at levels 1 to 16, 209 ns at 32, 292 ns at 80 (5 %, where the bottom screen app's slider
+used to stop), 5292 ns at 800 and 0 ns at level 0. The default table gave 125 ns at level 100.
 
 ## Controls
 

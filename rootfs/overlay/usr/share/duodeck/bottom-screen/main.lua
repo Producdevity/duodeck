@@ -196,7 +196,8 @@ local function events_manage(now)
   end
 end
 
-local BRIGHT_MIN = 0.05
+-- Steam's own lowest level: 1 %, level 16 of 1600.
+local BRIGHT_MIN = 0.01
 local bright = {want = {}, at = {}}
 
 local function bright_clamp(v, max)
