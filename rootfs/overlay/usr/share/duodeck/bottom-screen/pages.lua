@@ -19,10 +19,16 @@ local tool = io.open(M.calibrate_tool)
 M.can_calibrate = tool ~= nil
 if tool then tool:close() end
 
+-- A stroke with round joins and ends, as the line icons of Steam's UI have.
+local function outline(points)
+  lg.line(points)
+  for i = 1, #points, 2 do lg.circle("fill", points[i], points[i + 1], 1) end
+end
+
 local icons = {
   function(x, y)
-    lg.polygon("line", x - 10, y - 1, x, y - 10, x + 10, y - 1)
-    lg.rectangle("line", x - 7, y - 1, 14, 11)
+    outline({x - 11, y + 0.5, x, y - 10, x + 11, y + 0.5})
+    outline({x - 8, y - 2.5, x - 8, y + 10, x - 4, y + 10, x - 4, y + 3, x + 4, y + 3, x + 4, y + 10, x + 8, y + 10, x + 8, y - 2.5})
   end,
   function(x, y)
     lg.rectangle("fill", x - 9, y + 1, 5, 9, 1, 1)
