@@ -155,8 +155,8 @@ A port that drives a second screen looks for it as a second display of its X ser
 `DEVICE_HAS_DUAL_SCREEN=Y` and, when gamescope has `--secondary-output`, writes `GAMESCOPE_SECOND_MONITOR` (the panel's width
 and height) on the game server's root window. gamescope 1.13 then adds a second RandR monitor to the right of the main one
 (`packages/gamescope/README.md`, "Second monitor"), and a window placed there is shown on the second panel and gets its
-touches. The bottom-screen app gives the panel up while the window exists and takes it back when it goes. No port is
-changed. The property is removed when the port exits.
+touches. The bottom-screen app gives the panel up while the window exists and takes it back when it goes, and has it
+again while Steam's menu or Quick Access is open over the port. No port is changed. The property is removed when the port exits.
 
 A tap on the second panel reaches the game's X server as touch events inside the second monitor, and after the port
 quits there is one monitor again and the bottom-screen app is back on the second panel (checked with an aarch64

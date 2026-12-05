@@ -6,8 +6,9 @@ after short runs, giving up after ten in a row). Turn it off with `BOTTOM_SCREEN
 needs `SECOND_SCREEN=1`.
 
 The window's `WM_CLASS` class is `DuoDeckCompanion`. gamescope patch 0008 reads it and gives the window the second panel,
-even when nothing else wants it, and keeps it out of main-screen focus. A game's own `Secondary` window still takes the
-panel and the app gets it back when the game closes
+even when nothing else wants it, and keeps it out of main-screen focus. A game's own `Secondary` window takes the
+panel and the app gets it back when the game closes. While Steam's menu or Quick Access is open, however it was opened, the
+app has the panel and the game's window waits; it returns as soon as the overlay closes, by any route
 ([packages/gamescope/README.md](../packages/gamescope/README.md#companion-window)).
 
 ## Pages

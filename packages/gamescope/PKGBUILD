@@ -7,7 +7,7 @@
 
 pkgname=gamescope
 pkgver=3.17.0
-pkgrel=1.18
+pkgrel=1.19
 pkgdesc='SteamOS session compositing window manager'
 arch=(aarch64)
 options=(!debug)
@@ -93,6 +93,7 @@ source=(
   0017-steamcompmgr-report-native-wayland-windows-to-steam.patch
   0018-steamcompmgr-take-xdg-commits-before-the-window-list.patch
   0019-mangoapp-publish-app-frame-times-in-a-shared-ring.patch
+  0020-steamcompmgr-companion-has-the-second-display-while-a-steam-overlay-is-open.patch
 )
 b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff03d0a73d75cbc76f15198ba19d8c0185e676aa27fa8b3dfba576ae0278'
         'SKIP'
@@ -120,7 +121,8 @@ b2sums=('e5f8ca675d1c0fb5f60cf864d4511db82ca1103a3ed9a51b8ea26bcf07055f04ad22ff0
         '6d12979aa66c289f02091821ae05cd88ed8ecab5b6e15b9a09b8ad12f24f9c21fa495d4dc2eeffd0b47842a25671062899b9a743ff0f5dfb10f966bb3c460278'
         '8ff61174008d104bd9b9db957b8e694f0405a33f26c535d7e4daa5abea9f158f78e1da2822d2a7bc9883957033538be1df61a37be733ae35c65c63b4d0273d12'
         'e09d5c80abc675a7f7c0c76e0fe5885f86b91f7fbcb7bdb0296c7f6c003c00a4c6db1a4b32f3b1f1e51ec00657175f9ac82005213f150eaaba54811e21ea5aad'
-        '70e58e32469df9e85f8fd56211866d3e729cbcc9f51b7084a348b6dd8e6f34d6c074d0bd7205c61b9133f3ec750044186866bec5f0cafa79f09645a92d049bb7')
+        '70e58e32469df9e85f8fd56211866d3e729cbcc9f51b7084a348b6dd8e6f34d6c074d0bd7205c61b9133f3ec750044186866bec5f0cafa79f09645a92d049bb7'
+        'ae74ec5fa937d2a60fe142af88ae969ff24dbc3030794bf7944d21bb66ea5a0740b1ce61b5e1a87bb22a8c6694ffe1048e8f91a58b4f70103630a58168e1753d')
 
 prepare() {
   cd gamescope
@@ -144,6 +146,7 @@ prepare() {
   patch -Np1 -i ../0017-steamcompmgr-report-native-wayland-windows-to-steam.patch
   patch -Np1 -i ../0018-steamcompmgr-take-xdg-commits-before-the-window-list.patch
   patch -Np1 -i ../0019-mangoapp-publish-app-frame-times-in-a-shared-ring.patch
+  patch -Np1 -i ../0020-steamcompmgr-companion-has-the-second-display-while-a-steam-overlay-is-open.patch
 
   meson subprojects download
 

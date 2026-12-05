@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sat, 5 Dec 2026 18:00:00 +0100
+Subject: [PATCH] steamcompmgr: the companion has the second display while a
+ Steam overlay is open
+
+While Steam's menu or Quick Access is open, the game's window leaves the
+second display to the companion, so the bottom screen shows DuoDeck's own
+interface instead of a game that cannot be reached. The game's window stays
+off the main display, and gets the second display back as soon as Steam's
+overlay window stops taking input, whichever way the overlay was closed. The
+decision follows the overlay window's own state, on the focus pass that its
+property changes already trigger.
+---
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index f020d1f..055fe7b 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4611,6 +4611,9 @@ found:;
+ 
+ // The window shown on --secondary-output, by steamcompmgr_win_t::seq. 0 when there is none.
+ static uint64_t s_ulSecondaryWinSeq = 0;
++// The game's window that would be there while a Steam overlay has the display. It stays off the main display.
++static uint64_t s_ulSecondaryHeldSeq = 0;
++static bool s_bSecondaryOverlayOpen = false;
+ static bool window_on_second_monitor( steamcompmgr_win_t *w );
+ 
+  std::vector< steamcompmgr_win_t* > xwayland_ctx_t::GetPossibleFocusWindows()
+@@ -4620,7 +4623,7 @@ static bool window_on_second_monitor( steamcompmgr_win_t *w );
+ 	for (steamcompmgr_win_t *w = this->list; w; w = w->xwayland().next)
+ 	{
+ 		// It has a display of its own.
+-		if ( s_ulSecondaryWinSeq && w->seq == s_ulSecondaryWinSeq )
++		if ( ( s_ulSecondaryWinSeq && w->seq == s_ulSecondaryWinSeq ) || ( s_ulSecondaryHeldSeq && w->seq == s_ulSecondaryHeldSeq ) )
+ 		{
+ 			continue;
+ 		}
+@@ -5286,7 +5289,23 @@ static bool window_leaves_one_on_the_main_display( steamcompmgr_win_t *pCandidat
+ 	return false;
+ }
+ 
++// Steam's menu or Quick Access: its overlay window takes input only while one of them is open, a notification does not.
++static bool steam_overlay_open()
++{
++	gamescope_xwayland_server_t *pRoot = wlserver_get_xwayland_server( 0 );
++	if ( !pRoot )
++		return false;
++
++	for (steamcompmgr_win_t *w = pRoot->ctx->list; w; w = w->xwayland().next)
++	{
++		if ( w->isOverlay && w->inputFocusMode && w->opacity && w->xwayland().a.map_state == IsViewable )
++			return true;
++	}
++	return false;
++}
++
+ // The newest viewable window with a matching title goes to the second display. Without one, the newest companion does.
++// While a Steam overlay is open the companion has it, so the bottom screen is not left to a game that cannot be reached.
+ static void update_secondary_window()
+ {
+ 	if ( !secondary_output_active() )
+@@ -5322,6 +5341,14 @@ static void update_secondary_window()
+ 		}
+ 	}
+ 
++	s_ulSecondaryHeldSeq = 0;
++	s_bSecondaryOverlayOpen = steam_overlay_open();
++	if ( pBest && pCompanion && s_bSecondaryOverlayOpen )
++	{
++		s_ulSecondaryHeldSeq = pBest->seq;
++		pBest = nullptr;
++	}
++
+ 	if ( !pBest )
+ 		pBest = pCompanion;
+ 
+@@ -6795,7 +6822,8 @@ damage_win(xwayland_ctx_t *ctx, XDamageNotifyEvent *de)
+ 
+ 	// If we just passed the focused window, we might be eliglible to take over
+ 	// A window on the second display never takes part in main display focus.
+-	const bool bOnSecondDisplay = ( s_ulSecondaryWinSeq && w->seq == s_ulSecondaryWinSeq ) || w->bSecondaryCompanion;
++	const bool bOnSecondDisplay = ( s_ulSecondaryWinSeq && w->seq == s_ulSecondaryWinSeq ) ||
++		( s_ulSecondaryHeldSeq && w->seq == s_ulSecondaryHeldSeq ) || w->bSecondaryCompanion;
+ 	if ( focus && focus != w && bHasAppID && bCareAboutWindow && !bOnSecondDisplay &&
+ 		w->xwayland().damage_sequence > focus->xwayland().damage_sequence)
+ 		MakeFocusDirty();
+@@ -7293,6 +7321,10 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 			{
+ 				w->opacity = newOpacity;
+ 
++				// The overlay fades through many opacities, only opening and closing change the second display.
++				if ( w->isOverlay && secondary_output_active() && steam_overlay_open() != s_bSecondaryOverlayOpen )
++					MakeFocusDirty();
++
+ 				if ( gameFocused && ( w == ctx->focus.overlayWindow || w == ctx->focus.notificationWindow ) )
+ 				{
+ 					hasRepaintNonBasePlane = true;
