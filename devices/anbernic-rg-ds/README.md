@@ -58,6 +58,8 @@ centre (5-17 % on the first unit) and reach unevenly, and the RG DS stores no fa
 joystick calibration (shown only for the original Steam Controller) cannot fix it. **Calibrate sticks** on the bottom
 screen's Controls page runs `duodeck-stick-calibrate` once per unit: it records rest and both ends per axis in
 `/etc/inputplumber/calibration/adc-joystick`, and InputPlumber maps rest to centre and each end to full deflection.
+The file stays across reboots and InputPlumber reads it whenever it opens the sticks. The tool's own live readings are the
+kernel's, before any calibration; the Controls page's stick test shows what InputPlumber sends to Steam.
 
 The kernel polls the sticks and the home key every 4 ms, a Steam Deck's 250 Hz
 ([0003](patches/0003-dts-rg-ds-poll-sticks-at-250-hz-and-top-backlight-first.patch)). input-poller used delayed work,

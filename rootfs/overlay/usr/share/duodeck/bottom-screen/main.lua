@@ -11,6 +11,7 @@ local power = require("power")
 local frames = require("frames")
 local gpuload = require("gpuload")
 local settings = require("settings")
+local sticks = require("sticks")
 local json = require("json")
 
 local lg = love.graphics
@@ -512,10 +513,13 @@ end
 
 local finish_drag
 
+local cal_close
+
 local function set_page(i)
   if i == S.page then return end
   if S.drag then finish_drag() end
   if S.page == DUODECK then dd.leave() end
+  if S.page == CONTROLS and S.cal and S.cal.phase == "test" then cal_close() end
   S.page = i
   S.touches = {}
   dirty = true
@@ -539,11 +543,34 @@ local function set_page(i)
 end
 
 local CAL_STATUS = "/run/duodeck-stick-calibrate.json"
+local CAL_FILE = "/etc/inputplumber/calibration/adc-joystick"
 local CAL_DEADLINE = 30
 
-local function cal_poll(now)
+-- The test view: both sticks as Steam gets them, drawn live against their range until the user leaves.
+local function cal_test(message, detail)
+  sticks.reset()
+  S.cal = {phase = "test", message = message, detail = detail}
+  dirty = true
+end
+
+cal_close = function()
+  sticks.reset()
+  S.cal = nil
+  dirty = true
+end
+
+local function cal_open()
+  local f = io.open(CAL_FILE)
+  if f then f:close() end
+  cal_test(f and "Sticks calibrated" or "Sticks not calibrated")
+end
+
+local function cal_view_live()
+  return S.page == CONTROLS and S.cal ~= nil and S.cal.phase == "test"
+end
+
+local function cal_read(now)
   local cal = S.cal
-  if not cal or cal.phase == "done" or cal.phase == "failed" then return end
   local f = io.open(CAL_STATUS)
   local state = f and json.decode(f:read("*a"))
   if f then f:close() end
@@ -557,7 +584,19 @@ local function cal_poll(now)
   if S.cal.phase ~= "done" and S.cal.phase ~= "failed" and now > S.cal.due then
     put("cal", {phase = "failed", message = "Calibration did not finish", since = cal.since, due = cal.due})
   end
-  if S.cal.phase == "done" then sfx("toggle_on") elseif S.cal.phase == "failed" then sfx("failed") end
+end
+
+local function cal_poll(now)
+  local cal = S.cal
+  if not cal or cal.phase == "test" then return end
+  if cal.phase ~= "done" and cal.phase ~= "failed" then cal_read(now) end
+  if S.cal.phase == "done" then
+    sfx("toggle_on")
+    cal_test("Sticks calibrated")
+  elseif S.cal.phase == "failed" then
+    sfx("failed")
+    cal_test("Calibration failed", S.cal.detail or S.cal.message)
+  end
 end
 
 local function act(id)
@@ -584,6 +623,13 @@ local function act(id)
     end)
   elseif id == "calibrate" then
     sfx("activate")
+    cal_open()
+  elseif id == "cal_done" then
+    sfx("activate")
+    cal_close()
+  elseif id == "cal_start" then
+    sfx("activate")
+    sticks.reset()
     put("cal", {phase = "starting", message = "Starting", since = os.time(), due = love.timer.getTime() + CAL_DEADLINE})
     run("timeout 5 systemctl start --no-block duodeck-stick-calibrate.service 2>&1 && echo started", function(out)
       if not out:find("started") and S.cal and S.cal.phase == "starting" then
@@ -679,6 +725,10 @@ local function tick(now)
   watch_poll()
   backlight_poll()
   cal_poll(now)
+  if cal_view_live() and sticks.poll(now) then
+    S.cal.sticks = sticks.state()
+    dirty = true
+  end
   reap()
   bright_pump(now, false)
   vol_pump(now)
@@ -694,7 +744,9 @@ local function tick(now)
 end
 
 local function targets()
-  if S.page == CONTROLS and not S.cal then
+  if S.page == CONTROLS and S.cal then
+    return S.cal.phase == "test" and pages.cal_buttons() or {}, {}
+  elseif S.page == CONTROLS then
     local L = pages.controls_layout(S)
     local t = {L.separate, L.mute}
     for _, b in ipairs(L.buttons) do t[#t + 1] = b end
@@ -725,13 +777,6 @@ local function press(touch, x, y)
     return
   end
   if S.page == DUODECK then return dd.press(touch, x, y) end
-  if S.page == CONTROLS and S.cal then
-    if S.cal.phase == "done" or S.cal.phase == "failed" then
-      S.cal = nil
-      dirty = true
-    end
-    return
-  end
   local buttons, sliders = targets()
   for _, s in ipairs(sliders) do
     if ui.inside(s.hit, x, y) then
@@ -900,7 +945,7 @@ function love.run()
       drawn_at = now
     end
     local wait = IDLE_WAIT
-    if dirty or S.drag or dd.animating() or (S.page == TRACKPADS and next(S.touches) ~= nil) then
+    if dirty or S.drag or dd.animating() or cal_view_live() or (S.page == TRACKPADS and next(S.touches) ~= nil) then
       local slot = drawn_at + frame - love.timer.getTime()
       wait = slot > 0.001 and slot or frame
     end

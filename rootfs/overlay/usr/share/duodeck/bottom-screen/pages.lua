@@ -2,6 +2,7 @@
 local ui = require("ui")
 local geom = require("padgeom")
 local settings = require("settings")
+local sticks = require("sticks")
 local lg = love.graphics
 local c = ui.color
 
@@ -461,13 +462,20 @@ local function bright_value(S, screen)
   return b and math.floor(100 * b.cur / b.max + 0.5) or nil
 end
 
-local STICK_R = 112
-local sticks = {left = {cx = 168, label = "LEFT STICK"}, right = {cx = 472, label = "RIGHT STICK"}}
+local STICK_R = 100
+local STICK_Y = 214
+local stick_at = {left = {cx = 168, label = "LEFT STICK"}, right = {cx = 472, label = "RIGHT STICK"}}
+local EDGE_ARC = 0.5
+local EDGES = {{"right", 0}, {"down", math.pi / 2}, {"left", math.pi}, {"up", -math.pi / 2}}
 
-local function stick(S, side)
-  local p, cy = sticks[side], 232
+function M.cal_buttons()
+  return {{id = "cal_start", label = "Calibrate", x = 16, y = 352, w = 296, h = 56}, {id = "cal_done", label = "Done", x = 328, y = 352, w = 296, h = 56}}
+end
+
+local function stick(S, side, testing)
+  local p, cy = stick_at[side], STICK_Y
   local live = S.cal.sticks and S.cal.sticks[side]
-  ui.label(p.label, p.cx - STICK_R, cy - STICK_R - 30)
+  ui.label(p.label, p.cx - STICK_R, cy - STICK_R - 26)
   ui.circle(p.cx, cy, STICK_R, c.card)
   if live then
     -- How far the stick has reached in each direction: per quadrant, an ellipse quarter through the two axis extremes.
@@ -488,24 +496,60 @@ local function stick(S, side)
   lg.line(p.cx - STICK_R, cy, p.cx + STICK_R, cy)
   lg.line(p.cx, cy - STICK_R, p.cx, cy + STICK_R)
   lg.circle("line", p.cx, cy, STICK_R)
+  if testing then
+    local reached = live and sticks.edges(live) or {}
+    lg.setLineWidth(5)
+    for _, e in ipairs(EDGES) do
+      if reached[e[1]] then ui.set(c.green) else ui.set(c.off, 0.6) end
+      lg.arc("line", "open", p.cx, cy, STICK_R, e[2] - EDGE_ARC, e[2] + EDGE_ARC)
+    end
+  end
   lg.setLineWidth(1)
   if live then
     local x = p.cx + math.max(-1, math.min(1, live.at[1])) * STICK_R
     local y = cy + math.max(-1, math.min(1, live.at[2])) * STICK_R
     ui.circle(x, y, 14, c.accent, 0.35)
     ui.circle(x, y, 8, c.accent)
+    if testing then
+      local text = string.format("X %d %%     Y %d %%", math.floor(live.at[1] * 100 + 0.5), math.floor(-live.at[2] * 100 + 0.5))
+      ui.text(text, p.cx - STICK_R, cy + STICK_R + 8, 14, c.sub, "center", STICK_R * 2)
+    end
   end
+end
+
+local function all_edges(S)
+  for _, side in ipairs({"left", "right"}) do
+    local live = S.cal.sticks and S.cal.sticks[side]
+    if not live then return false end
+    for _, reached in pairs(sticks.edges(live)) do
+      if not reached then return false end
+    end
+  end
+  return true
 end
 
 local function calibration(S)
   local cal = S.cal
-  local final = cal.phase == "done" or cal.phase == "failed"
-  ui.text(cal.message or "", 0, 18, 22, cal.phase == "failed" and c.amber or c.text, "center", 640, true)
-  local sub = cal.detail or (not final and cal.left and string.format("%d s", math.ceil(cal.left)))
-  if sub then ui.text(ui.fit(ui.font(16), sub, 608), 16, 52, 16, c.sub, "center", 608) end
-  stick(S, "left")
-  stick(S, "right")
-  if final then ui.text("Tap to close", 0, 372, 16, c.dim, "center", 640) end
+  local testing = cal.phase == "test"
+  ui.text(cal.message or "", 0, 18, 22, cal.detail and c.amber or c.text, "center", 640, true)
+  local sub, color = cal.detail, c.sub
+  if not sub and testing then
+    if not cal.sticks then
+      sub = "Move a stick to start"
+    elseif all_edges(S) then
+      sub, color = "Every edge reached", c.green
+    else
+      sub = "Move both sticks to every edge"
+    end
+  elseif not sub and cal.left then
+    sub = string.format("%d s", math.ceil(cal.left))
+  end
+  if sub then ui.text(ui.fit(ui.font(16), sub, 608), 16, 52, 16, color, "center", 608) end
+  stick(S, "left", testing)
+  stick(S, "right", testing)
+  if testing then
+    for _, b in ipairs(M.cal_buttons()) do ui.button(b, b.label, S.pressed == b.id, 20) end
+  end
 end
 
 local function toast(S, y)

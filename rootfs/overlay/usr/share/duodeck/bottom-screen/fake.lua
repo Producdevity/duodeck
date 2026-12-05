@@ -5,7 +5,7 @@ local M = {}
 M.names = {
   "home", "home-downloads", "home-playing", "home-playing-download", "home-playing-noart", "home-charging", "perf", "perf-stall", "perf-loading",
   "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "perf-idle", "controls", "controls-separate", "controls-muted", "controls-calibrate",
-  "controls-calibrated", "controls-calibrate-failed", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
+  "controls-calibrated", "controls-calibrate-failed", "controls-sticks", "controls-sticks-uncalibrated", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
   "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-art-unknown", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
@@ -154,12 +154,22 @@ function M.apply(S, name)
       right = {at = {-0.2, 0.95}, x = {-0.55, 0.97}, y = {-0.9, 0.98}},
     }}
   elseif name == "controls-calibrated" then
-    S.cal = {phase = "done", message = "Sticks calibrated", sticks = {
-      left = {at = {0.01, -0.02}, x = {-1.04, 0.99}, y = {-1.02, 1.01}},
-      right = {at = {0.0, 0.01}, x = {-0.98, 1.05}, y = {-1.06, 0.97}},
+    S.cal = {phase = "test", message = "Sticks calibrated", sticks = {
+      left = {at = {0.01, -0.02}, x = {-1, 1}, y = {-1, 1}},
+      right = {at = {0.0, 0.01}, x = {-1, 1}, y = {-1, 1}},
+    }}
+  elseif name == "controls-sticks" then
+    S.cal = {phase = "test", message = "Sticks calibrated", sticks = {
+      left = {at = {0.71, -0.62}, x = {-1, 1}, y = {-0.8, 1}},
+      right = {at = {-0.03, 0.02}, x = {-0.4, 0.62}, y = {-0.3, 0.1}},
+    }}
+  elseif name == "controls-sticks-uncalibrated" then
+    S.cal = {phase = "test", message = "Sticks not calibrated", sticks = {
+      left = {at = {-0.1, 0.06}, x = {-0.1, 0.04}, y = {-0.02, 0.06}},
+      right = {at = {0.17, 0.11}, x = {0.1, 0.17}, y = {0.0, 0.11}},
     }}
   elseif name == "controls-calibrate-failed" then
-    S.cal = {phase = "failed", message = "Calibration failed", detail = "Left stick Y moved. Let go of both sticks at the start.", sticks = {
+    S.cal = {phase = "test", message = "Calibration failed", detail = "Left stick Y moved. Let go of both sticks at the start.", sticks = {
       left = {at = {0.0, 0.3}, x = {-0.01, 0.01}, y = {-0.02, 0.4}},
       right = {at = {0.0, 0.0}, x = {-0.01, 0.01}, y = {-0.01, 0.01}},
     }}
