@@ -9,11 +9,27 @@ The RG DS has 3 GB of RAM, shared with the GPU. Swap is zram only.
 | `vm.swappiness` | 180 |
 | `vm.page-cluster` | 0 |
 | `vm.watermark_boost_factor` / `watermark_scale_factor` | 0 / 125 |
-| MGLRU `min_ttl_ms` | 1000, so a working set younger than 1 s is not evicted and the OOM killer runs instead |
 
-The files are `etc/systemd/zram-generator.conf`, `etc/sysctl.d/90-zram.conf`, `usr/lib/tmpfiles.d/duodeck-mglru.conf`
-and `usr/local/sbin/duodeck-zram-recompress`. The kernel needs `ZRAM_MULTI_COMP`, `ZRAM_BACKEND_ZSTD` and
+The files are `etc/systemd/zram-generator.conf`, `etc/sysctl.d/90-zram.conf` and
+`usr/local/sbin/duodeck-zram-recompress`. The kernel needs `ZRAM_MULTI_COMP`, `ZRAM_BACKEND_ZSTD` and
 `LRU_GEN_ENABLED`.
+
+## No MGLRU `min_ttl_ms`
+
+MGLRU's thrashing guard stays at the kernel default, 0 (off). With it at 1000, kswapd runs the OOM killer whenever no
+memory cgroup has pages older than 1 s, however much swap is free. A game that loads more than RAM ages every cgroup
+at once, so it races that window: Eden starting ANIMAL WELL was killed 2 of 2 times with 4.0 and 4.4 GB of zram free.
+
+Without the guard the kernel kills only when an allocation really fails:
+
+- Eden with ANIMAL WELL reached the title menu in 8 of 8 cold launches, with up to 4.3 GB of zram in use.
+- A test program cycling through more compressible memory than fits in RAM ran for 6 minutes, until zram was 99 %
+  full (5.9 GB), without a kill. It slowed to under one pass over its memory per minute, while ssh answered within
+  5 s and the Steam session stayed up. With the guard it was killed after 67 s, with 1.4 GB of zram free.
+- The same program filling incompressible memory was killed after 36 s, when zram's own pages filled RAM (23 s with
+  the guard). ssh answered within 8 s either way, and the Steam session stayed up.
+
+So a game whose working set does not fit in RAM slows down instead of being killed while zram still has room.
 
 ## Measurement
 
