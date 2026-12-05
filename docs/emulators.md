@@ -141,13 +141,14 @@ title marks it as the second screen: `[w2] ...` (melonDS's second window) or a t
   under gamescope has one, so DuoDeck starts it with `duodeck-sdl-second-display.so`, which reports a second display
   and titles the window on it `[w2] ...`.
 
-Azahar renders with Vulkan. Panfrost's OpenGL stops at version 3.1 and Azahar needs 4.3, so DuoDeck starts Azahar
-with `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, which makes Mesa offer its Vulkan driver (PanVK) on this GPU, as ROCKNIX
-does on the same chip family. The settings DuoDeck writes for a first start follow ROCKNIX's: native resolution,
-SPIR-V shaders compiled in the background, the shader JIT off. DuoDeck builds Azahar from its release source with
-one patch (`packages/azahar`): homebrew that switches the top screen to its 800-pixel-wide mode (`gfxSetWide`) is
-shown whole; upstream Azahar shows only the left half of it, stretched to the full width. The package installs the patch to `/usr/share/duodeck/emulators/patches/azahar`, which is also where a source
-build from the bottom-screen UI takes it from, so a newer Azahar built on the device carries it too.
+Azahar renders with Vulkan. Panfrost's OpenGL stops at version 3.1 and Azahar needs 4.3, so DuoDeck starts Azahar with
+`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, which makes Mesa offer its Vulkan driver (PanVK) on this GPU, as ROCKNIX does on
+the same chip family. The settings DuoDeck writes for a first start follow ROCKNIX's: native resolution, SPIR-V shaders
+compiled in the background, the shader JIT off. DuoDeck builds Azahar from its release source with one patch
+(`packages/azahar`): homebrew that switches the top screen to its 800-pixel-wide mode (`gfxSetWide`) is shown whole;
+upstream Azahar shows only the left half of it, stretched to the full width. The package installs the patch to
+`/usr/share/duodeck/emulators/patches/azahar`, which is also where a source build from the bottom-screen UI takes it
+from, so a newer Azahar built on the device carries it too.
 
 melonDS draws DS 3D with OpenGL at twice the DS resolution and shows both screens with OpenGL. It asks for OpenGL 3.2
 and Panfrost offers 3.1, which has everything melonDS uses, so DuoDeck starts it with `MESA_GL_VERSION_OVERRIDE=3.2`.
@@ -221,11 +222,13 @@ duodeck-emulators config channel.eden stable   # stable or nightly (default: the
   (files on `nightly.eden-emu.dev`) are listed by `available` and installed by version, for example
   `install eden nightly-ef22d01ad2`. Upstream publishes no checksum for them but the SHA-1 and length in the `.zsync`
   file beside each one, which DuoDeck checks: that catches a damaged download, it does not prove who built it.
-- Azahar, melonDS and Dolphin are built from the project's own source on the device: Azahar and Dolphin have no
-  Linux arm64 releases, and DuoDeck's melonDS carries patches. A DuoDeck patch that a newer melonDS no longer
-  needs, or that no longer fits, is left out; the build's `build.json` lists which went in. DuoDeck's Azahar patch (the top screen's wide mode) goes into every Azahar source build; `build.json` shows whether it did. Azahar uses the source archive attached to its GitHub release, checked against its
-  sha256 that GitHub publishes for it. melonDS and Dolphin use a release tag from their git repository; the clone must check
-  out the commit pinned in DuoDeck's catalogue, or for a newer tag the commit GitHub reports for that tag.
+- Azahar, melonDS and Dolphin are built from the project's own source on the device: Azahar and Dolphin have no Linux
+  arm64 releases, and DuoDeck's melonDS carries patches. A DuoDeck patch that a newer melonDS no longer needs, or that
+  no longer fits, is left out; the build's `build.json` lists which went in. DuoDeck's Azahar patch (the top screen's
+  wide mode) goes into every Azahar source build; `build.json` shows whether it did. Azahar uses the source archive
+  attached to its GitHub release, checked against its sha256 that GitHub publishes for it. melonDS and Dolphin use a
+  release tag from their git repository; the clone must check out the commit pinned in DuoDeck's catalogue, or for a
+  newer tag the commit GitHub reports for that tag.
 - The update timer never starts a source build. It reports the newer version, and the build starts when you
   install it.
 - A source build needs the compiler and build tools. They are not in the image. Install them once as root:
