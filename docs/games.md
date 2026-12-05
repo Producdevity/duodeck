@@ -418,6 +418,21 @@ settings, 62-81 % with no options, which is why the FEX settings add about 12 % 
 open there, against 55-60 % at the lower settings. At the lower settings the pass-through (+10-16 %) and the worker
 thread (+14 % cell closed, +20-25 % portal view) are the measured gains.
 
+In the portal view at the lower settings the main thread and the material thread each need 55-64 ms of CPU per frame,
+almost all of it translated x86 code, and both run or wait for a core 85-90 % of the time. The cores mostly wait on
+memory: 0.12-0.22 instructions per cycle and 16-28 L2 cache refills per 1000 instructions. The translated code is
+spread over hundreds of functions, so no single fix in FEX's output stands out. Runs of one setting differ by up to 8 %.
+FEX changes tried, open view / portal view:
+
+- A fixed-size L1 lookup cache (`FEX_DYNAMICL1CACHE=0`), three alternating pairs: 39.8 / 12.5 fps against 41.3 / 12.8.
+- Huge pages for FEX's lookup table (a patched build), six pairs: 12.5 against 12.2 in the portal view; on Half-Life's
+  tram ride 39.8 against 38.7 (39.7 without the first, cold run). Data TLB walks stayed at 1-2 per 1000 instructions.
+- FEX's L2 lookup cache on: 38.0 / 11.5 in one run. Transparent huge pages for all memory: 39.6 / 13.1 in one run; the
+  game's memory stayed on small pages.
+- Steam's update of its FEX to FEX-2612 (2026-12-05): 12.6-12.9 in the portal view, as before.
+
+DuoDeck ships none of these.
+
 In the game the first Start press after the map loads does nothing and the next opens the game menu; the D-pad and A work
 in it and in the main menu. Touch starts a new game. Save and Load work (a save is `half-life-NNN.sav`; the console prints
 `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"`, which does not stop the load). Audio plays.
