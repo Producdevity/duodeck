@@ -52,7 +52,7 @@ USER_AGENT = "duodeck-emulators/1"
 SMOKE_TIMEOUT = 90
 BUILD_ROOT = os.path.join(ROOT, "build")
 BUILD_TOOLS = {"cmake": "cmake", "ninja": "ninja", "gcc": "gcc", "g++": "gcc", "git": "git", "pkg-config": "pkgconf",
-               "make": "make"}
+               "make": "make", "patch": "patch"}
 
 
 class Failure(Exception):
@@ -917,8 +917,8 @@ def build_install(emu, entry, progress, file=None):
     spec = build_spec(emu)
     need = missing_tools(emu)
     if need:
-        raise Failure("needs_build_tools", "building %s needs: %s (as root: duodeck-emulators build-tools %s)"
-                      % (emu, " ".join(need), emu), packages=need)
+        raise Failure("needs_build_tools", "build tools missing, as root run: duodeck-emulators build-tools %s" % emu,
+                      packages=need)
     base = _mkdirs(os.path.join(ROOT, emu))
     if free_bytes(base) < (spec.get("disk_mb", 4096) << 20) + RESERVE:
         raise Failure("no_space", "building %s needs about %d MB free" % (emu, spec.get("disk_mb", 4096)))
