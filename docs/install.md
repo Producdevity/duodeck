@@ -144,6 +144,8 @@ its home screen. From now on, DuoDeck starts straight into Steam.
 - **Buttons.** The RG DS works as a Steam Deck controller. The buttons work by position, as on an Xbox controller:
   the bottom face button is **A**, the right one **B**, the left one **X** and the top one **Y**. The key at the bottom
   left of the controls is Steam's **Steam** button (main menu); the one at the bottom right opens **Quick Access**.
+  While a PortMaster port runs, pressing both together sends the port's own menu key instead (see
+  [portmaster.md](portmaster.md#the-port-menu-chord)).
 - **Bottom screen.** While Steam runs, the bottom screen shows seven pages, chosen by tapping the tabs along its bottom
   edge: Status (clock, battery, Wi-Fi), Playing (the current game), Perf (CPU, GPU and frame rate), Downloads,
   Controls (brightness, volume, screenshot, performance overlay), Trackpads, which turns the bottom screen into the

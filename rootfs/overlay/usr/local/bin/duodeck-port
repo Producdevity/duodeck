@@ -41,22 +41,69 @@ if [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -n "$DISPLAY" ] && command -v xprop >/de
     export DEVICE_HAS_DUAL_SCREEN=Y
   fi
 fi
+# Steam and Quick Access pressed together send the port's menu key. InputPlumber reads this file while the process in it
+# runs; a port with no known key gets no file, so its Steam and Quick Access presses are never held back.
+menu_key_file=${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.chord
+# A config's name for a key -> InputPlumber's. Names it has no key for print nothing.
+inputplumber_key() {
+  case ${1,,} in
+    esc | escape) echo KeyEsc ;;
+    enter | return) echo KeyEnter ;;
+    space) echo KeySpace ;;
+    tab) echo KeyTab ;;
+    f[1-9] | f1[0-2]) echo "Key${1^^}" ;;
+    [a-z0-9]) echo "Key${1^^}" ;;
+  esac
+}
+# What Guide does for the port on other PortMaster devices: the `guide` line of the gptokeyb config its script starts
+# gptokeyb with, or RetroArch's menu toggle.
+port_menu_key() {
+  local script_text key config dir found
+  script_text=$(<"$script")
+  if [[ $script_text =~ -c[[:space:]]+\"?([^\"[:space:]]+\.gptk) ]]; then
+    config=${BASH_REMATCH[1]##*/}
+    # The script changes into its own folder, named in the script, before it starts gptokeyb.
+    for dir in . */; do
+      dir=${dir%/}
+      [ "$dir" = . ] || [[ ${script_text,,} == *"/${dir,,}"* ]] || continue
+      [ -f "$dir/$config" ] && { found=$dir/$config; break; }
+    done
+    [ -n "$found" ] && key=$(inputplumber_key "$(sed -n 's/^[[:space:]]*guide[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' "$found" | head -n1)")
+  fi
+  if [ -z "$key" ] && [[ $script_text == *retroarch* ]]; then
+    key=$(inputplumber_key "$(sed -n 's/^input_menu_toggle *= *"\(.*\)"/\1/p' "$real_home/.config/retroarch/retroarch.cfg" 2>/dev/null | head -n1)")
+  fi
+  echo "$key"
+}
+# Whatever the launch script started (the emulator, gptokeyb) stays in the script's process group, and anything that
+# outlives the script keeps Steam's reaper, and so the game, running.
+stop_port() {
+  [ -n "$child" ] || return 0
+  kill -TERM -- "-$child" 2>/dev/null || return 0
+  wait "$child"
+  for _ in $(seq 50); do
+    kill -0 -- "-$child" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -KILL -- "-$child" 2>/dev/null
+}
 # squashfuse daemons that a port leaves mounted would keep Steam's reaper, and so the game, running
 cleanup() {
   [ -n "$second_monitor" ] && xprop -root -remove GAMESCOPE_SECOND_MONITOR
-  [ -n "$child" ] && kill -TERM "$child" 2>/dev/null && wait "$child"
+  stop_port
   awk -F '\t' '{ print $2 }' "$DUODECK_PORT_MOUNTS" | sort -u | while read -r dir; do
     grep -q " $dir fuse.squashfuse " /proc/self/mounts && fusermount -u "$dir"
   done
-  rm -f "$DUODECK_PORT_MOUNTS"
+  rm -f "$DUODECK_PORT_MOUNTS" "$menu_key_file"
 }
 child=
 trap 'cleanup; exit 143' TERM INT HUP
 cd "$(dirname "$script")" || exit 1
-bash "$script" "$@" &
+menu_key=$(port_menu_key)
+[ -n "$menu_key" ] && echo "$$ $menu_key" >"$menu_key_file"
+setsid bash "$script" "$@" &
 child=$!
 wait "$child"
 rc=$?
-child=
 cleanup
 exit $rc

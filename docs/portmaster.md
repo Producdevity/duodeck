@@ -164,6 +164,44 @@ dual-screen port and BioShock). A single-screen port started with the same envir
 the main screen and leaves the second panel to the bottom-screen app. Not checked: a touch that either game acts on
 (both were left at their title or menu), gameplay on the second screen, and other dual-screen ports.
 
+### The port menu chord
+
+Most PortMaster devices have a Guide (FN) key that opens the port's own menu: `gptokeyb` turns it into the key named
+by the `guide =` line of the port's `.gptk` file, and RetroArch ports use `input_menu_toggle`. Here Steam and Quick Access
+are the two keys under the left stick, and each opens a Steam overlay. Pressing both together while a port runs sends
+that port's menu key instead, through InputPlumber's keyboard target.
+
+`duodeck-port` reads the key from the port's own config only: the `guide =` line of the `.gptk` file its script passes
+to `gptokeyb -c`, or, for a script that starts RetroArch, `input_menu_toggle` from the port's `retroarch.cfg`. It writes
+`<pid> <key>` to `$XDG_RUNTIME_DIR/duodeck-port.chord`; InputPlumber (patch 0012, `hold_chord` in
+`50-anbernic_rg_ds.yaml`) uses the file while that process exists, and `duodeck-port` removes it when the port ends. A
+port with no known key gets no file, so its Steam and Quick Access presses are never touched, as with no port running.
+Found so far: 2048 (RetroArch) F1, Brotato Enter (its `guide = enter`; Enter confirms in its menus, its pause key is
+Escape), and no key for Gold Miner, Sokobrawn, Battalion, Snaklipse, OpenBlok and Lineoff.
+
+Steam opens its menu when the key is released, so a lone press cannot be told from the first half of a chord. While a key
+is held, InputPlumber holds back its press for up to 50 ms; if the second key comes the pair becomes the menu key, if
+not the press goes through. A key released inside the window is let through at once, with its release written at most
+16 ms later (InputPlumber's minimum event spacing); a key held longer than the window is not delayed at all. Measured
+over a running 2048 with the gate off and on, alternating, 15 taps each (key release to Steam's overlay changing, median
+in ms, off / on): a 100 ms tap of Steam opened in 233 / 54 and closed in 103 / 72, of Quick Access opened in 41 / 48 and
+closed in 75 / 65; a 30 ms tap (shorter than a hand makes) of Steam opened in 202 / 83 and closed in 116 / 101, of Quick
+Access opened in 47 / 72 and closed in 79 / 97. Only the 30 ms Quick Access tap is slower with the gate, by 18 to 25 ms;
+Steam's own timing varies from tap to tap by about 30 to 290 ms for opening the menu without the gate.
+
+The keyboard target never gets an event from the RG DS's own buttons: nothing is mapped to keys, and no event arrived
+at idle or while every button and stick was moved.
+
+Known gap: a port whose overlay (such as `sbc-port-overlay`) opens only when SDL sees the controller's Guide button
+released alone within 0.5 s; SDL does not report the keyboard to it, so the chord does nothing there and its Steam and
+Quick Access keys behave as they do for any game.
+
+Ending a port. `duodeck-port` runs the script in its own process group and, on exit or SIGTERM, signals the whole
+group (TERM, then KILL after 5 s). A SIGTERM to the old `duodeck-port` ended only the script and left the emulator and
+`gptokeyb` running, which kept Steam's reaper, and so the game, alive. Through Steam's menu (Steam button, Exit game,
+Confirm) a port is gone 1.2 to 1.7 s after the Confirm release and nothing of it is left 1.6 to 2.1 s after (Brotato,
+Gold Miner; 2048 within 2.8 s).
+
 ### Frame rate, RG DS and H700
 
 BioShock's main menu: 59.9 fps on the RG DS (1992 MHz, `duodeck-armhf` Mesa; 1 % low 39.2, p95 frame time 18.4 ms) and 59.1
