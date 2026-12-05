@@ -1,0 +1,384 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sat, 5 Dec 2026 19:00:00 +0100
+Subject: [PATCH] composite device: a two-button chord that delays no release
+
+The device option hold_chord names two gamepad buttons, a window in
+milliseconds and a file that holds "<pid> <key name>". While that process
+runs, the first press of either button waits for the other. If the other goes
+down within the window, neither reaches the targets and the named keyboard key
+is down for as long as both are. If the first button goes up first, its press
+is written at once and its release 16 ms later, and after the window the press
+is written and the release follows when it happens. A target that acts on the
+release, as Steam does for its menu and Quick Access, sees the same release as
+before. While no such process runs, nothing is held.
+---
+diff --git a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+index cc893b7..e1e51fc 100644
+--- a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
++++ b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+@@ -95,6 +95,30 @@
+           "description": "If true, InputPlumber will not stop the CompositeDevice if all the SourceDevices have stopped. This will persist the virtual TargetDevice to allow reconnecting a SourceDevice and resuming input. Defaults to 'false'",
+           "type": "boolean",
+           "default": false
++        },
++        "hold_chord": {
++          "description": "Two buttons that send a keyboard key when pressed together. The first press waits for the second, but a button released earlier is passed on at once.",
++          "type": "object",
++          "additionalProperties": false,
++          "required": ["buttons", "window_ms", "active_while"],
++          "properties": {
++            "buttons": {
++              "description": "Names of the two gamepad buttons",
++              "type": "array",
++              "items": { "type": "string" },
++              "minItems": 2,
++              "maxItems": 2
++            },
++            "window_ms": {
++              "description": "How long the first press waits for the second, in milliseconds",
++              "type": "integer",
++              "minimum": 1
++            },
++            "active_while": {
++              "description": "File holding '<pid> <key name>', such as '1234 KeyF1'. The chord is active, and sends that key, only while the process is running",
++              "type": "string"
++            }
++          }
+         }
+       },
+       "title": "Options"
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index 6fd02b5..40d642e 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -187,6 +187,24 @@ pub struct CompositeDeviceConfigOptions {
+     pub auto_manage: Option<bool>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub persist: Option<bool>,
++    /// Two buttons that send a button of their own when pressed together.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub hold_chord: Option<HoldChordConfig>,
++}
++
++/// Two buttons that, pressed together, send a keyboard key and neither of themselves. The first press waits
++/// `window_ms` for the second, but a button that is released earlier is passed on at once, so a target that acts on
++/// release (Steam's menus do) sees no delay.
++#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
++#[serde(rename_all = "snake_case")]
++pub struct HoldChordConfig {
++    /// Names of the two gamepad buttons, such as Guide and QuickAccess.
++    pub buttons: [String; 2],
++    /// How long the first press waits for the second, in milliseconds.
++    pub window_ms: u64,
++    /// The file holds "<pid> <key name>", such as "1234 KeyF1". The chord is only active, and sends that key, while the
++    /// process is running.
++    pub active_while: String,
+ }
+ 
+ /// Defines a platform match for loading a [CompositeDeviceConfig]
+diff --git a/src/input/composite_device/command.rs b/src/input/composite_device/command.rs
+index 7c175de..4c72c92 100644
+--- a/src/input/composite_device/command.rs
++++ b/src/input/composite_device/command.rs
+@@ -47,6 +47,7 @@ pub enum CompositeCommand {
+     GetFilteredEvents(mpsc::Sender<HashMap<String, Vec<Capability>>>),
+     SetFilteredEvents(HashMap<String, Vec<Capability>>),
+     GetFilterableEvents(mpsc::Sender<HashMap<String, Vec<Capability>>>),
++    FlushHeldPress(u64),
+     GetForceFeedbackEnabled(mpsc::Sender<bool>),
+     SetForceFeedbackEnabled(bool),
+     SourceDeviceAdded(DeviceInfo),
+diff --git a/src/input/composite_device/mod.rs b/src/input/composite_device/mod.rs
+index 9781499..029d366 100644
+--- a/src/input/composite_device/mod.rs
++++ b/src/input/composite_device/mod.rs
+@@ -9,12 +9,17 @@ use std::{
+         BTreeSet, HashSet,
+     },
+     error::Error,
+-    path::Path,
++    path::{Path, PathBuf},
++    str::FromStr,
+ };
+ 
+ use evdev::InputEvent;
+ use targets::CompositeDeviceTargets;
+-use tokio::{sync::mpsc, task::JoinSet, time::Duration};
++use tokio::{
++    sync::mpsc,
++    task::JoinSet,
++    time::{Duration, Instant},
++};
+ use zbus::{object_server::Interface, Connection};
+ 
+ use crate::{
+@@ -27,7 +32,7 @@ use crate::{
+         DBusInterfaceManager,
+     },
+     input::{
+-        capability::{Capability, Gamepad, GamepadButton, Mouse},
++        capability::{Capability, Gamepad, GamepadButton, Keyboard, Mouse},
+         event::{
+             native::NativeEvent,
+             value::{InputValue, TranslationError},
+@@ -74,6 +79,52 @@ pub enum InterceptMode {
+ /// userspace to see a valid input.
+ const MIN_EVENT_TIME: Duration = Duration::from_millis(16);
+ 
++/// A button chord from the device's `hold_chord` option.
++#[derive(Debug)]
++struct HoldChord {
++    buttons: [Capability; 2],
++    window: Duration,
++    active_while: PathBuf,
++}
++
++impl HoldChord {
++    fn from_config(config: &crate::config::HoldChordConfig) -> Result<Self, Box<dyn Error>> {
++        let button = |name: &String| -> Result<Capability, Box<dyn Error>> {
++            let button = GamepadButton::from_str(name)
++                .map_err(|_| format!("hold_chord: unknown gamepad button '{name}'"))?;
++            Ok(Capability::Gamepad(Gamepad::Button(button)))
++        };
++        let buttons = [button(&config.buttons[0])?, button(&config.buttons[1])?];
++        if buttons[0] == buttons[1] {
++            return Err("hold_chord: the two buttons must differ".into());
++        }
++        Ok(Self {
++            buttons,
++            window: Duration::from_millis(config.window_ms),
++            active_while: PathBuf::from(&config.active_while),
++        })
++    }
++
++    /// The key to send for the chord: the file holds "<pid> <key name>", and counts while that process runs.
++    fn active_output(&self) -> Option<Capability> {
++        let text = std::fs::read_to_string(&self.active_while).ok()?;
++        let (pid, key) = text.trim().split_once(' ')?;
++        let pid: u32 = pid.parse().ok()?;
++        if !Path::new(&format!("/proc/{pid}")).exists() {
++            return None;
++        }
++        Keyboard::from_str(key.trim()).ok().map(Capability::Keyboard)
++    }
++}
++
++/// The first press of a chord, kept from the targets until it is clear whether it starts the chord.
++#[derive(Debug)]
++struct HeldPress {
++    event: NativeEvent,
++    output: Capability,
++    seq: u64,
++}
++
+ /// A [CompositeDevice] represents any number source input devices that
+ /// can translate input to any target devices
+ #[derive(Debug)]
+@@ -174,6 +225,17 @@ pub struct CompositeDevice {
+     ///  - KEY   - Target capability
+     ///  - VALUE - Source capability
+     exclusive_inputs: HashMap<Capability, Capability>,
++    /// Button chord that replaces its two buttons, if the device defines one.
++    hold_chord: Option<HoldChord>,
++    /// First press of the chord that waits for its second.
++    held_press: Option<HeldPress>,
++    hold_seq: u64,
++    /// Chord buttons that are down and were not passed on, as the chord took them.
++    chord_down: Vec<Capability>,
++    /// The key the current chord sends, while any of its buttons is down.
++    chord_key: Option<Capability>,
++    /// When the chord's key went down, while it is down.
++    chord_output_since: Option<Instant>,
+ }
+ 
+ impl CompositeDevice {
+@@ -229,8 +291,23 @@ impl CompositeDevice {
+             intercept_active_inputs: Vec::new(),
+             active_inputs: Vec::new(),
+             exclusive_inputs: HashMap::new(),
++            hold_chord: None,
++            held_press: None,
++            hold_seq: 0,
++            chord_down: Vec::new(),
++            chord_key: None,
++            chord_output_since: None,
+         };
+ 
++        if let Some(config) = device
++            .config
++            .options
++            .as_ref()
++            .and_then(|options| options.hold_chord.as_ref())
++        {
++            device.hold_chord = Some(HoldChord::from_config(config)?);
++        }
++
+         // Load the capability map if one was defined
+         if device.capability_map.is_some() {
+             device.load_capability_map()?;
+@@ -524,6 +601,13 @@ impl CompositeDevice {
+                             log::error!("Failed to write event: {:?}", e);
+                         }
+                     }
++                    CompositeCommand::FlushHeldPress(seq) => {
++                        if self.held_press.as_ref().is_some_and(|held| held.seq == seq) {
++                            if let Err(e) = self.flush_held_press().await {
++                                log::error!("Failed to write held press: {:?}", e);
++                            }
++                        }
++                    }
+                     CompositeCommand::WriteChordEvent(events) => {
+                         if let Err(e) = self.write_chord_events(events).await {
+                             log::error!("Failed to write event: {:?}", e);
+@@ -988,6 +1072,11 @@ impl CompositeDevice {
+             // is pressed, such as an axis returning to center.
+             let is_pressed = event.pressed();
+ 
++            // Another button decides the order: what the chord holds goes first.
++            if self.held_press.is_some() && cap.is_button() && !self.is_chord_button(&cap) {
++                self.flush_held_press().await?;
++            }
++
+             // Track what is currently active so we can ignore extra events.
+             match cap {
+                 Capability::None
+@@ -1017,6 +1106,9 @@ impl CompositeDevice {
+                         {
+                             continue;
+                         }
++                        if self.hold_back_chord(&event, is_pressed).await? {
++                            continue;
++                        }
+                     }
+                     Gamepad::Dial(_) => {}
+                     Gamepad::Axis(_) | Gamepad::Trigger(_) => {}
+@@ -1064,6 +1156,128 @@ impl CompositeDevice {
+         Ok(())
+     }
+ 
++    fn is_chord_button(&self, cap: &Capability) -> bool {
++        self.hold_chord
++            .as_ref()
++            .is_some_and(|chord| chord.buttons.contains(cap))
++    }
++
++    /// Writes the press that waits for the chord's second button.
++    async fn flush_held_press(&mut self) -> Result<(), Box<dyn Error>> {
++        if let Some(held) = self.held_press.take() {
++            self.write_event(held.event).await?;
++        }
++        Ok(())
++    }
++
++    /// Sends a write of the event after the time that userspace needs to see the one before it.
++    fn write_event_later(&self, event: NativeEvent, delay: Duration) {
++        let tx = self.tx.clone();
++        tokio::spawn(async move {
++            tokio::time::sleep(delay).await;
++            if let Err(e) = tx.send(CompositeCommand::WriteEvent(event)).await {
++                log::error!("Failed to send delayed event command: {:?}", e);
++            }
++        });
++    }
++
++    /// Takes a press of the chord's buttons, returns true if it did not go on to the targets.
++    ///
++    /// The first press waits for `window`. If the other button goes down meanwhile, neither reaches the targets
++    /// and the chord's output is held for as long as both are down. Otherwise the press goes on after the window,
++    /// or at once when the button is released first, so that a target that acts on the release sees no delay.
++    async fn hold_back_chord(
++        &mut self,
++        event: &NativeEvent,
++        pressed: bool,
++    ) -> Result<bool, Box<dyn Error>> {
++        let Some(chord) = self.hold_chord.as_ref() else {
++            return Ok(false);
++        };
++        let cap = event.as_capability();
++        if !chord.buttons.contains(&cap) {
++            return Ok(false);
++        }
++        let window = chord.window;
++
++        if !pressed {
++            if self
++                .held_press
++                .as_ref()
++                .is_some_and(|held| held.event.as_capability() == cap)
++            {
++                // Released within the window: the press goes first and stays visible for the minimum time.
++                self.flush_held_press().await?;
++                self.write_event_later(event.clone(), MIN_EVENT_TIME);
++                return Ok(true);
++            }
++            if self.chord_down.contains(&cap) {
++                self.chord_down.retain(|down| down != &cap);
++                if let (Some(output), Some(since)) =
++                    (self.chord_key.clone(), self.chord_output_since.take())
++                {
++                    let event = NativeEvent::new(output, InputValue::Bool(false));
++                    self.write_event_later(event, MIN_EVENT_TIME.saturating_sub(since.elapsed()));
++                }
++                if self.chord_down.is_empty() {
++                    self.chord_key = None;
++                }
++                return Ok(true);
++            }
++            return Ok(false);
++        }
++
++        if !self.chord_down.is_empty() {
++            if !self.chord_down.contains(&cap) {
++                self.chord_down.push(cap);
++            }
++            if self.chord_down.len() == 2 && self.chord_output_since.is_none() {
++                if let Some(output) = self.chord_key.clone() {
++                    self.chord_output_since = Some(Instant::now());
++                    self.write_event(NativeEvent::new(output, InputValue::Bool(true)))
++                        .await?;
++                }
++            }
++            return Ok(true);
++        }
++
++        match self.held_press.take() {
++            None => {
++                let Some(output) = self.hold_chord.as_ref().and_then(HoldChord::active_output) else {
++                    return Ok(false);
++                };
++                self.hold_seq += 1;
++                let seq = self.hold_seq;
++                self.held_press = Some(HeldPress {
++                    event: event.clone(),
++                    output,
++                    seq,
++                });
++                let tx = self.tx.clone();
++                tokio::spawn(async move {
++                    tokio::time::sleep(window).await;
++                    if let Err(e) = tx.send(CompositeCommand::FlushHeldPress(seq)).await {
++                        log::error!("Failed to send held press command: {:?}", e);
++                    }
++                });
++            }
++            Some(held) => {
++                let first = held.event.as_capability();
++                if first == cap {
++                    self.held_press = Some(held);
++                    return Ok(true);
++                }
++                log::debug!("Chord of {first:?} and {cap:?}");
++                self.chord_down = vec![first, cap];
++                self.chord_key = Some(held.output.clone());
++                self.chord_output_since = Some(Instant::now());
++                self.write_event(NativeEvent::new(held.output, InputValue::Bool(true)))
++                    .await?;
++            }
++        }
++        Ok(true)
++    }
++
+     /// Returns true if this is the first event in intercept_activation_caps, or a follow on event
+     /// if the first event has already been pressed. Otherwise returns false.
+     fn should_hold_intercept_input(&self, cap: &Capability) -> bool {

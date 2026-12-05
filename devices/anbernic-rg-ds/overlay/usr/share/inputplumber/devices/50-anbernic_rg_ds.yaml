@@ -17,6 +17,11 @@ maximum_sources: 5
 
 options:
   auto_manage: true
+  # Steam and Quick Access together send a running port's menu key. duodeck-port writes "<pid> <key>" to the file.
+  hold_chord:
+    buttons: [Guide, QuickAccess]
+    window_ms: 50
+    active_while: /run/user/1000/duodeck-port.chord
 
 source_devices:
   - group: gamepad
@@ -49,3 +54,4 @@ source_devices:
 
 target_devices:
   - deck
+  - keyboard

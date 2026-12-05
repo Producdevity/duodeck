@@ -1,9 +1,10 @@
 # InputPlumber with trackpads from a touchscreen
 
-Arch's InputPlumber 0.85.0 with eleven patches. The first two let the bottom screen's Trackpads page
+Arch's InputPlumber 0.85.0 with twelve patches. The first two let the bottom screen's Trackpads page
 ([docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads)) drive the two trackpads of the Steam Deck controller that
 InputPlumber presents to Steam, without a second controller. `0003`-`0005` and `0008`-`0011` cut its CPU cost, `0006`
-lets SDL programs use the controller, and `0007` calibrates the sticks per unit.
+lets SDL programs use the controller, `0007` calibrates the sticks per unit and `0012` turns two buttons pressed
+together into a keyboard key.
 
 | Patch | Why |
 | --- | --- |
@@ -18,6 +19,7 @@ lets SDL programs use the controller, and `0007` calibrates the sticks per unit.
 | `0009` target devices can wait for events | Every target driver woke at its poll rate: 4 ms for the Deck, 8 ms for the D-Bus target that always exists. A target can now ask to be polled only on a command, a readable fd or a deadline. The D-Bus target wakes only for commands. |
 | `0010` the Deck target polls on USB transfers and input | It waits on the virtual USB socket and on input. A change answers the held controller transfer at once; an unchanged state is reported once a second instead of every 16 ms. Queued chord events keep the 4 ms poll. |
 | `0011` (virtual-usb-rs) reads and writes the socket directly | Each USB/IP command passed through a reader thread and a channel, and each reply through a channel and a writer thread. `read()` now parses the non-blocking socket itself, `as_raw_fd()` lets the target wait on it, and a reply is one write. |
+| `0012` a two-button chord that delays no release | The device option `hold_chord` (`buttons`, `window_ms`, `active_while`) turns two gamepad buttons pressed within `window_ms` into a keyboard key, and neither of the two reaches the targets. `active_while` is a file holding `<pid> <key name>` (such as `1234 KeyF1`); the chord is active only while that process runs and sends that key. The first press of either button waits up to `window_ms`; if the button goes up first, the press is written at once and the release 16 ms later, so a target that acts on the release (Steam's menu and Quick Access) sees it at most 16 ms later than without the chord. Other buttons flush a held press first. |
 
 The stock 0.85.0 offers no other way: D-Bus `SendEvent` takes no touch values and asks polkit on every call, a
 capability map cannot carry a touch position, and a second virtual controller would show Steam another gamepad.
