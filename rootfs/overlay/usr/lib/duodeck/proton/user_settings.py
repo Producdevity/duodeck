@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # duodeck-proton-user-settings
 # duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports at start-up,
-# before it sets up the game's prefix. It does five things.
+# before it sets up the game's prefix. It does six things.
 #
 # 1. Direct3D 10 and 11 through DXVK-Sarek, unless DUODECK_D3D11=wined3d (docs/games.md). WineD3D runs Direct3D 9 on
 # this GPU but offers Direct3D 10 and 11 only at feature level 9_3 (shader model 4 needs GLSL 1.50, Panfrost has 1.40),
@@ -31,11 +31,17 @@
 # 5. GE-Proton replaces links in the prefix to builtin DLLs outside its own folder with copies. Started from the copy
 # made of symlinks in 1, every link resolves outside it: about 700 MB of copies per prefix. Its original folder counts
 # as its own.
+#
+# 6. While a game runs, Wine saves the registry every 30 s through a fixed temporary file, pfx/savereg.tmp, created
+# with O_EXCL and renamed over system.reg or user.reg. A save cut short (the process killed, the power gone) leaves
+# that file behind, and from then on every save in that prefix fails: registry changes, such as settings a game keeps
+# in user.reg, reach the disk only when wineserver exits cleanly. Such a file older than 5 minutes is removed.
 import glob
 import os
 import shutil
 import stat
 import sys
+import time
 
 user_settings = {}
 
@@ -403,6 +409,22 @@ def _d3d11_split():
     os.execv(target, [target] + argv[1:])
 
 
+def _stale_registry_temp():
+    argv = sys.argv
+    if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun"):
+        return
+    data = os.environ.get("STEAM_COMPAT_DATA_PATH")
+    if not data:
+        return
+    path = os.path.join(data, "pfx", "savereg.tmp")
+    try:
+        if time.time() - os.lstat(path).st_mtime > 300:
+            os.unlink(path)
+            sys.stderr.write("duodeck: removed %s, left by an interrupted registry save\n" % path)
+    except FileNotFoundError:
+        pass
+
+
 def _keep_same_copies():
     main = sys.modules["__main__"]
     copy = getattr(main, "try_copy", None)
@@ -458,6 +480,11 @@ def _farm_builtins_own():
 
     compat.replace_foreign_builtin_links = replace_foreign_builtin_links
 
+
+try:
+    _stale_registry_temp()
+except Exception as e:
+    sys.stderr.write("duodeck: registry saves may fail in this prefix: %r\n" % (e,))
 
 try:
     _keep_same_copies()
