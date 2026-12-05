@@ -1,7 +1,7 @@
 # Azahar (3DS) built from the project's own release source tarball, which bundles its submodules, with DuoDeck's patches.
 pkgname=azahar
-pkgver=2127.0.1
-pkgrel=2
+pkgver=2127.1
+pkgrel=1
 pkgdesc='Nintendo 3DS emulator (Azahar), built for DuoDeck'
 arch=(aarch64)
 url='https://azahar-emu.org'
@@ -11,7 +11,7 @@ makedepends=(cmake ninja qt6-tools glslang python vulkan-headers)
 options=(!lto !debug)
 source=("https://github.com/azahar-emu/azahar/releases/download/$pkgver/azahar-unified-source-$pkgver.tar.xz"
         0001-gpu-top-screen-wide-mode.patch)
-sha256sums=('303304254e3847821017fd091a5e3cbfd754727b6efac1f4ed2a9f3ef34eb881'
+sha256sums=('09e50e7a9e4ed843cb3425cc484b65209d61e5ffd22d68577ce07707580adca5'
             '3646a08771364ea0695fe9351e5ea0aba83b816a258235f34b3da06d99df502d')
 
 prepare() {
@@ -33,4 +33,5 @@ build() {
 
 package() {
   DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$srcdir"/*.patch -t "$pkgdir/usr/share/duodeck/emulators/patches/azahar"
 }

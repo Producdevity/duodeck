@@ -122,6 +122,7 @@
      "-DCITRA_WARNINGS_AS_ERRORS=OFF",
      "-DUSE_SYSTEM_SDL2=ON"
     ],
+    "patches": "/usr/share/duodeck/emulators/patches/azahar",
     "mem_per_job_mb": 1000,
     "disk_mb": 4096
    },
