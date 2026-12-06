@@ -223,7 +223,7 @@ local function home_playing(S)
     {"FPS", fps and string.format("%.0f", fps)},
     {"CPU", cpu and string.format("%.0f%%", cpu)},
     {"GPU", S.gpu_load and string.format("%.0f%%", S.gpu_load)},
-    {"POWER", b and b.watts and b.out and string.format("%.1f W", b.watts) or (b and b.watts and "Charging")},
+    {"POWER", b and b.watts and b.out and string.format("%.1f W", b.watts) or (b and b.watts and "Plugged in")},
   }
   for i, t in ipairs(tiles) do
     local x = 16 + (i - 1) * 154
@@ -363,7 +363,7 @@ local function power_card(S, targets)
   ui.label("POWER PROFILE", 32, 304)
   local b = S.battery
   if b and b.watts then
-    local text = b.out and string.format("%.1f W now", b.watts) or "Charging"
+    local text = b.out and string.format("%.1f W now", b.watts) or "Plugged in"
     ui.text(text, 32, 302, 14, b.out and c.sub or c.green, "right", 400)
   end
   local p = S.power
@@ -375,7 +375,7 @@ local function power_card(S, targets)
       local fg = pressed and c.card or c.text
       ui.text(ui.fit(ui.font(16, true), t.p.name, t.w - 12), t.x, t.y + 9, 16, fg, "center", t.w, true)
       local w = p.watts[t.p.id]
-      ui.text(w and string.format("about %.1f W", w) or "not measured", t.x, t.y + 32, 13, pressed and c.card or (on and c.text or c.dim), "center", t.w)
+      ui.text(w and string.format("%.1f W in games", w) or "not measured", t.x, t.y + 32, 13, pressed and c.card or (on and c.text or c.dim), "center", t.w)
     end
   end
 end

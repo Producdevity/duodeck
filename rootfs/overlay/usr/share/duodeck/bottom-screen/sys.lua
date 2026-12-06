@@ -86,12 +86,13 @@ function M.battery(s)
   local pct = number(s.battery .. "/capacity")
   if not pct then return nil end
   -- current_avg is in µA, negative while discharging, and voltage_avg in µV. While charging, watts is the charge, not what the
-  -- device uses.
+  -- device uses. A full battery on a charger also reads a few mA below zero, so only the status says it is on the battery.
   local ua, uv = number(s.battery .. "/current_avg"), number(s.battery .. "/voltage_avg")
+  local status = trim(read(s.battery .. "/status")) or "Unknown"
   return {
-    pct = pct, status = trim(read(s.battery .. "/status")) or "Unknown",
+    pct = pct, status = status,
     watts = ua and uv and math.floor(math.abs(ua) * uv / 1e10 + 0.5) / 100,
-    out = ua and ua < 0 or nil,
+    out = ua and ua < 0 and status == "Discharging" or nil,
   }
 end
 

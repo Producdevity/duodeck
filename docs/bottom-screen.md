@@ -53,7 +53,8 @@ it has not seen before, to learn their clients.
 The battery gauge reports the current and voltage of the battery (`current_avg` and `voltage_avg`). While the device runs
 on the battery their product is what the whole device uses, and Home and Performance show it in watts. On a charger it is
 the power going into the battery, which says nothing about what the device uses (a DCP charger covers the device's own
-use first), so Performance shows "Charging" instead and Home shows no watts.
+use first), so Performance shows "Plugged in" instead and Home shows no watts. A full battery on a charger reads a
+few mA below zero, so the battery status, not the sign of the current, decides that the device runs on the battery.
 
 ### Downloads
 
@@ -130,7 +131,8 @@ The table is `/usr/share/duodeck/power-profiles` (`id|name|CPU kHz|GPU Hz|summar
 - `duodeck-power set ID` and `duodeck-power status` do the same from a shell.
 - `duodeck-gpu-clock` holds the GPU's lowest clock at its highest while melonDS runs. It holds it at the highest clock the
   profile allows (`max_freq`, read every 2 s), and a profile change keeps the minimum from ending up above the maximum.
-- Each profile shows the watts it used (`power.lua`). While a game runs on the battery, each reading counts towards the
+- Each profile shows the watts it was seen to draw in games, "4.9 W in games" (`power.lua`). It is a measurement, not a
+  limit. While a game runs on the battery, each reading counts towards the
   average of the profile in force (after 20 s at that profile), and the averages are kept in the app's save directory.
   A profile not yet used that way shows "not measured".
 
