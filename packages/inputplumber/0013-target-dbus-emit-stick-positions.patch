@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sun, 6 Dec 2026 16:29:14 +0100
+Subject: [PATCH] target/dbus: emit stick positions
+
+While a composite device is intercepted, a client sees its sticks only as
+the directions they are pushed in (ui_up and so on). The DBus target now
+also emits each stick axis as an InputEvent signal, "left_stick_x",
+"left_stick_y", "right_stick_x" and "right_stick_y", with the value in
+[-1, 1] and y positive down. One task sends them, so a stick's values
+arrive in the order they were read.
+---
+ src/input/target/dbus.rs | 44 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/src/input/target/dbus.rs b/src/input/target/dbus.rs
+index 2e1320b..8077fed 100644
+--- a/src/input/target/dbus.rs
++++ b/src/input/target/dbus.rs
+@@ -54,6 +54,8 @@ pub struct DBusDevice {
+     state: State,
+     dbus: Option<DBusInterfaceManager>,
+     device: Option<CompositeDeviceClient>,
++    /// Stick positions to emit, in order, as InputEvent signals.
++    stick_tx: Option<tokio::sync::mpsc::UnboundedSender<(&'static str, f64)>>,
+ }
+ 
+ impl Default for DBusDevice {
+@@ -69,6 +71,7 @@ impl DBusDevice {
+             state: State::default(),
+             dbus: None,
+             device: None,
++            stick_tx: None,
+         }
+     }
+ 
+@@ -233,6 +236,24 @@ impl DBusDevice {
+         translated
+     }
+ 
++    /// Emits each stick position as "left_stick_x", "left_stick_y", "right_stick_x" and "right_stick_y" with a value
++    /// in [-1, 1], y positive down, besides the directions the stick is pushed in.
++    fn write_stick_position(&self, event: &NativeEvent) {
++        let (Some(tx), InputValue::Vector2 { x, y }) = (self.stick_tx.as_ref(), event.get_value()) else {
++            return;
++        };
++        let names = match event.as_capability() {
++            Capability::Gamepad(Gamepad::Axis(GamepadAxis::LeftStick)) => ("left_stick_x", "left_stick_y"),
++            Capability::Gamepad(Gamepad::Axis(GamepadAxis::RightStick)) => ("right_stick_x", "right_stick_y"),
++            _ => return,
++        };
++        for (name, value) in [(names.0, x), (names.1, y)] {
++            if let Some(value) = value {
++                let _ = tx.send((name, value));
++            }
++        }
++    }
++
+     /// Writes the given event to DBus
+     fn write_dbus_event(&self, event: DBusEvent) -> Result<(), Box<dyn Error>> {
+         // Only send valid events
+@@ -351,6 +372,28 @@ impl TargetInputDevice for DBusDevice {
+             DBusInterfaceManager::new(dbus.connection().clone(), dbus.path().to_string()).ok();
+         let iface = TargetDBusInterface::new();
+         dbus.register(iface);
++
++        // Signals are emitted from one task, so that a stick's positions arrive in the order they were read.
++        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(&'static str, f64)>();
++        self.stick_tx = Some(tx);
++        let conn = dbus.connection().clone();
++        let path = dbus.path().to_string();
++        tokio::task::spawn(async move {
++            while let Some((name, value)) = rx.recv().await {
++                let result = conn
++                    .emit_signal(
++                        None::<&str>,
++                        path.as_str(),
++                        "org.shadowblip.Input.DBusDevice",
++                        "InputEvent",
++                        &(name, value),
++                    )
++                    .await;
++                if let Err(e) = result {
++                    log::error!("Failed to send stick position: {e:?}");
++                }
++            }
++        });
+     }
+ 
+     fn on_composite_device_attached(
+@@ -370,6 +413,7 @@ impl TargetInputDevice for DBusDevice {
+             return Ok(());
+         }
+         self.update_button_state(&event);
++        self.write_stick_position(&event);
+         let dbus_events = self.translate_event(event);
+         for dbus_event in dbus_events {
+             log::trace!("Writing DBus event: {dbus_event:?}");

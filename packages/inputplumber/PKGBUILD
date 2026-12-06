@@ -5,7 +5,7 @@
 
 pkgname=inputplumber
 pkgver=0.85.0
-pkgrel=1.7
+pkgrel=1.8
 pkgdesc="Open source input router and remapper daemon for Linux"
 arch=(aarch64)
 options=(!lto !debug)
@@ -32,11 +32,13 @@ source=(
   0002-manager-manage-the-DuoDeck-Touchpads-virtual-device.patch
   0003-source-wait-on-idle-evdev-devices-instead-of-polling.patch
   0004-target-steam_deck-leave-idle-IN-transfers-unanswered.patch
-  0007-source-evdev-per-unit-stick-calibration.patch
+  0007-source-evdev-stick-calibration-noise-filter-and-a-round-edge.patch
   0008-source-wait-on-input-and-commands-instead-of-polling.patch
   0009-target-wait-for-events-instead-of-polling-at-the-poll-rate.patch
   0010-target-steam_deck-poll-on-USB-transfers-and-input.patch
   0012-composite-device-a-two-button-chord-that-delays-no-release.patch
+  0013-target-dbus-emit-stick-positions.patch
+  0014-dbus-end-an-intercept-when-its-client-leaves-the-bus.patch
   "git+https://github.com/ShadowBlip/virtual-usb-rs.git#commit=5c4c551a23b56f627a36d6775a5876c174be9eb3"
   0005-virtual-usb-report-unlinked-transfers.patch
   0006-virtual-usb-acknowledge-out-transfer-length.patch
@@ -47,11 +49,13 @@ sha256sums=('1be93922f3b493889e2c3ba718c6855233e63239c2a0e3d5fd0bdc56dc8bdcc0'
             '293d0e1a41b40b897c11abed8d03122040832ef143721f9d42fbb3ed0be82fb8'
             'dc84ece4cbbc7a8163b94b5c56dd3a64c290309bc8a7079b19e1de6b4f57467e'
             'a015db8adec737cbe5f34c813ad1be8ca12fc2835055e7ed149fdf300134f8a3'
-            '5cc45a0618a8b318c5be811d280eb49d9f22fa1f68afb3c86b9834a950d66cdc'
+            '4b1279e43831f65909e0dd74c814461bfaea72351f8d9c7b71cdc775d23b4b47'
             '12b5da5268d2d3687bf0923dccb5e60aa01feb3e5bb897ba6aa21ef8b0b4bb04'
             '44dbd2578ff1589fd0b1b1e8a6790017a918896a23976e730f3b90d6023de933'
             '24f622da03d4136c1b127b71ec59754b549575ed10a995960655675f37533ca8'
             '476dffa7d434614bcdad47fd1b49f7ab996ea750123ce3d0415a365c99de8823'
+            'f306906197c40e6fbb831b88cfbd40eaa74b87ca0d4e84432e50b9407ba650d4'
+            'fe906e07865222304fd49d6f5c92acd9e4e1ec838201ac33fac0d1b433908094'
             'SKIP'
             '7f4d6096af3a69392af7ca9dc0263bd30c2c1064944ee47397d3cc07444843b7'
             '648a618eec10b6782e72e6c37736df7ee4941205463ac02d1b78ef311d8c1ba5'
@@ -63,11 +67,13 @@ prepare() {
   patch -Np1 -i ../0002-manager-manage-the-DuoDeck-Touchpads-virtual-device.patch
   patch -Np1 -i ../0003-source-wait-on-idle-evdev-devices-instead-of-polling.patch
   patch -Np1 -i ../0004-target-steam_deck-leave-idle-IN-transfers-unanswered.patch
-  patch -Np1 -i ../0007-source-evdev-per-unit-stick-calibration.patch
+  patch -Np1 -i ../0007-source-evdev-stick-calibration-noise-filter-and-a-round-edge.patch
   patch -Np1 -i ../0008-source-wait-on-input-and-commands-instead-of-polling.patch
   patch -Np1 -i ../0009-target-wait-for-events-instead-of-polling-at-the-poll-rate.patch
   patch -Np1 -i ../0010-target-steam_deck-poll-on-USB-transfers-and-input.patch
   patch -Np1 -i ../0012-composite-device-a-two-button-chord-that-delays-no-release.patch
+  patch -Np1 -i ../0013-target-dbus-emit-stick-positions.patch
+  patch -Np1 -i ../0014-dbus-end-an-intercept-when-its-client-leaves-the-bus.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0005-virtual-usb-report-unlinked-transfers.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0006-virtual-usb-acknowledge-out-transfer-length.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0011-virtual-usb-read-and-write-the-socket-on-the-caller-thread.patch

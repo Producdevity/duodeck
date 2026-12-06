@@ -1,0 +1,760 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sun, 6 Dec 2026 16:29:13 +0100
+Subject: [PATCH] source/evdev: stick calibration, noise filter and a round
+ edge
+
+A gamepad source whose config has a "sticks" entry processes its left
+(ABS_X, ABS_Y) and right (ABS_RX, ABS_RY) stick before translation, at
+the end of each frame of input.
+
+Calibration: /etc/inputplumber/calibration/<device name>, if present, has
+"axis <code> <low> <rest> <high>" lines, the raw value at rest and at each
+end on this unit; each side of rest is scaled by its own end. Without one,
+the axis's declared range is used with its middle as rest. A line
+"gate <x code> <y code> <radius>..." gives the edge's radius in n
+directions, the first along +x and then turning towards +y, relative to
+the calibrated axes. A position is scaled along its direction so that the
+edge lands on the unit circle, interpolated between directions. Without a
+gate a position is only kept inside the unit circle.
+
+Filtering: ADC sticks are noisy at rest, and the kernel's abs-fuzz holds
+back small changes and averages larger ones against the last value
+reported, which moves the stick in steps. A 1 euro filter (Casiez et al.,
+CHI 2012) on the stick's 2D position, whose cutoff rises with speed,
+smooths rest and slow moves with little lag on fast ones. It runs on every
+frame, so it settles when the raw value stops changing. A position is
+reported only once it is min_change away from the last one reported, so a
+stick at rest sends almost nothing.
+
+The stick axes are reported in -32767..32767. The entry sets min_cutoff
+(Hz), beta, d_cutoff (Hz) and min_change; the defaults are 1.0, 6.0, 1.0
+and 0.004.
+---
+ Cargo.lock                                    |  33 +-
+ .../schema/composite_device_v1.json           |  26 ++
+ src/config/mod.rs                             |  23 ++
+ src/input/source/evdev.rs                     |   8 +-
+ src/input/source/evdev/gamepad.rs             | 120 ++++++
+ src/input/source/evdev/stick.rs               | 365 ++++++++++++++++++
+ 6 files changed, 542 insertions(+), 33 deletions(-)
+ create mode 100644 src/input/source/evdev/stick.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 358c3e8..6f7f0fb 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1061,16 +1061,6 @@ dependencies = [
+  "syn 2.0.111",
+ ]
+ 
+-[[package]]
+-name = "io-extras"
+-version = "0.18.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2285ddfe3054097ef4b2fe909ef8c3bcd1ea52a8f0d274416caebeef39f04a65"
+-dependencies = [
+- "io-lifetimes 2.0.4",
+- "windows-sys 0.59.0",
+-]
+-
+ [[package]]
+ name = "io-kit-sys"
+ version = "0.4.1"
+@@ -1092,12 +1082,6 @@ dependencies = [
+  "windows-sys 0.48.0",
+ ]
+ 
+-[[package]]
+-name = "io-lifetimes"
+-version = "2.0.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "06432fb54d3be7964ecd3649233cddf80db2832f47fec34c01f65b3d9d774983"
+-
+ [[package]]
+ name = "is_terminal_polyfill"
+ version = "1.70.2"
+@@ -2158,19 +2142,6 @@ dependencies = [
+  "windows-sys 0.60.2",
+ ]
+ 
+-[[package]]
+-name = "socketpair"
+-version = "0.19.8"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "20296a054f6fb573c1f73e49b0e3afd1efcc643548928fc9c21144f5ecf4f7e3"
+-dependencies = [
+- "io-extras",
+- "io-lifetimes 2.0.4",
+- "rustix",
+- "uuid",
+- "windows-sys 0.59.0",
+-]
+-
+ [[package]]
+ name = "static_assertions"
+ version = "1.1.0"
+@@ -2525,7 +2496,7 @@ version = "0.9.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "af4e37e9ea4401fc841ff54b9ddfc9be1079b1e89434c1a6a865dd68980f7e9f"
+ dependencies = [
+- "io-lifetimes 1.0.11",
++ "io-lifetimes",
+  "libc",
+  "libudev-sys",
+  "mio",
+@@ -2641,12 +2612,10 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+ [[package]]
+ name = "virtual-usb"
+ version = "0.1.0"
+-source = "git+https://github.com/ShadowBlip/virtual-usb-rs.git?rev=5c4c551a23b56f627a36d6775a5876c174be9eb3#5c4c551a23b56f627a36d6775a5876c174be9eb3"
+ dependencies = [
+  "libudev",
+  "packed_struct",
+  "simple_logger",
+- "socketpair",
+ ]
+ 
+ [[package]]
+diff --git a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+index cc893b7..1c1585d 100644
+--- a/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
++++ b/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+@@ -240,6 +240,32 @@
+         },
+         "led": {
+           "$ref": "#/definitions/LedConfig"
++        },
++        "sticks": {
++          "$ref": "#/definitions/SticksConfig"
++        }
++      }
++    },
++    "SticksConfig": {
++      "description": "Processing of analog sticks that report raw ADC values: calibration from /etc/inputplumber/calibration/<device name> if present, a noise filter (a 1€ filter on each stick's speed) and a round outer edge. Positions are in units of the stick's half range.",
++      "type": "object",
++      "additionalProperties": false,
++      "properties": {
++        "min_cutoff": {
++          "description": "Filter cutoff frequency in Hz while a stick is still. Defaults to 1.0.",
++          "type": "number"
++        },
++        "beta": {
++          "description": "Cutoff increase in Hz per unit/s of stick speed. Defaults to 6.0.",
++          "type": "number"
++        },
++        "d_cutoff": {
++          "description": "Cutoff frequency in Hz of the speed estimate. Defaults to 1.0.",
++          "type": "number"
++        },
++        "min_change": {
++          "description": "A position is reported once it is this far from the last one reported. Defaults to 0.004.",
++          "type": "number"
+         }
+       }
+     },
+diff --git a/src/config/mod.rs b/src/config/mod.rs
+index 6fd02b5..72f2a84 100644
+--- a/src/config/mod.rs
++++ b/src/config/mod.rs
+@@ -287,6 +287,29 @@ pub struct SourceDeviceConfig {
+     pub imu: Option<ImuConfig>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub led: Option<LedConfig>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub sticks: Option<SticksConfig>,
++}
++
++/// Processing of analog sticks that report raw ADC values: calibration from
++/// /etc/inputplumber/calibration/<device name> if present, a noise filter (a
++/// 1€ filter on each stick's speed) and a round outer edge. Stick positions
++/// are in units of the stick's half range.
++#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
++#[serde(rename_all = "snake_case")]
++pub struct SticksConfig {
++    /// Filter cutoff frequency in Hz while a stick is still. Defaults to 1.0.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub min_cutoff: Option<f64>,
++    /// Cutoff increase in Hz per unit/s of stick speed. Defaults to 6.0.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub beta: Option<f64>,
++    /// Cutoff frequency in Hz of the speed estimate. Defaults to 1.0.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub d_cutoff: Option<f64>,
++    /// A position is reported once it is this far from the last one reported. Defaults to 0.004.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub min_change: Option<f64>,
+ }
+ 
+ #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+diff --git a/src/input/source/evdev.rs b/src/input/source/evdev.rs
+index 2db1cad..8788e8f 100644
+--- a/src/input/source/evdev.rs
++++ b/src/input/source/evdev.rs
+@@ -1,6 +1,7 @@
+ pub mod blocked;
+ pub mod gamepad;
+ pub mod keyboard;
++pub mod stick;
+ pub mod touchscreen;
+ 
+ use std::{collections::HashMap, error::Error, time::Duration};
+@@ -144,7 +145,12 @@ impl EventDevice {
+                 Ok(Self::Blocked(source_device))
+             }
+             DriverType::Gamepad => {
+-                let device = GamepadEventDevice::new(device_info.clone(), capability_map)?;
++                let sticks_config = conf
++                    .as_ref()
++                    .and_then(|c| c.config.clone())
++                    .and_then(|c| c.sticks);
++                let device =
++                    GamepadEventDevice::new(device_info.clone(), capability_map, sticks_config)?;
+                 let source_device =
+                     SourceDriver::new(composite_device, device, device_info.into(), conf);
+                 Ok(Self::Gamepad(source_device))
+diff --git a/src/input/source/evdev/gamepad.rs b/src/input/source/evdev/gamepad.rs
+index 3147664..e3acf0f 100644
+--- a/src/input/source/evdev/gamepad.rs
++++ b/src/input/source/evdev/gamepad.rs
+@@ -11,11 +11,13 @@ use packed_struct::types::SizedInteger;
+ use packed_struct::PrimitiveEnum;
+ 
+ use crate::config::capability_map::CapabilityMapConfigV2;
++use crate::config::SticksConfig;
+ use crate::drivers::steam_deck::hid_report::{
+     CommandType, PackedTriggerHapticPulse, PackedTriggerRepeatedHapticPulse,
+     PackedTriggerVibration, PadSide, TriggerSide,
+ };
+ use crate::input::event::evdev::translator::EventTranslator;
++use crate::input::source::evdev::stick::{AxisCalibration, Calibration, FilterParams, Stick};
+ use crate::input::output_capability::{Haptic, OutputCapability, LED};
+ use crate::{
+     drivers::dualsense::hid_report::SetStatePackedOutputData,
+@@ -31,10 +33,118 @@ use crate::{
+     udev::device::UdevDevice,
+ };
+ 
++/// Where a calibration tool stores each device's stick measurements, in a file named after the device.
++const CALIBRATION_DIR: &str = "/etc/inputplumber/calibration";
++/// Processed sticks are reported over this range on each side of 0.
++const STICK_RANGE: i32 = 32767;
++
++/// The device's sticks, processed before translation: see [SticksConfig].
++struct Sticks {
++    params: FilterParams,
++    sticks: Vec<Stick>,
++}
++
++impl Sticks {
++    /// Sets up the left (ABS_X, ABS_Y) and right (ABS_RX, ABS_RY) sticks the device has, and changes their axis
++    /// info to the range they are reported in.
++    fn new(
++        name: &str,
++        config: &SticksConfig,
++        axes_info: &mut HashMap<AbsoluteAxisCode, AbsInfo>,
++    ) -> Self {
++        let defaults = FilterParams::default();
++        let params = FilterParams {
++            min_cutoff: config.min_cutoff.unwrap_or(defaults.min_cutoff),
++            beta: config.beta.unwrap_or(defaults.beta),
++            d_cutoff: config.d_cutoff.unwrap_or(defaults.d_cutoff),
++            min_change: config.min_change.unwrap_or(defaults.min_change),
++        };
++        let path = format!("{CALIBRATION_DIR}/{}", name.replace('/', "_"));
++        let calibration = match std::fs::read_to_string(&path) {
++            Ok(text) => {
++                let (calibration, ignored) = Calibration::parse(&text);
++                for line in ignored {
++                    log::warn!("Ignoring line in {path}: {line}");
++                }
++                log::info!("Stick calibration from {path}: {calibration:?}");
++                calibration
++            }
++            Err(_) => Calibration::default(),
++        };
++        let mut sticks = vec![];
++        for (x, y) in [
++            (AbsoluteAxisCode::ABS_X, AbsoluteAxisCode::ABS_Y),
++            (AbsoluteAxisCode::ABS_RX, AbsoluteAxisCode::ABS_RY),
++        ] {
++            let (Some(x_info), Some(y_info)) = (axes_info.get(&x).copied(), axes_info.get(&y).copied())
++            else {
++                continue;
++            };
++            let x_cal = calibration.axes.get(&x.0).copied();
++            let y_cal = calibration.axes.get(&y.0).copied();
++            // A gate is measured on calibrated axes, so it is used only with them.
++            let gate = match (x_cal, y_cal) {
++                (Some(_), Some(_)) => calibration.gates.get(&(x.0, y.0)).cloned(),
++                _ => None,
++            };
++            sticks.push(Stick::new(
++                x.0,
++                y.0,
++                x_cal.unwrap_or(AxisCalibration::from_range(x_info.minimum(), x_info.maximum())),
++                y_cal.unwrap_or(AxisCalibration::from_range(y_info.minimum(), y_info.maximum())),
++                gate,
++                (x_info.value() as f64, y_info.value() as f64),
++            ));
++            for code in [x, y] {
++                axes_info.insert(code, AbsInfo::new(0, -STICK_RANGE, STICK_RANGE, 0, 0, 0));
++            }
++        }
++        log::info!("Processing {} sticks with {params:?}", sticks.len());
++        Self { params, sticks }
++    }
++
++    /// Takes the sticks' raw axis events and adds each stick's processed position before the end of a frame.
++    fn process(&mut self, events: Vec<InputEvent>) -> Vec<InputEvent> {
++        let mut out = Vec::with_capacity(events.len());
++        for event in events {
++            match event.event_type() {
++                EventType::ABSOLUTE => {
++                    if self
++                        .sticks
++                        .iter_mut()
++                        .any(|stick| stick.set(event.code(), event.value()))
++                    {
++                        continue;
++                    }
++                }
++                EventType::SYNCHRONIZATION if event.code() == 0 => {
++                    let time = event
++                        .timestamp()
++                        .duration_since(std::time::UNIX_EPOCH)
++                        .unwrap_or_default()
++                        .as_secs_f64();
++                    for stick in self.sticks.iter_mut() {
++                        if let Some((x, y)) = stick.frame(&self.params, time) {
++                            for (code, value) in [(stick.x_code, x), (stick.y_code, y)] {
++                                let value = (value * STICK_RANGE as f64).round() as i32;
++                                out.push(InputEvent::new(EventType::ABSOLUTE.0, code, value));
++                            }
++                        }
++                    }
++                }
++                _ => (),
++            }
++            out.push(event);
++        }
++        out
++    }
++}
++
+ /// Source device implementation for evdev gamepads
+ pub struct GamepadEventDevice {
+     device: Device,
+     axes_info: HashMap<AbsoluteAxisCode, AbsInfo>,
++    sticks: Option<Sticks>,
+     translator: Option<EventTranslator>,
+     ff_effects: HashMap<i16, FFEffect>,
+     ff_effects_dualsense: Option<i16>,
+@@ -48,6 +158,7 @@ impl GamepadEventDevice {
+     pub fn new(
+         device_info: UdevDevice,
+         capability_map: Option<CapabilityMapConfigV2>,
++        sticks_config: Option<SticksConfig>,
+     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+         let path = device_info.devnode();
+         log::debug!("Opening device at: {}", path);
+@@ -68,12 +179,17 @@ impl GamepadEventDevice {
+             axes_info.insert(axis, info);
+         }
+ 
++        let sticks = sticks_config.map(|config| {
++            Sticks::new(device.name().unwrap_or_default(), &config, &mut axes_info)
++        });
++
+         // Create an event translator if a capability map was given
+         let translator = capability_map.map(|map| EventTranslator::new(&map, axes_info.clone()));
+ 
+         Ok(Self {
+             device,
+             axes_info,
++            sticks,
+             translator,
+             ff_effects: HashMap::new(),
+             ff_effects_dualsense: None,
+@@ -529,6 +645,10 @@ impl SourceInputDevice for GamepadEventDevice {
+             let events: Vec<InputEvent> = events.into_iter().collect();
+             events
+         };
++        let events = match self.sticks.as_mut() {
++            Some(sticks) => sticks.process(events),
++            None => events,
++        };
+ 
+         // Convert the events into native events if no translator exists
+         if self.translator.is_none() {
+diff --git a/src/input/source/evdev/stick.rs b/src/input/source/evdev/stick.rs
+new file mode 100644
+index 0000000..5712590
+--- /dev/null
++++ b/src/input/source/evdev/stick.rs
+@@ -0,0 +1,365 @@
++//! Analog stick processing for evdev gamepads whose sticks report raw ADC values: per-unit calibration, noise
++//! filtering and a round outer edge. A stick reaches the targets as two axes in [-1, 1] with |(x, y)| <= 1.
++
++use std::collections::HashMap;
++use std::f64::consts::PI;
++
++/// Tuning of the stick noise filter, a 1€ filter (Casiez et al., CHI 2012) driven by the stick's speed in both
++/// axes, followed by a minimum output change. Units are those of a stick's half range: 1 is full deflection.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct FilterParams {
++    /// Cutoff frequency in Hz while the stick is still. Lower removes more noise and adds lag at low speed.
++    pub min_cutoff: f64,
++    /// Cutoff increase in Hz per unit/s of stick speed. Higher removes lag on fast moves.
++    pub beta: f64,
++    /// Cutoff frequency in Hz of the speed estimate.
++    pub d_cutoff: f64,
++    /// A new position is reported only once it is this far from the last one reported.
++    pub min_change: f64,
++}
++
++impl Default for FilterParams {
++    fn default() -> Self {
++        Self {
++            min_cutoff: 1.0,
++            beta: 6.0,
++            d_cutoff: 1.0,
++            min_change: 0.004,
++        }
++    }
++}
++
++/// One axis of this unit: the raw value at rest and at each end.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct AxisCalibration {
++    pub low: f64,
++    pub rest: f64,
++    pub high: f64,
++}
++
++impl AxisCalibration {
++    /// Calibration from the axis's declared range: its middle as rest.
++    pub fn from_range(minimum: i32, maximum: i32) -> Self {
++        Self {
++            low: minimum as f64,
++            rest: (minimum as f64 + maximum as f64) / 2.0,
++            high: maximum as f64,
++        }
++    }
++
++    /// Maps a raw value to [-1, 1] around rest, each side scaled by its own end. Not clamped.
++    pub fn normalize(&self, value: f64) -> f64 {
++        if value >= self.rest {
++            (value - self.rest) / (self.high - self.rest)
++        } else {
++            (value - self.rest) / (self.rest - self.low)
++        }
++    }
++}
++
++/// The edge a stick reached in each direction after per-axis calibration, as radii of equal angular sectors.
++/// Sector i is centred on the angle 2πi/n from +x towards +y.
++#[derive(Debug, Clone, PartialEq)]
++pub struct Gate {
++    radii: Vec<f64>,
++}
++
++impl Gate {
++    pub fn new(radii: Vec<f64>) -> Option<Self> {
++        if radii.len() < 4 || radii.iter().any(|r| !(r.is_finite() && *r >= 0.5 && *r <= 2.0)) {
++            return None;
++        }
++        Some(Self { radii })
++    }
++
++    /// The edge's radius at an angle, interpolated between the two nearest sector centres.
++    pub fn radius(&self, angle: f64) -> f64 {
++        let n = self.radii.len();
++        let pos = angle.rem_euclid(2.0 * PI) / (2.0 * PI) * n as f64;
++        let i = (pos.floor() as usize) % n;
++        let t = pos - pos.floor();
++        self.radii[i] * (1.0 - t) + self.radii[(i + 1) % n] * t
++    }
++
++    /// Scales a position along its direction so the edge lands on the unit circle, and keeps it inside.
++    pub fn apply(&self, x: f64, y: f64) -> (f64, f64) {
++        let r = x.hypot(y);
++        if r == 0.0 {
++            return (0.0, 0.0);
++        }
++        let scaled = (r / self.radius(y.atan2(x))).min(1.0);
++        (x * scaled / r, y * scaled / r)
++    }
++}
++
++/// Keeps a position inside the unit circle without a gate.
++fn clamp_to_circle(x: f64, y: f64) -> (f64, f64) {
++    let r = x.hypot(y);
++    if r > 1.0 {
++        (x / r, y / r)
++    } else {
++        (x, y)
++    }
++}
++
++fn smoothing(cutoff: f64, dt: f64) -> f64 {
++    let r = 2.0 * PI * cutoff * dt;
++    r / (r + 1.0)
++}
++
++/// The 1€ filter over both axes of a stick: the cutoff follows the stick's speed, so both axes are smoothed
++/// alike and a circle stays round.
++#[derive(Debug, Clone, Default)]
++pub struct OneEuro {
++    position: Option<(f64, f64)>,
++    velocity: (f64, f64),
++}
++
++impl OneEuro {
++    pub fn step(&mut self, params: &FilterParams, x: f64, y: f64, dt: f64) -> (f64, f64) {
++        let Some((px, py)) = self.position else {
++            self.position = Some((x, y));
++            return (x, y);
++        };
++        let a = smoothing(params.d_cutoff, dt);
++        let (vx, vy) = ((x - px) / dt, (y - py) / dt);
++        self.velocity.0 += a * (vx - self.velocity.0);
++        self.velocity.1 += a * (vy - self.velocity.1);
++        let speed = self.velocity.0.hypot(self.velocity.1);
++        let a = smoothing(params.min_cutoff + params.beta * speed, dt);
++        let filtered = (px + a * (x - px), py + a * (y - py));
++        self.position = Some(filtered);
++        filtered
++    }
++}
++
++/// Shortest and longest time step the filter accepts between two frames; the kernel polls every few ms.
++const MIN_DT: f64 = 0.0005;
++const MAX_DT: f64 = 0.05;
++
++/// One stick: its two axis codes, calibration, filter state and the position last reported.
++#[derive(Debug, Clone)]
++pub struct Stick {
++    pub x_code: u16,
++    pub y_code: u16,
++    x_cal: AxisCalibration,
++    y_cal: AxisCalibration,
++    gate: Option<Gate>,
++    raw: (f64, f64),
++    last_time: Option<f64>,
++    filter: OneEuro,
++    reported: Option<(f64, f64)>,
++}
++
++impl Stick {
++    pub fn new(
++        x_code: u16,
++        y_code: u16,
++        x_cal: AxisCalibration,
++        y_cal: AxisCalibration,
++        gate: Option<Gate>,
++        raw: (f64, f64),
++    ) -> Self {
++        Self {
++            x_code,
++            y_code,
++            x_cal,
++            y_cal,
++            gate,
++            raw,
++            last_time: None,
++            filter: OneEuro::default(),
++            reported: None,
++        }
++    }
++
++    /// Takes a raw axis value; false if the code is not one of this stick's axes.
++    pub fn set(&mut self, code: u16, value: i32) -> bool {
++        if code == self.x_code {
++            self.raw.0 = value as f64;
++        } else if code == self.y_code {
++            self.raw.1 = value as f64;
++        } else {
++            return false;
++        }
++        true
++    }
++
++    /// Ends a frame at `time` (seconds): filters the raw position and returns the position to report, if it moved
++    /// far enough from the last one reported. Runs on every frame, not only those that moved this stick, so the
++    /// filter settles even when the raw value stops changing.
++    pub fn frame(&mut self, params: &FilterParams, time: f64) -> Option<(f64, f64)> {
++        let dt = match self.last_time {
++            Some(last) => (time - last).clamp(MIN_DT, MAX_DT),
++            None => MAX_DT,
++        };
++        self.last_time = Some(time);
++        let x = self.x_cal.normalize(self.raw.0);
++        let y = self.y_cal.normalize(self.raw.1);
++        let (x, y) = self.filter.step(params, x, y, dt);
++        let position = match &self.gate {
++            Some(gate) => gate.apply(x, y),
++            None => clamp_to_circle(x, y),
++        };
++        if let Some((rx, ry)) = self.reported {
++            if (position.0 - rx).hypot(position.1 - ry) < params.min_change {
++                return None;
++            }
++        }
++        self.reported = Some(position);
++        Some(position)
++    }
++}
++
++/// A calibration file: lines "axis <code> <low> <rest> <high>" and "gate <x code> <y code> <radius>...".
++#[derive(Debug, Default, Clone, PartialEq)]
++pub struct Calibration {
++    pub axes: HashMap<u16, AxisCalibration>,
++    pub gates: HashMap<(u16, u16), Gate>,
++}
++
++impl Calibration {
++    /// Parses a calibration file, returning it and the lines it ignored.
++    pub fn parse(text: &str) -> (Self, Vec<String>) {
++        let mut calibration = Self::default();
++        let mut ignored = vec![];
++        for line in text.lines().map(str::trim) {
++            if line.is_empty() || line.starts_with('#') {
++                continue;
++            }
++            if !calibration.parse_line(line) {
++                ignored.push(line.to_string());
++            }
++        }
++        (calibration, ignored)
++    }
++
++    fn parse_line(&mut self, line: &str) -> bool {
++        let fields: Vec<&str> = line.split_whitespace().collect();
++        let codes = |n: usize| -> Option<Vec<u16>> {
++            fields.get(1..=n)?.iter().map(|f| f.parse().ok()).collect()
++        };
++        let numbers = |from: usize| -> Option<Vec<f64>> {
++            fields.get(from..)?.iter().map(|f| f.parse().ok()).collect()
++        };
++        match fields.first() {
++            Some(&"axis") => {
++                let (Some(code), Some(values)) = (codes(1), numbers(2)) else {
++                    return false;
++                };
++                let &[low, rest, high] = values.as_slice() else {
++                    return false;
++                };
++                if !(low < rest && rest < high) {
++                    return false;
++                }
++                self.axes.insert(code[0], AxisCalibration { low, rest, high });
++                true
++            }
++            Some(&"gate") => {
++                let (Some(xy), Some(radii)) = (codes(2), numbers(3)) else {
++                    return false;
++                };
++                let Some(gate) = Gate::new(radii) else {
++                    return false;
++                };
++                self.gates.insert((xy[0], xy[1]), gate);
++                true
++            }
++            _ => false,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const PARAMS: FilterParams = FilterParams {
++        min_cutoff: 1.0,
++        beta: 6.0,
++        d_cutoff: 1.0,
++        min_change: 0.004,
++    };
++
++    fn cal(low: f64, rest: f64, high: f64) -> AxisCalibration {
++        AxisCalibration { low, rest, high }
++    }
++
++    #[test]
++    fn normalize_each_side_by_its_end() {
++        let c = cal(35.0, 433.0, 840.0);
++        assert_eq!(c.normalize(433.0), 0.0);
++        assert_eq!(c.normalize(840.0), 1.0);
++        assert_eq!(c.normalize(35.0), -1.0);
++        assert!((c.normalize(636.5) - 0.5).abs() < 1e-12);
++    }
++
++    #[test]
++    fn gate_maps_edge_to_unit_circle_and_keeps_inner_range_linear() {
++        // A rounded-square edge: farther on the diagonals.
++        let n = 32;
++        let radii: Vec<f64> = (0..n)
++            .map(|i| {
++                let a = 2.0 * PI * i as f64 / n as f64;
++                1.0 / (a.cos().abs().powi(4) + a.sin().abs().powi(4)).powf(0.25)
++            })
++            .collect();
++        let gate = Gate::new(radii.clone()).unwrap();
++        for i in 0..n {
++            let a = 2.0 * PI * i as f64 / n as f64;
++            let r = radii[i];
++            let (x, y) = gate.apply(r * a.cos(), r * a.sin());
++            assert!((x.hypot(y) - 1.0).abs() < 1e-9);
++            let (x, y) = gate.apply(0.5 * r * a.cos(), 0.5 * r * a.sin());
++            assert!((x.hypot(y) - 0.5).abs() < 1e-9);
++            assert!((y.atan2(x) - a.sin().atan2(a.cos())).abs() < 1e-9);
++        }
++        let (x, y) = gate.apply(1.0, 0.0);
++        assert!((x - 1.0).abs() < 1e-9 && y.abs() < 1e-9);
++        let (x, y) = gate.apply(2.0, 2.0);
++        assert!((x.hypot(y) - 1.0).abs() < 1e-9);
++    }
++
++    #[test]
++    fn gate_interpolates_between_sectors() {
++        let gate = Gate::new(vec![1.0, 1.2, 1.0, 1.2]).unwrap();
++        assert!((gate.radius(PI / 4.0) - 1.1).abs() < 1e-12);
++        assert!((gate.radius(-PI / 4.0) - 1.1).abs() < 1e-12);
++        assert!((gate.radius(2.0 * PI - 1e-12) - 1.0).abs() < 1e-9);
++    }
++
++    #[test]
++    fn without_gate_position_stays_in_circle() {
++        let mut s = Stick::new(0, 1, cal(0.0, 500.0, 1000.0), cal(0.0, 500.0, 1000.0), None, (1000.0, 1000.0));
++        let (x, y) = s.frame(&PARAMS, 0.0).unwrap();
++        assert!((x.hypot(y) - 1.0).abs() < 1e-12);
++    }
++
++    #[test]
++    fn filter_converges_and_holds_still_input() {
++        let mut s = Stick::new(0, 1, cal(0.0, 500.0, 1000.0), cal(0.0, 500.0, 1000.0), None, (500.0, 500.0));
++        assert_eq!(s.frame(&PARAMS, 0.0), Some((0.0, 0.0)));
++        assert_eq!(s.frame(&PARAMS, 0.004), None, "no new input, no report");
++        assert!(s.set(0, 1000));
++        assert!(!s.set(2, 1000));
++        let mut last = None;
++        for i in 1..=250 {
++            if let Some(p) = s.frame(&PARAMS, 0.004 * (i as f64 + 1.0)) {
++                last = Some(p);
++            }
++        }
++        let (x, y) = last.unwrap();
++        assert!(x > 0.99 && x <= 1.0 && y.abs() < 1e-9, "{x} {y}");
++    }
++
++    #[test]
++    fn calibration_file() {
++        let text = "# comment\naxis 0 35 433 840\naxis 1 17 461 798\naxis 3 900 1 2\ngate 0 1 1 1.1 1 1.1\ngate 0 1 1\nbogus\n";
++        let (c, ignored) = Calibration::parse(text);
++        assert_eq!(c.axes.len(), 2);
++        assert_eq!(c.axes[&0], cal(35.0, 433.0, 840.0));
++        assert_eq!(c.gates.len(), 1);
++        assert_eq!(ignored, vec!["axis 3 900 1 2", "gate 0 1 1", "bogus"]);
++    }
++}

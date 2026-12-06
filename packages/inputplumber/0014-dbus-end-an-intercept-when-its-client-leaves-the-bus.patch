@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sun, 6 Dec 2026 16:29:14 +0100
+Subject: [PATCH] dbus: end an intercept when the client that set it leaves the
+ bus
+
+A client that sets a non-zero InterceptMode and then exits or crashes
+leaves the device captured: nothing reaches the game until something sets
+the mode back. The CompositeDevice interface now remembers the bus name
+that set a non-zero mode and sets the mode to None when that name leaves
+the bus, unless another client has set the mode since. A client that wants
+the mode must stay connected: a command that sets it and exits ends it at
+once.
+---
+ src/dbus/interface/composite_device.rs | 73 ++++++++++++++++++++++++++
+ 1 file changed, 73 insertions(+)
+
+diff --git a/src/dbus/interface/composite_device.rs b/src/dbus/interface/composite_device.rs
+index b749ab3..fbec255 100644
+--- a/src/dbus/interface/composite_device.rs
++++ b/src/dbus/interface/composite_device.rs
+@@ -1,6 +1,9 @@
+ use std::collections::HashMap;
++use std::sync::{Arc, Mutex};
+ use std::{collections::HashSet, str::FromStr};
+ 
++use futures::StreamExt;
++
+ use zbus::{
+     fdo,
+     message::Header,
+@@ -28,6 +31,13 @@ pub struct CompositeDeviceInterface {
+     composite_device: CompositeDeviceClient,
+     profile: Option<DeviceProfile>,
+     profile_path: Option<String>,
++    intercept_owner: Arc<Mutex<Option<InterceptOwner>>>,
++}
++
++/// The client that last set a non-zero intercept mode, and the task waiting for it to leave the bus.
++struct InterceptOwner {
++    name: String,
++    watcher: tokio::task::AbortHandle,
+ }
+ 
+ impl CompositeDeviceInterface {
+@@ -40,8 +50,65 @@ impl CompositeDeviceInterface {
+             composite_device,
+             profile,
+             profile_path,
++            intercept_owner: Arc::new(Mutex::new(None)),
+         }
+     }
++
++    /// Records who set the intercept mode. The intercept ends when that client leaves the bus, so
++    /// a client that crashes cannot leave the gamepad captured.
++    fn set_intercept_owner(&self, conn: &Connection, name: Option<String>) {
++        let mut owner = self.intercept_owner.lock().unwrap();
++        if owner.as_ref().map(|o| &o.name) == name.as_ref() {
++            return;
++        }
++        if let Some(old) = owner.take() {
++            old.watcher.abort();
++        }
++        let Some(name) = name else {
++            return;
++        };
++        let conn = conn.clone();
++        let shared = self.intercept_owner.clone();
++        let composite_device = self.composite_device.clone();
++        let sender = name.clone();
++        let watcher = tokio::spawn(async move {
++            let gone = async {
++                let proxy = fdo::DBusProxy::new(&conn).await?;
++                let mut changes = proxy
++                    .receive_name_owner_changed_with_args(&[(0, sender.as_str())])
++                    .await?;
++                let bus_name = zbus::names::BusName::try_from(sender.as_str())?;
++                if proxy.name_has_owner(bus_name).await? {
++                    while let Some(change) = changes.next().await {
++                        if change.args()?.new_owner().is_none() {
++                            break;
++                        }
++                    }
++                }
++                Ok::<(), zbus::Error>(())
++            };
++            if let Err(e) = gone.await {
++                log::warn!("Unable to watch intercept client {sender}: {e}");
++                return;
++            }
++            let release = {
++                let mut owner = shared.lock().unwrap();
++                let current = owner.as_ref().is_some_and(|o| o.name == sender);
++                if current {
++                    *owner = None;
++                }
++                current
++            };
++            if release {
++                log::info!("Intercept client {sender} left the bus; ending intercept");
++                if let Err(e) = composite_device.set_intercept_mode(InterceptMode::None).await {
++                    log::error!("Failed to end intercept: {e}");
++                }
++            }
++        })
++        .abort_handle();
++        *owner = Some(InterceptOwner { name, watcher });
++    }
+ }
+ 
+ #[interface(
+@@ -529,12 +596,17 @@ impl CompositeDeviceInterface {
+         #[zbus(connection)] conn: &Connection,
+         #[zbus(header)] hdr: Option<Header<'_>>,
+     ) -> zbus::Result<()> {
++        let sender = hdr
++            .as_ref()
++            .and_then(|h| h.sender())
++            .map(|s| s.to_string());
+         check_polkit(
+             conn,
+             hdr,
+             "org.shadowblip.Input.CompositeDevice.SetInterceptMode",
+         )
+         .await?;
++        let watch = mode != 0;
+         let mode = match mode {
+             0 => InterceptMode::None,
+             1 => InterceptMode::Pass,
+@@ -546,6 +618,7 @@ impl CompositeDeviceInterface {
+             .set_intercept_mode(mode)
+             .await
+             .map_err(|err| zbus::Error::Failure(err.to_string()))?;
++        self.set_intercept_owner(conn, if watch { sender } else { None });
+         Ok(())
+     }
+ 
