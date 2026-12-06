@@ -1,0 +1,4 @@
+# The sticks' kernel fuzz (abs-fuzz 32 in the device tree) to 0: the input core held changes under 16 counts and
+# averaged the rest against the last value reported, which moved the stick in steps. InputPlumber filters them instead
+# (50-anbernic_rg_ds.yaml, sticks). Fields: min:max:resolution:fuzz:flat, empty keeps the value.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="adc-joystick", ENV{EVDEV_ABS_00}=":::0:", ENV{EVDEV_ABS_01}=":::0:", ENV{EVDEV_ABS_03}=":::0:", ENV{EVDEV_ABS_04}=":::0:", RUN{builtin}+="keyboard"

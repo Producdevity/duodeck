@@ -1,7 +1,11 @@
-// The bottom screen's Calibrate sticks runs as the steam user.
+// The bottom screen's Calibrate sticks runs as the steam user. It starts the calibration, and holds the gamepad's
+// input from Steam (InputPlumber's intercept mode) while it is open.
 polkit.addRule(function(action, subject) {
   if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "steam" &&
       action.lookup("verb") == "start" && action.lookup("unit") == "duodeck-stick-calibrate.service") {
+    return polkit.Result.YES;
+  }
+  if (action.id == "org.shadowblip.Input.CompositeDevice.SetInterceptMode" && subject.user == "steam") {
     return polkit.Result.YES;
   }
 });

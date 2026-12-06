@@ -34,6 +34,14 @@ source_devices:
     evdev:
       name: adc-joystick
       handler: event*
+    # Patch 0007's stick filter, for this ADC's noise (sd 2 to 5 counts at rest): measured and simulated in
+    # packages/inputplumber/README.md.
+    config:
+      sticks:
+        min_cutoff: 1.0
+        beta: 6.0
+        d_cutoff: 1.0
+        min_change: 0.004
   - group: gamepad
     capability_map_id: anbernic_rg_ds
     evdev:

@@ -56,10 +56,21 @@ the axis with the channel's index instead of its own, which turned left Y into i
 ([0002](patches/0002-input-adc-joystick-invert-around-the-axis-own-range.patch)). Each unit's sticks rest off
 centre (5-17 % on the first unit) and reach unevenly, and the RG DS stores no factory calibration, so Steam's own
 joystick calibration (shown only for the original Steam Controller) cannot fix it. **Calibrate sticks** on the bottom
-screen's Controls page runs `duodeck-stick-calibrate` once per unit: it records rest and both ends per axis in
-`/etc/inputplumber/calibration/adc-joystick`, and InputPlumber maps rest to centre and each end to full deflection.
-The file stays across reboots and InputPlumber reads it whenever it opens the sticks. The tool's own live readings are the
-kernel's, before any calibration; the Controls page's stick test shows what InputPlumber sends to Steam.
+screen's Controls page runs `duodeck-stick-calibrate` once per unit. It records each axis's rest and ends, and the edge's
+radius in 64 directions, in `/etc/inputplumber/calibration/adc-joystick`. InputPlumber
+([0007](../../packages/inputplumber/README.md)) maps rest to centre and each end to full deflection, and scales each
+position along its direction so that the edge lands on the unit circle: a stick held anywhere against its edge reports
+full deflection, never more, and the inner range stays linear. Ends and edge sit 6 standard deviations of the rest
+noise inside the farthest values seen. The file stays across reboots and InputPlumber reads it whenever it opens the
+sticks. The tool's own live readings are the kernel's, before any calibration; the Controls page's stick test shows what
+InputPlumber sends to Steam.
+
+The stick ADC is noisy: at rest the raw values have a standard deviation of 2.3-5.1 counts per axis (of about 400 each
+way), and left X jumps 12 counts up in 6.5 % of the 4 ms samples. The device tree's `abs-fuzz` of 32 hid that in the
+kernel, which drops changes under 16 counts and averages larger ones against the last value it reported, so a stick
+rolled slowly along its edge moved in steps and stalled. `71-duodeck-sticks.rules` sets the fuzz to 0, and InputPlumber
+filters each stick instead: a 1€ filter on its 2D position, smoothing hard at rest and less as it moves faster, and no
+report until the position has moved 0.4 % of full deflection (`sticks` in `50-anbernic_rg_ds.yaml`).
 
 The kernel polls the sticks and the home key every 4 ms, a Steam Deck's 250 Hz
 ([0003](patches/0003-dts-rg-ds-poll-sticks-at-250-hz-and-top-backlight-first.patch)). input-poller used delayed work,
