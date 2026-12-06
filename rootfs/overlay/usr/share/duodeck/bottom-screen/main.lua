@@ -546,7 +546,7 @@ local CAL_STATUS = "/run/duodeck-stick-calibrate.json"
 local CAL_FILE = "/etc/inputplumber/calibration/adc-joystick"
 local CAL_DEADLINE = 30
 
--- The test view: both sticks as Steam gets them, drawn live against their range until the user leaves.
+-- The test view: both sticks as InputPlumber reports them, drawn live against their edge until the user leaves.
 local function cal_test(message, detail)
   sticks.reset()
   S.cal = {phase = "test", message = message, detail = detail}
@@ -567,6 +567,20 @@ end
 
 local function cal_view_live()
   return S.page == CONTROLS and S.cal ~= nil and S.cal.phase == "test"
+end
+
+-- Steam and the game get no input from the gamepad while the test view is open or a calibration runs.
+local function cal_holds_input()
+  return S.cal ~= nil and (S.cal.phase ~= "test" or S.page == CONTROLS)
+end
+
+local function cal_sticks(now)
+  sticks.hold(cal_holds_input(), now)
+  if sticks.poll(now) and cal_view_live() then
+    S.cal.sticks = sticks.state()
+    dirty = true
+  end
+  put("hold_failure", S.cal and sticks.failure(now) or nil)
 end
 
 local function cal_read(now)
@@ -725,10 +739,7 @@ local function tick(now)
   watch_poll()
   backlight_poll()
   cal_poll(now)
-  if cal_view_live() and sticks.poll(now) then
-    S.cal.sticks = sticks.state()
-    dirty = true
-  end
+  cal_sticks(now)
   reap()
   bright_pump(now, false)
   vol_pump(now)

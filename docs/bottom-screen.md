@@ -88,17 +88,22 @@ game plays it shows only the first, above the tiles.
   read every 10 s on the Controls page.
 - Buttons act when the finger lifts on them, so sliding off cancels.
 - **Calibrate sticks** shows only where `/usr/local/bin/duodeck-stick-calibrate` exists (the RG DS). It opens the stick
-  test: both sticks drawn live as Steam gets them, so what is shown is the calibrated result, not the raw readings. The
-  app reads the input reports of the virtual Steam Deck controller InputPlumber presents (hidraw, interface 2: the sticks
-  are four int16 at byte 48, Y positive up), which is where InputPlumber's calibration has already been applied. Each
-  stick shows its position and percentages, the farthest points reached so far as a filled shape, and four edge marks
-  that turn green when the stick has reached 98 % of that direction; with all eight green the screen says so. The title
-  reads "Sticks calibrated" when `/etc/inputplumber/calibration/adc-joystick` exists and "Sticks not calibrated" when it
-  does not. **Done** or any other tab leaves the test. **Calibrate** starts `duodeck-stick-calibrate.service` (polkit lets
-  the steam user start it) and draws both sticks live from `/run/duodeck-stick-calibrate.json`, which carries the raw
-  readings: let go for 3 s, then roll both sticks around their edges for 10 s. When it has saved the result and restarted
-  InputPlumber, the screen goes back to the test, which opens the new controller. A failure shows its reason in amber on the
-  same screen. The reports are read without blocking and only while the test is shown.
+  test: both sticks drawn live as InputPlumber reports them, after its calibration and filter. While the test or a
+  calibration is open, Steam and the game get no input from the gamepad: the app sets the composite device's
+  `InterceptMode` to 2 (Always) over D-Bus, which polkit allows the steam user, and InputPlumber then sends every input to
+  its D-Bus target only, which emits each stick axis as an `InputEvent` signal (InputPlumber patch `0013`). Leaving the
+  test sets the mode back to 0; if the app dies, InputPlumber ends the intercept when the app's bus connection closes
+  (`0014`). If the intercept is not confirmed within 3 s, a line in amber says that Steam still gets the controls.
+  `sdbus.lua` drives libsystemd's sd-bus through the FFI without blocking: calls are sent and their replies and the
+  signals are taken once per frame. Each stick shows its position, kept inside the circle, and percentages; the farthest
+  point reached in each of 32 directions as a filled shape; and 32 edge marks that turn green when the stick has reached
+  98 % in that direction. With every mark of both sticks green the screen says so. The title reads "Sticks calibrated"
+  when `/etc/inputplumber/calibration/adc-joystick` exists and "Sticks not calibrated" when it does not. **Done** or any
+  other tab leaves the test. **Calibrate** starts `duodeck-stick-calibrate.service` (polkit lets the steam user start it)
+  and draws both sticks live from `/run/duodeck-stick-calibrate.json`, which carries the raw readings: let go for 3 s,
+  then roll both sticks slowly around their whole edge for 10 s. When it has saved the result and restarted InputPlumber,
+  the app sets the intercept again on the new InputPlumber and goes back to the test. A failure shows its reason in amber
+  on the same screen.
 
 ## DuoDeck page
 

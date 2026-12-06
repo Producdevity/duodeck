@@ -148,30 +148,39 @@ function M.apply(S, name)
   S.toast = name == "controls" and {text = "Saved duodeck-1764276420.png"} or nil
   S.pressed = name == "controls-muted" and "mute" or (name == "perf-charger" and "profile:saver" or nil)
   S.cal = nil
+  S.hold_failure = nil
+  -- A stick's farthest radius per edge sector, from a function of the sector's angle (0 = right, pi / 2 = down).
+  local function stick(x, y, f)
+    local reach = {}
+    for i = 1, 32 do reach[i] = f((i - 1) * 2 * math.pi / 32) end
+    return {at = {x, y}, reach = reach}
+  end
+  local function upto(a1, a2, r) return function(a) return (a >= a1 and a <= a2) and r or 0.05 end end
   if name == "controls-calibrate" then
     S.cal = {phase = "roll", message = "Slowly roll both sticks around their edges", left = 6.4, sticks = {
-      left = {at = {0.62, -0.71}, x = {-0.94, 0.88}, y = {-0.97, 0.41}},
-      right = {at = {-0.2, 0.95}, x = {-0.55, 0.97}, y = {-0.9, 0.98}},
+      left = stick(0.62, -0.71, upto(0, 5.2, 0.97)),
+      right = stick(-0.2, 0.95, upto(0, 2.1, 0.99)),
     }}
   elseif name == "controls-calibrated" then
     S.cal = {phase = "test", message = "Sticks calibrated", sticks = {
-      left = {at = {0.01, -0.02}, x = {-1, 1}, y = {-1, 1}},
-      right = {at = {0.0, 0.01}, x = {-1, 1}, y = {-1, 1}},
+      left = stick(0.01, -0.02, function() return 0.02 end),
+      right = stick(0.0, 0.01, function() return 0.01 end),
     }}
   elseif name == "controls-sticks" then
     S.cal = {phase = "test", message = "Sticks calibrated", sticks = {
-      left = {at = {0.71, -0.62}, x = {-1, 1}, y = {-0.8, 1}},
-      right = {at = {-0.03, 0.02}, x = {-0.4, 0.62}, y = {-0.3, 0.1}},
+      left = stick(0.71, -0.70, function() return 1 end),
+      right = stick(-0.03, 0.02, upto(0.3, 3.6, 1)),
     }}
   elseif name == "controls-sticks-uncalibrated" then
+    S.hold_failure = "Not authorized"
     S.cal = {phase = "test", message = "Sticks not calibrated", sticks = {
-      left = {at = {-0.1, 0.06}, x = {-0.1, 0.04}, y = {-0.02, 0.06}},
-      right = {at = {0.17, 0.11}, x = {0.1, 0.17}, y = {0.0, 0.11}},
+      left = stick(-0.1, 0.06, function(a) return 0.1 + 0.05 * math.cos(a) end),
+      right = stick(0.17, 0.11, function(a) return 0.15 end),
     }}
   elseif name == "controls-calibrate-failed" then
     S.cal = {phase = "test", message = "Calibration failed", detail = "Left stick Y moved. Let go of both sticks at the start.", sticks = {
-      left = {at = {0.0, 0.3}, x = {-0.01, 0.01}, y = {-0.02, 0.4}},
-      right = {at = {0.0, 0.0}, x = {-0.01, 0.01}, y = {-0.01, 0.01}},
+      left = stick(0.0, 0.3, function(a) return (a > 1 and a < 2) and 0.4 or 0.01 end),
+      right = stick(0.0, 0.0, function() return 0.01 end),
     }}
   end
   S.pads = {state = "ready", R = name == "trackpads"}

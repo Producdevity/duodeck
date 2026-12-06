@@ -465,8 +465,8 @@ end
 local STICK_R = 100
 local STICK_Y = 214
 local stick_at = {left = {cx = 168, label = "LEFT STICK"}, right = {cx = 472, label = "RIGHT STICK"}}
-local EDGE_ARC = 0.5
-local EDGES = {{"right", 0}, {"down", math.pi / 2}, {"left", math.pi}, {"up", -math.pi / 2}}
+-- The gap between two edge sectors, in radians.
+local SECTOR_GAP = 0.03
 
 function M.cal_buttons()
   return {{id = "cal_start", label = "Calibrate", x = 16, y = 352, w = 296, h = 56}, {id = "cal_done", label = "Done", x = 328, y = 352, w = 296, h = 56}}
@@ -478,18 +478,17 @@ local function stick(S, side, testing)
   ui.label(p.label, p.cx - STICK_R, cy - STICK_R - 26)
   ui.circle(p.cx, cy, STICK_R, c.card)
   if live then
-    -- How far the stick has reached in each direction: per quadrant, an ellipse quarter through the two axis extremes.
-    local pts = {}
-    for i = 0, 63 do
-      local a = i * math.pi / 32
-      local dx, dy = math.cos(a), math.sin(a)
-      local rx = math.min(1, dx >= 0 and math.max(live.x[2], 0) or -math.min(live.x[1], 0))
-      local ry = math.min(1, dy >= 0 and math.max(live.y[2], 0) or -math.min(live.y[1], 0))
-      pts[#pts + 1] = p.cx + dx * rx * STICK_R
-      pts[#pts + 1] = cy + dy * ry * STICK_R
-    end
+    -- How far the stick has reached in each direction: one triangle per edge sector, out to its farthest point.
     ui.set(c.accent, 0.22)
-    lg.polygon("fill", pts)
+    local n = #live.reach
+    local step = 2 * math.pi / n
+    for i = 1, n do
+      local r1, r2 = math.min(1, live.reach[i] or 0) * STICK_R, math.min(1, live.reach[i % n + 1] or 0) * STICK_R
+      local a1, a2 = (i - 1) * step, i * step
+      if r1 > 0 or r2 > 0 then
+        lg.polygon("fill", p.cx, cy, p.cx + math.cos(a1) * r1, cy + math.sin(a1) * r1, p.cx + math.cos(a2) * r2, cy + math.sin(a2) * r2)
+      end
+    end
   end
   ui.set(c.line)
   lg.setLineWidth(2)
@@ -498,16 +497,20 @@ local function stick(S, side, testing)
   lg.circle("line", p.cx, cy, STICK_R)
   if testing then
     local reached = live and sticks.edges(live) or {}
+    local step = 2 * math.pi / sticks.SECTORS
     lg.setLineWidth(5)
-    for _, e in ipairs(EDGES) do
-      if reached[e[1]] then ui.set(c.green) else ui.set(c.off, 0.6) end
-      lg.arc("line", "open", p.cx, cy, STICK_R, e[2] - EDGE_ARC, e[2] + EDGE_ARC)
+    for i = 1, sticks.SECTORS do
+      if reached[i] then ui.set(c.green) else ui.set(c.off, 0.6) end
+      local a = (i - 1) * step
+      lg.arc("line", "open", p.cx, cy, STICK_R, a - step / 2 + SECTOR_GAP, a + step / 2 - SECTOR_GAP)
     end
   end
   lg.setLineWidth(1)
   if live then
-    local x = p.cx + math.max(-1, math.min(1, live.at[1])) * STICK_R
-    local y = cy + math.max(-1, math.min(1, live.at[2])) * STICK_R
+    local ax, ay = live.at[1], live.at[2]
+    local r = math.sqrt(ax * ax + ay * ay)
+    if r > 1 then ax, ay = ax / r, ay / r end
+    local x, y = p.cx + ax * STICK_R, cy + ay * STICK_R
     ui.circle(x, y, 14, c.accent, 0.35)
     ui.circle(x, y, 8, c.accent)
     if testing then
@@ -521,7 +524,7 @@ local function all_edges(S)
   for _, side in ipairs({"left", "right"}) do
     local live = S.cal.sticks and S.cal.sticks[side]
     if not live then return false end
-    for _, reached in pairs(sticks.edges(live)) do
+    for _, reached in ipairs(sticks.edges(live)) do
       if not reached then return false end
     end
   end
@@ -533,13 +536,15 @@ local function calibration(S)
   local testing = cal.phase == "test"
   ui.text(cal.message or "", 0, 18, 22, cal.detail and c.amber or c.text, "center", 640, true)
   local sub, color = cal.detail, c.sub
-  if not sub and testing then
+  if not sub and S.hold_failure then
+    sub, color = "Steam still gets the controls: " .. S.hold_failure, c.amber
+  elseif not sub and testing then
     if not cal.sticks then
       sub = "Move a stick to start"
     elseif all_edges(S) then
-      sub, color = "Every edge reached", c.green
+      sub, color = "The whole edge reached", c.green
     else
-      sub = "Move both sticks to every edge"
+      sub = "Roll both sticks around the whole edge"
     end
   elseif not sub and cal.left then
     sub = string.format("%d s", math.ceil(cal.left))
