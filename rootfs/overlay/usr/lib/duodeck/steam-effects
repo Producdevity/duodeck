@@ -16,6 +16,8 @@ rebuilt when Steam adds styles. <options> is a comma list:
   blurfade  a blurred element (filter with blur()) whose opacity has a transition appears and goes without the fade:
             the focus glow behind home-screen capsules is a blurred layer scaled up about 20 times, and its .4 s fade
             on two capsules per move costs the GPU 30-60 ms of each focus frame
+  glowoff   the blurred, saturated glow behind a focused capsule or cover (filter saturate(3) brightness(2) blur())
+            is not drawn: one blur pass on every frame of a move
   roothas   :root:has() and html:has() rules are rewritten to match an attribute on the root element, which a
             MutationObserver keeps up to date; Chromium otherwise re-checks them on the root for every DOM change
   rvscroll  react-virtualized lists keep pointer-events while they scroll. They toggle it (an inherited property) on
@@ -212,6 +214,8 @@ PAGE_JS = r"""
           if (opts.blurfade && /blur\(/.test(s.filter) && /opacity|all/.test(s.transitionProperty) &&
               s.transitionDuration.split(',').some(x => parseFloat(x) > 0))
             decl.push('transition:none!important');
+          if (opts.glowoff && /saturate\(3\)\s+brightness\((2|200%)\)\s+blur\(/.test(s.filter))
+            decl.push('display:none!important');
           if (opts.blend && s.mixBlendMode && s.mixBlendMode !== 'normal') decl.push('mix-blend-mode:normal!important');
           if (decl.length) {
             const rule = r.selectorText + '{' + decl.join(';') + '}', full = cond ? cond + '{' + rule + '}' : rule;

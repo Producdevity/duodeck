@@ -66,8 +66,9 @@ were inside the spread or worse, so none is shipped. With `CEF_GPU=0` the `--use
 twice at start before Chromium uses SwiftShader.
 
 The frame time goes to render passes that come from Steam's CSS: 12 backdrop blurs (two of 8 px over large areas, ten of
-100 px), 13 elements with blur, saturate and brightness filters, 11 multiply blends, 3 masks and 44 opacity groups on
-the home page. Command-line switches cannot change that; [Light effects](#light-effects) does.
+100 px), 13 elements with blur, saturate and brightness filters (the focus glow, which `glowoff` removes), 11 multiply
+blends, 3 masks and 44 opacity groups on the home page. Command-line switches cannot change that;
+[Light effects](#light-effects) does.
 
 Quick Access over a game (Balatro at its main menu, three rounds): the game runs at 33.6-35.4 fps alone, about 34 with
 the menu open and still, and 26-28 while moving through it ([Performance overlay](#performance-overlay)). With linear
@@ -120,7 +121,7 @@ for the web helper start. It:
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so opening
    them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,launchwait,holdrelease <dir>`
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,glowoff,heroshade,barclip,launchwait,holdrelease <dir>`
    (only `launchwait,holdrelease` with `STEAM_UI_LIGHT_EFFECTS=0`), which
    opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
@@ -148,6 +149,7 @@ stylesheets. The options are listed in the script's header; the default set is:
 | `phfocus` | Drops the `.gpfocuswithin` entry of a `::placeholder` rule that also has `:focus-within`. It made Chromium restyle about 930 elements (150-310 ms) on each Quick Access open and close |
 | `roothas` | `:root:has()` rules are matched through an attribute on the root, so DOM changes do not recheck them |
 | `blurfade` | The blurred focus glow behind capsules appears and goes without its .4 s fade, which redrew a layer scaled about 20 times every frame (60-70 ms GPU per focus frame) |
+| `glowoff` | The blurred, saturated copy behind a focused home capsule (3 px) or library cover (50 px, a yellow halo) is not drawn: one blur pass on every frame of a move |
 | `heroshade` | The hero art's `brightness(50%)` filter becomes a 50 % black layer. Same look (max difference 2 of 255), one render pass less |
 | `barclip` | On a game's page, content scrolled under the 40 px status bar is clipped at the bar. The page stops scrolling when the sticky tabs reach the top, which left the Steam Cloud line behind the clock and icons. CSS scroll-driven animation: no script and no work at rest |
 
@@ -201,6 +203,17 @@ sessions):
 
 On the home screen and in the library CPU use is 83-86 % of all cores in both, so the same CPU time gives more frames.
 Quick Access takes less with the shipped files (69-71 % against 79-80 %). Blurred panels show as darker solid panels.
+
+`glowoff` on top of the other defaults, four alternating fresh sessions (22 s of D-pad presses each), frames on screen per s:
+
+| | Without | With |
+| --- | --- | --- |
+| Home, D-pad left and right | 28.3-33.5 (mean 30.5) | 33.4-36.2 (mean 34.5) |
+| Library, D-pad down and up | 31.6-32.8 (mean 32.3) | 34.6-38.6 (mean 36.9) |
+| Quick Access on home, D-pad up and down | 26.4-28.5 (mean 27.9) | 25.2-29.7 (mean 27.7) |
+
+Hiding only the 3 px glow of the home screen gave about 5 % on the home screen, inside the spread. The home screen looks the
+same (the glow is not visible at rest); the focused library cover loses its soft halo.
 
 ## Navigation speed
 

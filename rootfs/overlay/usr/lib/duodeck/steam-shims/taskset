@@ -12,7 +12,7 @@ if [ "$1" = 0x7c ]; then
   for a; do case $a in --enable-features=*) feat=${a#--enable-features=},$feat ;; esac; done
   # launchwait and holdrelease are fixes, not effects, so they run whatever STEAM_UI_LIGHT_EFFECTS says
   opts=launchwait,holdrelease
-  [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && opts=anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,heroshade,barclip,$opts
+  [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && opts=anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,glowoff,heroshade,barclip,$opts
   # WEBHELPER_EXTRA_ARGS is a list of words
   if fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") && mkfifo "$fifo/in" "$fifo/out"; then
     # steam-effects talks to the browser over its DevTools pipe, fd 3 in and fd 4 out. A coproc does not work:
