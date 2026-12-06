@@ -47,7 +47,8 @@ rebuilt when Steam adds styles. <options> is a comma list:
   focusecho  in SharedJSContext, the new focus gets its classes at once and the store notifications of the move wait
             for the next frame; with focusfirst, about 60 ms off the first frame after a press
   launchwait  in SharedJSContext, a game launched while Steam is still starting waits for Steam's UI to load the
-            game's details instead of stalling for good at ShowInterstitials (not a visual effect)
+            game's details and leave its login screen instead of stalling for good at ShowInterstitials (not a
+            visual effect)
   holdrelease  a held direction stops repeating when the controller reports the release: this reads InputPlumber's
             virtual Steam controller and, once neither the D-pad nor the left stick holds a direction, sends its
             release to SharedJSContext as a key event, which the page handles before Steam's own release message
@@ -504,20 +505,33 @@ FOCUSECHO_JS = r"""
 # registers for game actions. A launch that reaches the UI in between throws there (a shortcut's 64-bit game id goes to
 # RegisterForAppDetails, or the missing overview is dereferenced) and waits for good. Game action events and
 # GetActiveGameActions are held, in order, until the overview of their game is loaded, at most 120 s.
+# Overviews load during Steam's after-login setup, while the UI still shows /login. The start handler opens the game's
+# page then, and Steam's login redirect to home replaces that page instead of /login, so B on home went back to /login
+# (a spinner, for good). Events are therefore also held until the UI has left its pre-login routes.
 LAUNCHWAIT_JS = r"""
 (() => {
   if (window.__duodeckLaunchWait) return 'again';
   window.__duodeckLaunchWait = 'waiting';
   const limit = 120000, queue = [], games = new Map();
   let timer = 0, tries = 0;
-  const known = (gameid) => {
-    try { return !!window.appStore.GetAppOverviewByGameID(String(gameid)); } catch (e) { return false; }
+  // the gamepad UI's route test is Steam's BViewingPreLoginRoute, which logs every call
+  const pastLogin = () => {
+    try {
+      if (!window.App.BHasCurrentUser()) return false;
+      const w = window.SteamUIStore.ActiveWindowInstance;
+      if (!w || !w.IsGamepadUIWindow()) return true;
+      const p = w.LocationPathName;
+      return !!p && !['/', '/index.html', '/sp.html'].includes(p) && !/^\/(login|oobe)(\/|$)/.test(p);
+    } catch (e) { return false; }
+  };
+  const ready = (gameid) => {
+    try { return !!window.appStore.GetAppOverviewByGameID(String(gameid)) && pastLogin(); } catch (e) { return false; }
   };
   const flush = () => {
     timer = 0;
     while (queue.length) {
       const q = queue[0];
-      if (q.gameid !== undefined && !known(q.gameid) && Date.now() - q.since < limit) {
+      if (q.gameid !== undefined && !ready(q.gameid) && Date.now() - q.since < limit) {
         timer = setTimeout(flush, 250);
         return;
       }
@@ -534,7 +548,7 @@ LAUNCHWAIT_JS = r"""
         // every callback but GameActionEnd gets (action id, game id, ...)
         if (args.length > 1) games.set(args[0], args[1]);
         const gameid = games.get(args[0]);
-        if (!queue.length && (gameid === undefined || known(gameid))) return cb(...args);
+        if (!queue.length && (gameid === undefined || ready(gameid))) return cb(...args);
         queue.push({ cb, args, gameid, live, since: Date.now() });
         window.__duodeckLaunchWaitHeld = (window.__duodeckLaunchWaitHeld || 0) + 1;
         if (!timer) timer = setTimeout(flush, 250);
@@ -558,10 +572,10 @@ LAUNCHWAIT_JS = r"""
       const since = Date.now();
       const ask = () => Promise.resolve(active.apply(this, a));
       return ask().then((list) => new Promise((resolve) => {
-        if (!Array.isArray(list) || list.every((x) => known(x.gameid))) return resolve(list);
-        // asked again once the overviews are there: the list may have changed meanwhile
+        if (!Array.isArray(list) || list.every((x) => ready(x.gameid))) return resolve(list);
+        // asked again once ready: the list may have changed meanwhile
         const check = () => {
-          if (list.every((x) => known(x.gameid)) || Date.now() - since >= limit) resolve(ask());
+          if (list.every((x) => ready(x.gameid)) || Date.now() - since >= limit) resolve(ask());
           else setTimeout(check, 250);
         };
         check();

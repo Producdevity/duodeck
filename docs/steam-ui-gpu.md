@@ -169,7 +169,10 @@ its sessions are detached when it disconnects. `Target.setDiscoverTargets` from 
 which it loads 5-15 s after it registers for game actions. A launch that reaches the UI in between (a game started
 while Steam is still loading, not from the Play button, which appears later) throws in Steam's handler and waits at
 `ShowInterstitials` until Steam restarts. `launchwait` holds game action events and `GetActiveGameActions`, in order,
-until the game's overview is loaded (at most 120 s), so such a launch starts once Steam is ready.
+until the game's overview is loaded and the UI has left its login route (at most 120 s), so such a launch starts once
+Steam is ready. The overviews load while the UI still shows `/login`; a start released then opens the game's page on top
+of `/login`, Steam's login redirect replaces that page with home, and B on home went back to `/login`: a spinner that
+stayed.
 
 `holdrelease` is not an effect either. Steam repeats a held direction with a timer in the page and stops it when its
 release message arrives (see [Where a press goes](#where-a-press-goes)). `steam-effects` reads InputPlumber's virtual
