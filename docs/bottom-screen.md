@@ -101,8 +101,8 @@ game plays it shows only the first, above the tiles.
   when `/etc/inputplumber/calibration/adc-joystick` exists and "Sticks not calibrated" when it does not. **Done** or any
   other tab leaves the test. **Calibrate** starts `duodeck-stick-calibrate.service` (polkit lets the steam user start it)
   and draws both sticks live from `/run/duodeck-stick-calibrate.json`, which carries the raw readings: let go for 3 s,
-  then roll both sticks slowly around their whole edge for 10 s. When it has saved the result and restarted InputPlumber,
-  the app sets the intercept again on the new InputPlumber and goes back to the test. A failure shows its reason in amber
+  then roll both sticks slowly around their whole edge for 10 s. When it has saved the result, InputPlumber reloads it
+  without a restart, the intercept stays, and the app goes back to the test. A failure shows its reason in amber
   on the same screen.
 
 ## DuoDeck page

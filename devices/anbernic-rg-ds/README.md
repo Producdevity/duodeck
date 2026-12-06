@@ -62,7 +62,7 @@ radius in 64 directions, in `/etc/inputplumber/calibration/adc-joystick`. InputP
 position along its direction so that the edge lands on the unit circle: a stick held anywhere against its edge reports
 full deflection, never more, and the inner range stays linear. Ends and edge sit 6 standard deviations of the rest
 noise inside the farthest values seen. The file stays across reboots and InputPlumber reads it whenever it opens the
-sticks. The tool's own live readings are the kernel's, before any calibration; the Controls page's stick test shows what
+sticks and whenever the file changes. The tool's own live readings are the kernel's, before any calibration; the Controls page's stick test shows what
 InputPlumber sends to Steam.
 
 The stick ADC is noisy: at rest the raw values have a standard deviation of 2.3-5.1 counts per axis (of about 400 each

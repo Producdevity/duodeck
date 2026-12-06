@@ -106,7 +106,7 @@ local function on_signal(msg, iface, member, now)
   elseif member == "NameOwnerChanged" then
     local name, _, new_owner = msg:read_three_strings()
     if name == IP then
-      -- InputPlumber restarted (after a calibration): its new composite devices start without the intercept.
+      -- InputPlumber restarted: its new composite devices start without the intercept.
       held, pending, devices = false, {}, {}
       next_try = (new_owner and new_owner ~= "") and now or math.huge
       wanted_since = now

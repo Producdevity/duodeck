@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """duodeck-stick-calibrate [--status FILE] [--seconds N] [--reset]: measure this unit's sticks' rest, ends and edge.
 
-Let go of both sticks when it starts, then roll both around their edges until it finishes. InputPlumber reads the
-result when it opens the sticks (it is restarted here): it maps rest to centre, each axis end to full deflection, and
-the edge, measured in SECTORS directions, to the unit circle. --status keeps FILE updated with the phase and the
+Let go of both sticks when it starts, then roll both around their edges until it finishes. InputPlumber loads the
+result when it opens the sticks and again whenever the file changes: it maps rest to centre, each axis end to full
+deflection, and the edge, measured in SECTORS directions, to the unit circle. --status keeps FILE updated with the phase and the
 sticks' live positions as JSON, for the bottom screen's Calibrate sticks. --reset removes the calibration.
 """
 import argparse
@@ -15,7 +15,6 @@ import math
 import os
 import statistics
 import struct
-import subprocess
 import sys
 import time
 
@@ -247,11 +246,6 @@ def calibrate(status, seconds):
         f.write(f"# gate <x code> <y code> <edge radius in {SECTORS} directions from +x towards +y>\n")
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, CALIBRATION)
-    restart_inputplumber()
-
-
-def restart_inputplumber():
-    subprocess.run(["systemctl", "restart", "inputplumber.service"], check=True)
 
 
 def main():
@@ -265,7 +259,6 @@ def main():
     if args.reset:
         if os.path.exists(CALIBRATION):
             os.remove(CALIBRATION)
-        restart_inputplumber()
         print("stick calibration removed")
         return
 
