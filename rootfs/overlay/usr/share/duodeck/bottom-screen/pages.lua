@@ -443,18 +443,64 @@ local function sun(x, y, col)
   lg.setLineWidth(1)
 end
 
-local function speaker(x, y, col, muted, pct)
+local SPK_W, SPK_H, SPK_SS = 56, 40, 4
+local SPK_STROKE, SPK_CX = 2.2, 23
+local speaker_icons = {}
+
+local function round_cap(x, y)
+  lg.circle("fill", x, y, SPK_STROKE / 2, 16)
+end
+
+-- Rendered MSAA 4x at 4x size, then box-filtered by mipmaps: the window has no MSAA. Level 0-3 counts the waves; 4 is muted.
+local function speaker_icon(level, col)
+  local key = level .. ":" .. col[1] .. ":" .. col[2] .. ":" .. col[3]
+  if speaker_icons[key] then return speaker_icons[key] end
+  local w, h = SPK_W * SPK_SS, SPK_H * SPK_SS
+  local ok, canvas = pcall(lg.newCanvas, w, h, {msaa = 4, mipmaps = "auto"})
+  if not ok then canvas = lg.newCanvas(w, h, {mipmaps = "auto"}) end
+  canvas:setFilter("linear", "linear")
+  canvas:setMipmapFilter("linear", 0)
+  local cy = SPK_H / 2
+  lg.push("all")
+  lg.setCanvas(canvas)
+  lg.clear(0, 0, 0, 0)
+  lg.origin()
+  lg.scale(SPK_SS)
   ui.set(col)
-  lg.polygon("fill", x - 12, y - 5, x - 6, y - 5, x + 1, y - 11, x + 1, y + 11, x - 6, y + 5, x - 12, y + 5)
-  lg.setLineWidth(2)
-  if muted then
-    lg.line(x + 6, y - 6, x + 14, y + 6)
-    lg.line(x + 14, y - 6, x + 6, y + 6)
+  lg.polygon("fill", 8, cy - 6, 14, cy - 6, 14, cy + 6, 8, cy + 6)
+  lg.polygon("fill", 13, cy - 6, SPK_CX, cy - 12, SPK_CX, cy + 12, 13, cy + 6)
+  lg.setLineWidth(SPK_STROKE)
+  lg.setLineJoin("bevel")
+  if level == 4 then
+    local x0, x1 = SPK_CX + 6, SPK_CX + 16
+    lg.line(x0, cy - 5, x1, cy + 5)
+    lg.line(x1, cy - 5, x0, cy + 5)
+    for _, p in ipairs({{x0, cy - 5}, {x1, cy + 5}, {x1, cy - 5}, {x0, cy + 5}}) do round_cap(p[1], p[2]) end
   else
-    if pct > 0 then lg.arc("line", "open", x + 2, y, 7, -0.8, 0.8) end
-    if pct > 50 then lg.arc("line", "open", x + 2, y, 13, -0.8, 0.8) end
+    for i = 1, level do
+      local r = 4.4 + (i - 1) * 5.5
+      local pts = {}
+      for k = 0, 20 do
+        local t = -0.8 + 1.6 * k / 20
+        pts[#pts + 1] = SPK_CX + math.cos(t) * r
+        pts[#pts + 1] = cy + math.sin(t) * r
+      end
+      lg.line(pts)
+      round_cap(pts[1], pts[2])
+      round_cap(pts[#pts - 1], pts[#pts])
+    end
   end
-  lg.setLineWidth(1)
+  lg.pop()
+  speaker_icons[key] = canvas
+  return canvas
+end
+
+local function speaker(x, y, col, muted, pct)
+  local level = muted and 4 or pct <= 0 and 0 or pct <= 33 and 1 or pct <= 66 and 2 or 3
+  lg.setBlendMode("alpha", "premultiplied")
+  lg.setColor(1, 1, 1, 1)
+  lg.draw(speaker_icon(level, col), math.floor(x - 24 + 0.5), math.floor(y - SPK_H / 2 + 0.5), 0, 1 / SPK_SS)
+  lg.setBlendMode("alpha")
 end
 
 local function bright_value(S, screen)
