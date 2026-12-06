@@ -502,9 +502,15 @@ Balatro's menu (35.5 fps, Proton 11.0 ARM64) is limited by the GPU core, not by 
 - **GPU-bound at the top clock.** The fragment queue is busy 97.3 % of the time, and capping the clock gives 13.3 fps at
   300 MHz, 17.7 at 400, 30.9 at 600, 33.3 at 700 and 35.5 at 800. More frames need less work per frame (Balatro's bloom and
   CRT settings).
-- **DDR.** The DDR clock is 920 MHz (`clk_scmi_ddr`, owned by firmware over SCMI) and cannot be changed: the kernel has no
-  rk3568 DMC driver and the device tree has no dmc node. The traffic in the menu is about 1.1 GiB/s, about 16 % of the
-  peak, so bandwidth does not look like the limit.
+- **DDR.** The memory is LPDDR3 at 920 MHz (`clk_scmi_ddr`). The boot loader's DDR blob (Rockchip's
+  `rk3568_ddr_1056MHz_v1.23.bin`) trains four rates: 324, 528, 780 and 920 MHz. Firmware can switch between them at runtime
+  in under a millisecond through Rockchip's SIP DRAM calls, but it refuses any other rate, so nothing in the kernel can
+  raise the clock. The blob's nominal 1056 MHz stops at 920 for LPDDR3, just below LPDDR3's 933 MHz limit. No Rockchip
+  blob trains LPDDR3 higher, so a faster clock would need a patched loader running the memory out of spec. Balatro's menu
+  moves about 1.1 GiB/s, about 16 % of the peak, and stays at 30.8-30.9 fps at 780 and 920 MHz (GPU capped at 600 MHz by
+  the Balanced profile). Portal is memory-latency bound. At 1608 MHz CPU, going from 780 to 920 MHz raises the open view
+  from 38.1 to 42.4 fps and the portal view from 11.7 to 12.9 fps, about 11 % for 18 % more clock. Cache misses per
+  instruction stay the same, and three runs per rate do not overlap.
 - **Heat.** Over 8 minutes at the menu the temperatures rose from 65 to 69.4 °C and the frame rate slid from 35.35 to
   35.06 fps. Both zones start throttling at 70 °C; longer sessions were not measured.
 - **Composition.** At the menu the main screen scans out Balatro's buffer directly (one plane, AFBC); gamescope does no GPU
