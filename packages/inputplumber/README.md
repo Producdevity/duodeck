@@ -1,10 +1,11 @@
 # InputPlumber with trackpads from a touchscreen
 
-Arch's InputPlumber 0.85.0 with fourteen patches. The first two let the bottom screen's Trackpads page
+Arch's InputPlumber 0.85.0 with sixteen patches. The first two let the bottom screen's Trackpads page
 ([docs/bottom-screen.md](../../docs/bottom-screen.md#trackpads)) drive the two trackpads of the Steam Deck controller that
 InputPlumber presents to Steam, without a second controller. `0003`-`0005` and `0008`-`0011` cut its CPU cost, `0006`
 lets SDL programs use the controller, `0007` calibrates and filters the sticks, `0012` turns two buttons pressed
-together into a keyboard key, and `0013`-`0014` let the bottom screen's stick test hold the controls from Steam.
+together into a keyboard key, `0013`-`0014` let the bottom screen's stick test hold the controls from Steam, `0015` applies Steam's haptics
+switch, and `0016` reloads the stick calibration without a restart.
 
 | Patch | Why |
 | --- | --- |
@@ -22,6 +23,8 @@ together into a keyboard key, and `0013`-`0014` let the bottom screen's stick te
 | `0012` a two-button chord that delays no release | The device option `hold_chord` (`buttons`, `window_ms`, `active_while`) turns two gamepad buttons pressed within `window_ms` into a keyboard key, and neither of the two reaches the targets. `active_while` is a file holding `<pid> <key name>` (such as `1234 KeyF1`); the chord is active only while that process runs and sends that key. The first press of either button waits up to `window_ms`; if the button goes up first, the press is written at once and the release 16 ms later, so a target that acts on the release (Steam's menu and Quick Access) sees it at most 16 ms later than without the chord. Other buttons flush a held press first. |
 | `0013` the D-Bus target emits stick positions | While a device is intercepted, a client saw its sticks only as directions (`ui_up` and so on). The D-Bus target now also emits `left_stick_x`, `left_stick_y`, `right_stick_x` and `right_stick_y` as `InputEvent` signals, -1..1 with y positive down. |
 | `0014` an intercept ends when its client leaves the bus | A client that set `InterceptMode` and then crashed left the gamepad captured. The interface remembers who set a non-zero mode and sets it back to None when that bus name goes away, unless someone else has set it since. A command that sets the mode and exits ends it at once. |
+| `0015` the Deck target stops haptic pulses while Steam Haptics is off | Steam sends the same pulses (`0x8F`, gain 2) whether the switch is on or off and writes no `0x87` register for it. It signals the switch with a `0xDC` report, `0xDC 0x02 0x01 mode`, mode 2 for on and 0 for off, and sends it again whenever the controller connects. The target ignored it, so every trackpad pulse reached the motor with the switch off. It now drops `0xEA` and `0x8F` while the last mode written is 0. Game rumble (`0xEB`, `0xEC`) is unchanged. Measured on the device with the quick access and Steam menus, four button presses: 4 pulses (about 220 ms of motor) with the switch on, 0 with it off and 0 after an InputPlumber restart with it off; a `0xEB` rumble still ran the motor with the switch off. |
+| `0016` the stick calibration is reloaded when its file changes | The calibration was read once, when the source opened the sticks, so `duodeck-stick-calibrate` restarted InputPlumber, which released the controls for the 1.6 s the bottom screen needed to hold them again. The gamepad source now watches `/etc/inputplumber/calibration` with inotify, through one epoll fd that also covers the device, and reloads its file for each stick when it is written, replaced or removed. |
 
 The stock 0.85.0 offers no other way: D-Bus `SendEvent` takes no touch values and asks polkit on every call, a
 capability map cannot carry a touch position, and a second virtual controller would show Steam another gamepad.

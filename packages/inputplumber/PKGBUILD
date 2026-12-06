@@ -5,7 +5,7 @@
 
 pkgname=inputplumber
 pkgver=0.85.0
-pkgrel=1.8
+pkgrel=1.9
 pkgdesc="Open source input router and remapper daemon for Linux"
 arch=(aarch64)
 options=(!lto !debug)
@@ -39,6 +39,8 @@ source=(
   0012-composite-device-a-two-button-chord-that-delays-no-release.patch
   0013-target-dbus-emit-stick-positions.patch
   0014-dbus-end-an-intercept-when-its-client-leaves-the-bus.patch
+  0015-target-steam_deck-stop-haptic-pulses-while-Steam-Haptics-is-off.patch
+  0016-source-evdev-reload-the-stick-calibration-when-its-file-changes.patch
   "git+https://github.com/ShadowBlip/virtual-usb-rs.git#commit=5c4c551a23b56f627a36d6775a5876c174be9eb3"
   0005-virtual-usb-report-unlinked-transfers.patch
   0006-virtual-usb-acknowledge-out-transfer-length.patch
@@ -56,6 +58,8 @@ sha256sums=('1be93922f3b493889e2c3ba718c6855233e63239c2a0e3d5fd0bdc56dc8bdcc0'
             '476dffa7d434614bcdad47fd1b49f7ab996ea750123ce3d0415a365c99de8823'
             'f306906197c40e6fbb831b88cfbd40eaa74b87ca0d4e84432e50b9407ba650d4'
             'fe906e07865222304fd49d6f5c92acd9e4e1ec838201ac33fac0d1b433908094'
+            'f9e49ea287f0bd0a3a0cf53831985de317900d3078c0f5dd7c87b71ef27e7945'
+            '3a09e9660acc7f99569fb1ed57396949b1e92f8e85e42e88d672e86a1e1b6de1'
             'SKIP'
             '7f4d6096af3a69392af7ca9dc0263bd30c2c1064944ee47397d3cc07444843b7'
             '648a618eec10b6782e72e6c37736df7ee4941205463ac02d1b78ef311d8c1ba5'
@@ -74,6 +78,8 @@ prepare() {
   patch -Np1 -i ../0012-composite-device-a-two-button-chord-that-delays-no-release.patch
   patch -Np1 -i ../0013-target-dbus-emit-stick-positions.patch
   patch -Np1 -i ../0014-dbus-end-an-intercept-when-its-client-leaves-the-bus.patch
+  patch -Np1 -i ../0015-target-steam_deck-stop-haptic-pulses-while-Steam-Haptics-is-off.patch
+  patch -Np1 -i ../0016-source-evdev-reload-the-stick-calibration-when-its-file-changes.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0005-virtual-usb-report-unlinked-transfers.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0006-virtual-usb-acknowledge-out-transfer-length.patch
   patch -d ../virtual-usb-rs -Np1 -i ../0011-virtual-usb-read-and-write-the-socket-on-the-caller-thread.patch

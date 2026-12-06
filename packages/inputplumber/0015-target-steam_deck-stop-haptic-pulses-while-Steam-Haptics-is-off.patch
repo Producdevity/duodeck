@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sun, 6 Dec 2026 17:55:46 +0100
+Subject: [PATCH] target/steam_deck: stop the haptic pulses while Steam Haptics
+ is off
+
+Steam switches "Steam Haptics" with a 0xDC report, [0xDC, 0x02, 0x01,
+mode], mode 2 for on and 0 for off. It writes no HapticsEnabled setting
+(0x87) and no gain or intensity registers; the pulses are the same with
+the switch on and off. The target ignored the report, so every
+TriggerHapticPulse and TriggerRepeatedHapticPulse still reached the
+motor with the switch off.
+
+The target now drops both pulse reports while the last mode written is
+0. Game rumble (TriggerVibration, TriggerVibrationExtended) is
+unchanged. Reports that the target does not handle are logged at debug
+level with their bytes.
+---
+ src/input/target/steam_deck.rs | 74 ++++++++++++++++++++++++++++++++--
+ 1 file changed, 71 insertions(+), 3 deletions(-)
+
+diff --git a/src/input/target/steam_deck.rs b/src/input/target/steam_deck.rs
+index 661658d..998395a 100644
+--- a/src/input/target/steam_deck.rs
++++ b/src/input/target/steam_deck.rs
+@@ -54,6 +54,19 @@ use crate::{
+ 
+ use super::{InputError, OutputError, PollWait, TargetInputDevice, TargetOutputDevice};
+ 
++/// Setting in the 0xDC report that Steam writes when "Steam Haptics" changes: 2 when on, 0 when off.
++const HAPTICS_MODE_SETTING: u8 = 0x01;
++
++/// The haptics switch carried by a 0xDC report: [0xDC, length, (setting, value)...].
++fn haptics_switch(report: &[u8]) -> Option<bool> {
++    let settings = report.get(2..)?.get(..usize::from(*report.get(1)?))?;
++    settings
++        .chunks_exact(2)
++        .rev()
++        .find(|setting| setting[0] == HAPTICS_MODE_SETTING)
++        .map(|setting| setting[1] != 0)
++}
++
+ /// Configuration of the target SteamDeck device.
+ #[derive(Debug, Clone)]
+ pub struct SteamDeckConfig {
+@@ -90,6 +103,8 @@ pub struct SteamDeckDevice {
+     /// a particular result with 'GetReport'
+     current_report: ReportType,
+     device: Option<VirtualUSBDevice>,
++    /// Pulses play until Steam turns haptics off.
++    haptics_enabled: bool,
+     lizard_mode_enabled: bool,
+     output_event: Option<OutputEvent>,
+     queued_events: Vec<ScheduledNativeEvent>,
+@@ -128,6 +143,7 @@ impl SteamDeckDevice {
+             config_rx: None,
+             current_report: ReportType::InputData,
+             device: None,
++            haptics_enabled: true,
+             lizard_mode_enabled: false,
+             output_event: None,
+             queued_events: vec![],
+@@ -500,8 +516,17 @@ impl SteamDeckDevice {
+                         log::trace!("Chip ID requested");
+                         self.current_report = ReportType::GetChipId;
+                     }
++                    ReportType::UnknownDc => {
++                        if let Some(enabled) = haptics_switch(&data) {
++                            log::debug!("Haptics enabled: {enabled}");
++                            self.haptics_enabled = enabled;
++                        }
++                    }
+                     ReportType::TriggerHapticPulse => {
+                         self.current_report = ReportType::TriggerHapticPulse;
++                        if !self.haptics_enabled {
++                            return;
++                        }
+ 
+                         let buf = match data.as_slice().try_into() {
+                             Ok(buffer) => buffer,
+@@ -527,6 +552,9 @@ impl SteamDeckDevice {
+                     }
+                     ReportType::TriggerRepeatedHapticPulse => {
+                         self.current_report = ReportType::TriggerRepeatedHapticPulse;
++                        if !self.haptics_enabled {
++                            return;
++                        }
+ 
+                         let Some(slice) = data.get(..10) else {
+                             log::error!("Buffer too short for Haptic Pulse");
+@@ -614,9 +642,8 @@ impl SteamDeckDevice {
+                         self.output_event = Some(event);
+                     }
+                     _ => {
+-                        log::trace!(
+-                            "Got SetReport for ReportType we aren't handling: {:?}",
+-                            report_type
++                        log::debug!(
++                            "Got SetReport for ReportType we aren't handling: {report_type:?} {data:02x?}"
+                         );
+                     }
+                 }
+@@ -1154,3 +1181,44 @@ pub fn denormalize_unsigned_to_signed_value(normal_value: f64, min: f64, max: f6
+     let normal_value = (normal_value * 2.0) - 1.0;
+     denormalize_signed_value_i16(normal_value, min, max)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn report(settings: &[u8]) -> Vec<u8> {
++        let mut report = vec![ReportType::UnknownDc as u8, settings.len() as u8];
++        report.extend(settings);
++        report.resize(64, 0);
++        report
++    }
++
++    #[test]
++    fn steam_switches_haptics_with_the_mode_setting() {
++        assert_eq!(
++            haptics_switch(&report(&[HAPTICS_MODE_SETTING, 2])),
++            Some(true)
++        );
++        assert_eq!(
++            haptics_switch(&report(&[HAPTICS_MODE_SETTING, 0])),
++            Some(false)
++        );
++    }
++
++    #[test]
++    fn the_last_mode_setting_in_a_report_wins() {
++        let settings = [HAPTICS_MODE_SETTING, 0, 0x7f, 1, HAPTICS_MODE_SETTING, 2];
++        assert_eq!(haptics_switch(&report(&settings)), Some(true));
++    }
++
++    #[test]
++    fn other_settings_and_short_reports_leave_haptics_alone() {
++        assert_eq!(haptics_switch(&report(&[0x7f, 0])), None);
++        assert_eq!(haptics_switch(&report(&[])), None);
++        assert_eq!(haptics_switch(&[ReportType::UnknownDc as u8]), None);
++        assert_eq!(
++            haptics_switch(&[ReportType::UnknownDc as u8, 9, 1, 0]),
++            None
++        );
++    }
++}
+-- 
+2.56.0
+

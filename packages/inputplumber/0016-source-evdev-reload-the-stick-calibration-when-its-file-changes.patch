@@ -1,0 +1,365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Sun, 6 Dec 2026 18:01:30 +0100
+Subject: [PATCH] source/evdev: reload the stick calibration when its file
+ changes
+
+The calibration was read once, when the gamepad source opened its device,
+so a new calibration needed an InputPlumber restart, which also released
+whatever held the controls through the D-Bus intercept for the 1.6 s it
+took the client to hold them again.
+
+The source now watches the calibration directory with inotify. A write,
+replacement or removal of its own calibration file reloads the file for
+each stick, with no restart. The source waits on one epoll fd that covers
+the device and the watch, so a change is seen at once while the source is
+idle. The directory is created if it does not exist.
+---
+ Cargo.toml                        |   2 +-
+ src/input/source/evdev/gamepad.rs | 119 ++++++++++++++++++++++++------
+ src/input/source/evdev/stick.rs   |  98 ++++++++++++++++++++++++
+ 3 files changed, 194 insertions(+), 25 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 6b0be33..b95d417 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -128,7 +128,7 @@ log = { version = "0.4.29", features = [
+   "release_max_level_debug",
+ ] }
+ mio = { version = "1.1.1", features = ["os-poll", "os-ext", "net"] }
+-nix = { version = "0.30.1", features = ["fs"] }
++nix = { version = "0.30.1", features = ["event", "fs", "inotify"] }
+ packed_struct = "0.10.1"
+ procfs = "0.18.0"
+ ratatui = "0.30.0"
+diff --git a/src/input/source/evdev/gamepad.rs b/src/input/source/evdev/gamepad.rs
+index e3acf0f..4370444 100644
+--- a/src/input/source/evdev/gamepad.rs
++++ b/src/input/source/evdev/gamepad.rs
+@@ -17,7 +17,9 @@ use crate::drivers::steam_deck::hid_report::{
+     PackedTriggerVibration, PadSide, TriggerSide,
+ };
+ use crate::input::event::evdev::translator::EventTranslator;
+-use crate::input::source::evdev::stick::{AxisCalibration, Calibration, FilterParams, Stick};
++use crate::input::source::evdev::stick::{
++    AxisCalibration, Calibration, CalibrationWatch, FilterParams, Gate, Stick,
++};
+ use crate::input::output_capability::{Haptic, OutputCapability, LED};
+ use crate::{
+     drivers::dualsense::hid_report::SetStatePackedOutputData,
+@@ -40,8 +42,31 @@ const STICK_RANGE: i32 = 32767;
+ 
+ /// The device's sticks, processed before translation: see [SticksConfig].
+ struct Sticks {
++    name: String,
+     params: FilterParams,
+     sticks: Vec<Stick>,
++    /// Each axis's range as the device reports it, for axes without a calibration.
++    ranges: HashMap<u16, (i32, i32)>,
++}
++
++/// The calibration file of the device with this name.
++fn calibration_file(name: &str) -> String {
++    name.replace('/', "_")
++}
++
++fn read_calibration(name: &str) -> Calibration {
++    let path = format!("{CALIBRATION_DIR}/{}", calibration_file(name));
++    match std::fs::read_to_string(&path) {
++        Ok(text) => {
++            let (calibration, ignored) = Calibration::parse(&text);
++            for line in ignored {
++                log::warn!("Ignoring line in {path}: {line}");
++            }
++            log::info!("Stick calibration from {path}: {calibration:?}");
++            calibration
++        }
++        Err(_) => Calibration::default(),
++    }
+ }
+ 
+ impl Sticks {
+@@ -59,18 +84,8 @@ impl Sticks {
+             d_cutoff: config.d_cutoff.unwrap_or(defaults.d_cutoff),
+             min_change: config.min_change.unwrap_or(defaults.min_change),
+         };
+-        let path = format!("{CALIBRATION_DIR}/{}", name.replace('/', "_"));
+-        let calibration = match std::fs::read_to_string(&path) {
+-            Ok(text) => {
+-                let (calibration, ignored) = Calibration::parse(&text);
+-                for line in ignored {
+-                    log::warn!("Ignoring line in {path}: {line}");
+-                }
+-                log::info!("Stick calibration from {path}: {calibration:?}");
+-                calibration
+-            }
+-            Err(_) => Calibration::default(),
+-        };
++        let calibration = read_calibration(name);
++        let mut ranges = HashMap::new();
+         let mut sticks = vec![];
+         for (x, y) in [
+             (AbsoluteAxisCode::ABS_X, AbsoluteAxisCode::ABS_Y),
+@@ -80,18 +95,14 @@ impl Sticks {
+             else {
+                 continue;
+             };
+-            let x_cal = calibration.axes.get(&x.0).copied();
+-            let y_cal = calibration.axes.get(&y.0).copied();
+-            // A gate is measured on calibrated axes, so it is used only with them.
+-            let gate = match (x_cal, y_cal) {
+-                (Some(_), Some(_)) => calibration.gates.get(&(x.0, y.0)).cloned(),
+-                _ => None,
+-            };
++            ranges.insert(x.0, (x_info.minimum(), x_info.maximum()));
++            ranges.insert(y.0, (y_info.minimum(), y_info.maximum()));
++            let (x_cal, y_cal, gate) = Self::resolve(&calibration, &ranges, x.0, y.0);
+             sticks.push(Stick::new(
+                 x.0,
+                 y.0,
+-                x_cal.unwrap_or(AxisCalibration::from_range(x_info.minimum(), x_info.maximum())),
+-                y_cal.unwrap_or(AxisCalibration::from_range(y_info.minimum(), y_info.maximum())),
++                x_cal,
++                y_cal,
+                 gate,
+                 (x_info.value() as f64, y_info.value() as f64),
+             ));
+@@ -100,7 +111,43 @@ impl Sticks {
+             }
+         }
+         log::info!("Processing {} sticks with {params:?}", sticks.len());
+-        Self { params, sticks }
++        Self {
++            name: name.to_string(),
++            params,
++            sticks,
++            ranges,
++        }
++    }
++
++    /// A stick's axis calibrations and edge: the file's, or the device's range for an axis the file lacks.
++    fn resolve(
++        calibration: &Calibration,
++        ranges: &HashMap<u16, (i32, i32)>,
++        x: u16,
++        y: u16,
++    ) -> (AxisCalibration, AxisCalibration, Option<Gate>) {
++        let axis = |code: u16| {
++            calibration.axes.get(&code).copied().unwrap_or_else(|| {
++                let (min, max) = ranges[&code];
++                AxisCalibration::from_range(min, max)
++            })
++        };
++        // A gate is measured on calibrated axes, so it is used only with them.
++        let gate = match (calibration.axes.get(&x), calibration.axes.get(&y)) {
++            (Some(_), Some(_)) => calibration.gates.get(&(x, y)).cloned(),
++            _ => None,
++        };
++        (axis(x), axis(y), gate)
++    }
++
++    /// Reads the calibration file again.
++    fn reload(&mut self) {
++        let calibration = read_calibration(&self.name);
++        for stick in self.sticks.iter_mut() {
++            let (x_cal, y_cal, gate) =
++                Self::resolve(&calibration, &self.ranges, stick.x_code, stick.y_code);
++            stick.calibrate(x_cal, y_cal, gate);
++        }
+     }
+ 
+     /// Takes the sticks' raw axis events and adds each stick's processed position before the end of a frame.
+@@ -145,6 +192,7 @@ pub struct GamepadEventDevice {
+     device: Device,
+     axes_info: HashMap<AbsoluteAxisCode, AbsInfo>,
+     sticks: Option<Sticks>,
++    calibration_watch: Option<CalibrationWatch>,
+     translator: Option<EventTranslator>,
+     ff_effects: HashMap<i16, FFEffect>,
+     ff_effects_dualsense: Option<i16>,
+@@ -183,6 +231,19 @@ impl GamepadEventDevice {
+             Sticks::new(device.name().unwrap_or_default(), &config, &mut axes_info)
+         });
+ 
++        let calibration_watch = sticks.as_ref().and_then(|sticks| {
++            let dir = std::path::Path::new(CALIBRATION_DIR);
++            let watch = std::fs::create_dir_all(dir)
++                .map_err(|e| e.to_string())
++                .and_then(|_| {
++                    CalibrationWatch::new(dir, &calibration_file(&sticks.name), device.as_fd())
++                        .map_err(|e| e.to_string())
++                });
++            watch
++                .inspect_err(|e| log::warn!("Not watching {CALIBRATION_DIR}: {e}"))
++                .ok()
++        });
++
+         // Create an event translator if a capability map was given
+         let translator = capability_map.map(|map| EventTranslator::new(&map, axes_info.clone()));
+ 
+@@ -190,6 +251,7 @@ impl GamepadEventDevice {
+             device,
+             axes_info,
+             sticks,
++            calibration_watch,
+             translator,
+             ff_effects: HashMap::new(),
+             ff_effects_dualsense: None,
+@@ -614,13 +676,22 @@ impl SourceInputDevice for GamepadEventDevice {
+         {
+             return None;
+         }
+-        Some(self.device.as_raw_fd())
++        Some(match self.calibration_watch.as_ref() {
++            Some(watch) => watch.fd().as_raw_fd(),
++            None => self.device.as_raw_fd(),
++        })
+     }
+ 
+     /// Poll the given input device for input events
+     fn poll(&mut self) -> Result<Vec<NativeEvent>, InputError> {
+         let mut native_events = vec![];
+ 
++        if self.calibration_watch.as_ref().is_some_and(|w| w.changed()) {
++            if let Some(sticks) = self.sticks.as_mut() {
++                sticks.reload();
++            }
++        }
++
+         // Poll the translator for any scheduled events
+         if let Some(translator) = self.translator.as_mut() {
+             native_events.extend(translator.poll());
+diff --git a/src/input/source/evdev/stick.rs b/src/input/source/evdev/stick.rs
+index 5712590..a07de85 100644
+--- a/src/input/source/evdev/stick.rs
++++ b/src/input/source/evdev/stick.rs
+@@ -3,6 +3,13 @@
+ 
+ use std::collections::HashMap;
+ use std::f64::consts::PI;
++use std::ffi::OsString;
++use std::os::fd::{AsFd, BorrowedFd};
++use std::path::Path;
++
++use nix::errno::Errno;
++use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags};
++use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+ 
+ /// Tuning of the stick noise filter, a 1€ filter (Casiez et al., CHI 2012) driven by the stick's speed in both
+ /// axes, followed by a minimum output change. Units are those of a stick's half range: 1 is full deflection.
+@@ -173,6 +180,14 @@ impl Stick {
+         }
+     }
+ 
++    /// Replaces the calibration. The next frame is reported whatever the last position was.
++    pub fn calibrate(&mut self, x_cal: AxisCalibration, y_cal: AxisCalibration, gate: Option<Gate>) {
++        self.x_cal = x_cal;
++        self.y_cal = y_cal;
++        self.gate = gate;
++        self.reported = None;
++    }
++
+     /// Takes a raw axis value; false if the code is not one of this stick's axes.
+     pub fn set(&mut self, code: u16, value: i32) -> bool {
+         if code == self.x_code {
+@@ -211,6 +226,58 @@ impl Stick {
+     }
+ }
+ 
++/// Wakes the source on its device's input or on a change to its calibration file: the epoll fd is readable while
++/// either has something to read.
++pub struct CalibrationWatch {
++    inotify: Inotify,
++    epoll: Epoll,
++    file: OsString,
++}
++
++impl CalibrationWatch {
++    /// Watches `dir` for changes to `file`, and `device` for input.
++    pub fn new(dir: &Path, file: &str, device: BorrowedFd<'_>) -> Result<Self, Errno> {
++        let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
++        inotify.add_watch(
++            dir,
++            AddWatchFlags::IN_CLOSE_WRITE
++                | AddWatchFlags::IN_MOVED_TO
++                | AddWatchFlags::IN_MOVED_FROM
++                | AddWatchFlags::IN_DELETE,
++        )?;
++        let epoll = Epoll::new(EpollCreateFlags::EPOLL_CLOEXEC)?;
++        epoll.add(&inotify, EpollEvent::new(EpollFlags::EPOLLIN, 0))?;
++        epoll.add(device, EpollEvent::new(EpollFlags::EPOLLIN, 0))?;
++        Ok(Self {
++            inotify,
++            epoll,
++            file: file.into(),
++        })
++    }
++
++    /// The fd to wait on.
++    pub fn fd(&self) -> BorrowedFd<'_> {
++        self.epoll.0.as_fd()
++    }
++
++    /// True once if the calibration file was written, replaced or removed since the last call.
++    pub fn changed(&self) -> bool {
++        let mut changed = false;
++        loop {
++            match self.inotify.read_events() {
++                Ok(events) => {
++                    changed |= events.iter().any(|e| e.name.as_ref() == Some(&self.file));
++                }
++                Err(Errno::EAGAIN) => return changed,
++                Err(e) => {
++                    log::warn!("Failed to read the calibration watch: {e}");
++                    return changed;
++                }
++            }
++        }
++    }
++}
++
+ /// A calibration file: lines "axis <code> <low> <rest> <high>" and "gate <x code> <y code> <radius>...".
+ #[derive(Debug, Default, Clone, PartialEq)]
+ pub struct Calibration {
+@@ -353,6 +420,37 @@ mod tests {
+         assert!(x > 0.99 && x <= 1.0 && y.abs() < 1e-9, "{x} {y}");
+     }
+ 
++    #[test]
++    fn recalibrating_changes_the_reported_position() {
++        let mut s = Stick::new(0, 1, cal(0.0, 500.0, 1000.0), cal(0.0, 500.0, 1000.0), None, (750.0, 500.0));
++        let (x, _) = s.frame(&PARAMS, 0.0).unwrap();
++        assert!((x - 0.5).abs() < 1e-9);
++        s.calibrate(cal(0.0, 500.0, 1500.0), cal(0.0, 500.0, 1000.0), None);
++        let (x, _) = s.frame(&PARAMS, 0.004).unwrap();
++        assert!(x < 0.5, "{x}");
++    }
++
++    #[test]
++    fn watch_reports_changes_to_its_file_only() {
++        let dir = std::env::temp_dir().join(format!("ip-calibration-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let (device, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
++        let watch = CalibrationWatch::new(&dir, "pad", device.as_fd()).unwrap();
++        assert!(!watch.changed());
++
++        std::fs::write(dir.join("other"), "x").unwrap();
++        assert!(!watch.changed());
++
++        std::fs::write(dir.join("pad.tmp"), "x").unwrap();
++        std::fs::rename(dir.join("pad.tmp"), dir.join("pad")).unwrap();
++        assert!(watch.changed());
++        assert!(!watch.changed());
++
++        std::fs::remove_file(dir.join("pad")).unwrap();
++        assert!(watch.changed());
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
+     #[test]
+     fn calibration_file() {
+         let text = "# comment\naxis 0 35 433 840\naxis 1 17 461 798\naxis 3 900 1 2\ngate 0 1 1 1.1 1 1.1\ngate 0 1 1\nbogus\n";
+-- 
+2.56.0
+
