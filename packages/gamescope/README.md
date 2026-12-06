@@ -97,6 +97,12 @@ Cost of composition with fullscreen `glxgears` (median draw time gamescope repor
 0.46-0.52 ms at 60 fps, one layer composited 8.27-8.55 ms at 60 fps, two layers composited 16.77-18.94 ms at 20 to 30
 fps. gamescope used about 10% of one CPU core at 60 fps, so GPU time is the limit.
 
+The same composite shader timed alone on PanVK (640x480 image, GPU at 600 MHz, `vkcompbench`): with colour management on
+one layer costs 8.3-8.7 ms, which matches the figures above. With it off, as `duodeck-steam` sets it, one layer costs
+3.3-3.9 ms and two layers 6.8 ms. A cheaper single-layer path for the colour-managed case (SteamOSXX patch 0008, 8.4 to
+5.6 ms) makes no difference with it off (3.35 ms either way), so it is not carried. Dropping the colour transform matrix,
+the bounds check and the output encode as well would save under 0.8 ms per layer.
+
 ## Touch
 
 Checked by writing events into the two touch devices; no finger touched a screen.
