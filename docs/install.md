@@ -9,7 +9,7 @@ you start.
 ## What you need
 
 - An Anbernic RG DS, charged.
-- A microSD card of 16 GB or more. Everything on it is erased. DuoDeck keeps up to 8 GB for the system and gives the
+- A microSD card of 32 GB or more. Everything on it is erased. DuoDeck keeps up to 12 GB for the system and gives the
   rest to Steam, games and saves; 64 GB or more is a good size.
 - A computer with a microSD card reader (macOS, Windows or Linux).
 - A Wi-Fi network with a password, or an open one. Networks that need a sign-in page (hotels, trains) or a user name
