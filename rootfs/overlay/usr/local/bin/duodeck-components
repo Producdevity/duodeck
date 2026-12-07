@@ -17,8 +17,8 @@
   duodeck-components launch-linux --tool DIR -- VERB ARGS... run by DuoDeck's Linux tools: profile, then Steam's runtime chain
 
 Everything lives in ~/.local/share/duodeck/components of the steam user; system files are never changed. A game picks
-components by running one of DuoDeck's compatibility tools, or through its profile (docs/profiles.md); Valve's own
-Proton always runs unchanged. docs/components.md.
+components by running one of DuoDeck's compatibility tools, or through its profile (docs/profiles.md); a Proton
+folder is never changed. docs/components.md.
 """
 import errno
 import fcntl
@@ -217,7 +217,7 @@ def kind_spec(kind):
     if kind == "proton":
         spec = dict(cat.get("proton", {}))
         spec.setdefault("name", "Proton")
-        spec.setdefault("stock", {"name": "Valve's Proton"})
+        spec.setdefault("stock", {"name": "The tool's own Proton"})
         spec["format"] = "proton"
         return spec
     kinds = cat["kinds"]
@@ -1298,8 +1298,8 @@ def apply_profile(appid, route, argv, log, hook):
 
 
 def proton_profile_hook(real, argv):
-    """Valve's Proton, started through user_settings.py: the profile's environment and arguments, and its components
-    from a copy of Proton's folder. Returns (Proton to run, arguments) or None when the launch stays as it is."""
+    """DuoDeck's or Valve's Proton, started through user_settings.py: the profile's environment and arguments, and its
+    components from a copy of Proton's folder. Returns (Proton to run, arguments) or None when the launch stays as it is."""
     log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": launch_appid(), "tool": None, "verb": argv[0] if argv else None}
     appid = launch_appid()
     new, plan = apply_profile(appid, "proton", list(argv), log, "user_settings")
@@ -1426,7 +1426,7 @@ def launch_linux(tool_dir, args):
 
 
 def launch(tool_dir, args):
-    """Runs inside Steam's container runtime. Any failure here falls back to Valve's Proton unchanged."""
+    """Runs inside Steam's container runtime. Any failure here falls back to the tool's Proton unchanged."""
     appid = launch_appid()
     info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
     proton = info["proton"] = host_path(info.get("proton") or "")

@@ -21,7 +21,8 @@ query through every tool it did not install, at each start. DuoDeck's tools answ
 which under FEX took over a minute per tool and slowed Steam's start; Valve's Proton reports no shader cache for this
 GPU either.
 
-Back to Valve's Proton: pick Proton 11.0 (ARM64) again, or reset one kind with `duodeck-components set <appid> <kind> default`.
+Back to a Proton build as shipped: pick Proton 11.0-3 (DuoDeck) or Proton 11.0 (ARM64), or reset one kind with
+`duodeck-components set <appid> <kind> default`.
 
 The launch option `duodeck-sarek %command%` ([Running games](games.md#direct3d-10-and-11-games-dxvk-sarek)) keeps working
 with DuoDeck's and Valve's Proton. With a `duodeck-components` tool it steps aside and the components decide.
@@ -88,9 +89,9 @@ Not offered:
 **Direct3D 8-11 (`dxvk`).** A set of DLLs (`d3d8`, `d3d9`, `d3d10core`, `d3d11`, `dxgi`) that replaces Proton's
 DXVK for the game. 64-bit games get the ARM64EC DLLs when the release has them (they run natively), else the x86-64
 DLLs (run under FEX, about 12 % slower in our test); 32-bit games get the x86 DLLs. Choosing a Direct3D layer turns
-WineD3D off for that game. Without a choice a game gets its Proton's own: DuoDeck's Proton splits Direct3D 8 and 9 (WineD3D on Panfrost's OpenGL) from
-10 and 11 (Sarek); the base builds of the tools above run all on WineD3D, where Direct3D 10 and 11 games fail. DXVK-Sarek
-1.14.1 for ARM64EC ships with DuoDeck and cannot be removed.
+WineD3D off for that game. Without a choice a game gets its Proton's own: DuoDeck's Proton splits Direct3D 8 and 9
+(WineD3D on Panfrost's OpenGL) from 10 and 11 (Sarek); Valve's and GE's run all on WineD3D, where Direct3D 10 and 11
+games fail. DXVK-Sarek 1.14.1 for ARM64EC ships with DuoDeck and cannot be removed.
 For 32-bit games `DXVK_LOG_LEVEL` is always `none`, even when the launch options set it: TIS-100 with Sarek's 32-bit
 DLLs exited before its first frame with `DXVK_LOG_LEVEL=info` and ran with `none`. `launches/<appid>.json` lists the
 value that was replaced under `overridden`.
@@ -105,7 +106,6 @@ pointed at the component's files.
 **Proton (`proton`).** GE-Proton's ARM64 builds, as a base for DuoDeck's tools. Valve's Proton stays Steam's to
 install and update; DuoDeck's own is a package. An installed build gets DuoDeck's `user_settings.py` (profiles and the
 install-script skip, [games.md](games.md)).
-
 
 ## Where builds come from
 
@@ -127,13 +127,13 @@ install-script skip, [games.md](games.md)).
   renamed into place only when complete. A failed install leaves nothing behind.
 - Free space is checked before the download and again before unpacking, keeping 512 MB free.
 - Proton's folder is never written. A game's start builds a copy of it out of symbolic links with the chosen files
-  in place (`farms/`), and Proton runs from there. When any step of that fails, the game starts with Valve's Proton
+  in place (`farms/`), and Proton runs from there. When any step of that fails, the game starts with the tool's Proton
   unchanged and the reason is in `launches/<appid>.json`.
 - Steam's own interface never loads a component: only games started through a DuoDeck tool do. A broken GPU driver
   build can break those games, not Steam.
 - A component chosen for a game cannot be removed without `--force`, which puts those games back to the default.
   Removing a Direct3D layer or Proton that has its own tool leaves the tool in place for games that use it; they
-  then start with the default components or Valve's Proton.
+  then start with the default components or the default Proton.
 
 ## For the bottom screen
 

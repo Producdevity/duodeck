@@ -85,10 +85,8 @@ libraries() {
   { echo "$root"; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null; } |
     sort -u
 }
-# Proton imports user_settings.py from its own folder. DuoDeck's skips Steam's install-script run before a game when
-# that has nothing left to do (see the file). Copied, because Steam's container runtime does not see /usr. Steam's
-# Proton builds and those duodeck-components installed (GE-Proton) get it; DuoDeck's own Proton links to it. A
-# user_settings.py of the user's own is left alone.
+# Proton imports user_settings.py from its own folder. Copied, because Steam's container runtime does not see /usr;
+# DuoDeck's own Proton links to it. A user_settings.py of the user's own is left alone.
 proton_settings() {
   local src=/usr/lib/duodeck/proton/user_settings.py lib dir dst
   local layer='"compatmanager_layer_name"[[:space:]]*"proton"'
@@ -166,11 +164,9 @@ fex_tool_binary() {
       chmod 755 "$bin.duodeck" && mv -f "$bin.duodeck" "$bin"
     done
 }
-# Before each start of a Windows game with install scripts, Steam sets up a container of its runtime for the evaluator,
-# which user_settings.py then skips: 6-13 s of the start here. These lines in the runtime's entry point run the same
-# check before the container. Steam rewrites the script when it updates the runtime; this puts them back.
-# They also answer Steam's Direct3D driver query for DuoDeck's tools, which their launcher fails anyway (see
-# duodeck-components): Steam asks again at every start, 12 containers over about 65 s from the start-up movie on.
+# Steam sets up a runtime container for the install-script evaluator before user_settings.py can skip it, and one per
+# Direct3D driver query for DuoDeck's tools at every Steam start. These lines in the runtime's entry point answer both
+# before the container. Steam rewrites the script when it updates the runtime; this puts them back.
 runtime_installscript_skip() {
   local lib dir layer='"compatmanager_layer_name"[[:space:]]*"container-runtime"'
   libraries | while IFS= read -r lib; do
@@ -218,9 +214,8 @@ if [ "$BOTTOM_SCREEN" = 1 ] && [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -x /usr/bin/
 fi
 # duodeck-steam-restart leaves this file and asks Steam to quit
 restart=/run/user/$(id -u)/duodeck-steam-restart
-# Steam leaves two 25 MB segments behind in /dev/shm each time it quits. /dev/shm is half the RAM, and once it is full
-# Steam dies with SIGBUS on its next segment, so about 20 Steam restarts in one session ended it. duodeck-session-prep
-# empties /dev/shm before a session; between Steam starts, segments that no process has open or mapped go.
+# Steam leaves two 25 MB segments in /dev/shm at each quit and dies with SIGBUS once /dev/shm (half the RAM) is full.
+# Between Steam starts, segments that no process has open or mapped go; duodeck-session-prep empties it per session.
 shm_clean() {
   local f open
   open=$({
@@ -231,15 +226,14 @@ shm_clean() {
     [ -f "$f" ] && ! grep -qxF "$f" <<<"$open" && rm -f "$f"
   done
 }
-# Steam writes a minidump of about 1 MB to /tmp/dumps at most quits and asserts and never removes them. /tmp is in
-# RAM, and after 33 hours of testing they held 511 MB. The newest few stay for bug reports.
+# Steam writes a 1 MB minidump to /tmp/dumps (in RAM) at most quits and asserts and never removes them. The newest few
+# stay for bug reports.
 dumps_trim() {
   find /tmp/dumps -maxdepth 1 -user "$(id -u)" -name '*.dmp' -printf '%T@ %p\n' 2>/dev/null |
     sort -rn | tail -n +9 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
 }
-# A crashed Steam leaves its web helper running for about 10 s. A Steam started meanwhile fails to start its own web
-# helper until the old one is gone, and in about half of such starts its home screen then ignored the controller.
-# A session restart, which stops every process first, never showed it.
+# A crashed Steam leaves its web helper running for about 10 s; a Steam started meanwhile can come up with a home
+# screen that ignores the controller.
 webhelper_stop() {
   local pat="^$root/steamrtarm64/steamwebhelper"
   pgrep -u "$(id -u)" -f "$pat" >/dev/null || return 0
@@ -280,12 +274,9 @@ while :; do
   verify=()
   echo "== $(date -u +%FT%TZ) steam exited rc=$rc" >>"$log"
   [ "$rc" = 42 ] || [ -e "$restart" ] && continue
-  # Steam segfaulted in about 2 % of starts in SDL's joystick scan, while hid-steam changed /dev/input under it (no
-  # longer loaded, see /etc/modprobe.d/duodeck-hid-steam.conf). For any other crash, restarting Steam here instead of
-  # the whole session skips gamescope's restart, and -noverifyfiles skips the checksum pass over all of Steam's
-  # executables (26 s) that follows a crash; the start before it checked their sizes. A third crash within ten
-  # minutes ends the session, and the next start then checks everything. SIGTERM is not a crash: duodeck-session-stop
-  # sends it.
+  # After a crash, restart Steam here rather than the whole session (no gamescope restart), with -noverifyfiles to skip
+  # the 26 s checksum pass a crash triggers. A third crash within ten minutes ends the session. SIGTERM is
+  # duodeck-session-stop, not a crash.
   case $rc in
     132 | 134 | 135 | 136 | 139) # SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV
       now=$(date +%s)

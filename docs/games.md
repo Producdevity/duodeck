@@ -19,33 +19,27 @@ record of that. DuoDeck skips the run when the prefix's registry shows every ste
 `/usr/lib/duodeck/proton/user_settings.py` into each Steam- and `duodeck-components`-installed Proton folder (DuoDeck's
 own links to it) and Proton loads it at start-up. A `user_settings.py` of your own is left alone. A new or changed step,
 or a kind of step the check does not know, still runs the evaluator. `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in
-`session.conf` turns the skip off. Balatro, `RunGame` to first frame: 49.5, 60.0 and 53.3 s without the skip, 40.6, 36.8
-and 35.3 s with it.
+`session.conf` turns the skip off. Balatro reaches its first frame about 17 s sooner with the skip (54 s to 38 s).
 
 Proton only loads that file inside a container of Steam's runtime that pressure-vessel first sets up for the
 evaluator, so a skipped run still took about 13 s. `duodeck-steam` also adds a few lines to the runtime's
-`_v2-entry-point` (put back when Steam updates the runtime) that run the same check before the container: about 1 s. Balatro, Play to first frame,
-3 alternating starts per arm: 40.3 s without the lines and 34.5 s with them after dropping the file caches (spread
-0.5 s and 2.4 s), 36.1 s and 28.6 s with warm caches (spread 2.4 s and 0.9 s).
+`_v2-entry-point`, again after Steam updates the runtime, that run the same check before the container: about 1 s.
+Balatro's Play to first frame drops by 6-7 s with them (40.3 to 34.5 s with cold file caches, 36.1 to 28.6 s warm).
 
 Stock Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again at every start, about 115 MB. The SD
 card needs 15-25 s to write that back while the game starts, and a game's own writes can wait seconds for an ext4
 journal commit queued behind it. DuoDeck's Proton leaves a copy in place when its size and modification time match the
-source. A 32-bit Direct3D 9 test that writes a Proton log, 4 alternating starts per arm: longest frame 1.3, 8.3, 1.5 and
-6.3 s with the copies, 68-128 ms without them; data written in the first minute fell from about 105 MB to 28-36 MB. What
-each start still rewrites is mostly FEX's code cache (5.4 MB) and the prefix's `system.reg` (3.9 MB).
+source. In a 32-bit Direct3D 9 test the longest frame fell from 1.3-8.3 s to 68-128 ms, and data written in the first
+minute from about 105 MB to 28-36 MB, mostly FEX's code cache and the prefix's `system.reg`.
 
 With the copies rewritten, 2 of 10 starts of the same test hung until killed: a thread had waited 6-7 s for the ext4
 journal while wineserver read its memory through ptrace, which gives up after 3 s and leaves the game's threads stopped.
 The kernel now has `CONFIG_CROSS_MEMORY_ATTACH`: 0 of 10 starts hung.
 
-Balatro, Play to first frame: 28.6 s with warm file caches, 34.5 s after dropping them and 35.9 s as the first start
-after a reboot (3 reboots, 35.7-36.3 s). Of the warm start, about 3 s are Steam's launch tasks with the skipped
-evaluator, 6-10 s pressure-vessel's container, 8-12 s Proton, Wine's services and the prefix, and 7-8 s the game's
-process to its first frame. After a reboot the start also frees about 950 MB of memory, 90-370 MB of it by compressing
-Steam's into zram. Reading the files of the last start back into memory once the home screen was idle did not change
-the first start after a reboot (5 reboots, 35.0-36.6 s): the start still read about 210 MB from the SD card, against
-about 230 MB without it.
+Balatro, Play to first frame: 28.6 s with warm file caches, 34.5 s with cold ones and about 36 s as the first start
+after a reboot. Of the warm start, about 3 s are Steam's launch tasks, 6-10 s pressure-vessel's container, 8-12 s
+Proton, Wine's services and the prefix, and 7-8 s the game to its first frame. Reading the last start's files back into
+memory after a reboot did not shorten the first start.
 
 - **Xalia** lets a gamepad drive the windows of Windows launchers (Hotline Miami's, for example), so it stays on. A game
   without a launcher window starts about 3 s sooner with `PROTON_USE_XALIA=0 %command%` (8 pairs, faster in 7).
@@ -68,9 +62,8 @@ Wine's own, so Wine's `d3d10.dll` calls Sarek's `d3d10core`.
 
 Wine's wait for `explorer.exe` (`NtUserWaitForInputIdle`) is 60 s instead of 10 s and wineserver gives a program's unix
 process 4 s instead of 0.5 s to exit before `SIGKILL` (Wine patches in the same package), because both failed with 32-bit
-programs while another job read large files from the card. Stock Proton needed 4.0-6.6 s for `explorer.exe` in 4 of 5
-starts and 30.7 s in the fifth, which then had no display driver. With 0.5 s Proton exited with 247 in 7 of 12 runs
-although the game had quit normally; with 4 s the exit code was 0 in 9 of 9.
+programs while another job read large files from the card: with the stock limits one start in five came up without a
+display driver, and 7 of 12 normal exits returned 247 (0 of 9 with 4 s).
 
 Sarek is shipped in `/usr/share/duodeck/dxvk-sarek`, built by `tools/build-d3dtests.sh`: ARM64EC with llvm-mingw, so
 64-bit games run it natively, and i386 and x86-64 with mingw-w64 gcc. It includes `d3d10core` and `d3d8` and carries two
@@ -150,8 +143,8 @@ upload, and does nothing on a kernel with the patch. A launch option that sets `
 
 ### Hotline Miami
 
-The Linux version reaches its main menu under FEX, but its controller does not work, so use Proton 11.0 (ARM64). At the
-main menu:
+The Linux version reaches its main menu under FEX, but its controller does not work, so use the Windows version with
+Proton. At the main menu:
 
 | | Proton 11.0 ARM64 | Linux version under FEX |
 |---|---|---|
@@ -172,14 +165,15 @@ between the launcher's options and A on **Start** starts the game.
 
 On Proton the main menu holds the screen's 60 Hz. In the first tutorial room the game runs at 24.4-26.9 fps with the
 engine's main thread using a whole core (93 %) and the GPU 25-27 % busy, so the engine is the limit. The game is OpenGL
-(PhyreEngine), so WineD3D settings do not apply. FEX's OpenGL pass-through, which every Linux game in a runtime container gets by default ([Half-Life](#half-life-goldsrc)), gained 1-3 fps in this game's menu as a launch option.
+(PhyreEngine), so WineD3D settings do not apply. FEX's OpenGL pass-through, which every Linux game in a runtime
+container gets by default ([Half-Life](#half-life-goldsrc)), gained 1-3 fps in the Linux version's menu.
 
 ## FEX's code cache
 
-Proton 11.0 (ARM64) runs a game's x86 code through FEX and keeps what FEX translates between starts: Proton turns FEX's
-disk cache on, and FEX stores it in `steamapps/shadercache/<appid>/fex-emu/DiskCache/`. One file per game, FEX version and
-FEX setting combination, at most 1 GiB each; folders from older FEX versions are removed when a game starts. Balatro's is
-102 MB after many runs.
+Proton for ARM64 (Valve's and DuoDeck's) runs a game's x86 code through FEX and keeps what FEX translates between
+starts: Proton turns FEX's disk cache on, and FEX stores it in `steamapps/shadercache/<appid>/fex-emu/DiskCache/`. One
+file per game, FEX version and FEX setting combination, at most 1 GiB each; folders from older FEX versions are removed
+when a game starts. Balatro's is 102 MB after many runs.
 
 A warm cache cuts FEX's translation time to Balatro's first frame from 3.4-4.6 s to 0.6-0.9 s. The time to the first
 frame does not change, because most of it passes before the game's process starts (Steam, the container, Wine), and the
@@ -203,7 +197,7 @@ from the second.
 commit; a Steam update of the tool brings Valve's binary back until the package follows. `DUODECK_FEX=valve` in
 `session.conf` keeps Valve's binary. For one game, `FEX_INDIRECTBRANCHCACHE=0 %command%` turns the first change off
 and `FEX_BLOCKENTRYHEADERSTORE=1 %command%` the second.
-Proton games are not affected (Proton 11.0 ARM64 has its own FEX).
+Proton games are not affected (Proton has its own FEX).
 
 ## Java games (Mindustry)
 
@@ -236,14 +230,13 @@ size (`-width 640 -height 480`) and, once, sets the interface scale (Settings > 
 scale set back to 100 % afterwards stays.
 
 Start time. The first start records which classes the game loads. Java writes the record when the game quits from its own
-Quit button (about 23 s that once); Steam's Exit Game ends Java before it writes, so the next start records again. From
+Quit button; Steam's Exit Game ends Java before it writes, so the next start records again. From
 the record Java builds an AOT cache in `~/.cache/duodeck-java` (67 MB, about 45 s at low priority, outside Steam). A new
 record is made when the game or Java changes; `DUODECK_JAVA_AOT=0 duodeck-java %command%` turns this off. The game's
 "Total time to load" was 62.0-62.8 s without the cache and 34.5-38.6 s with it, about 40 % less.
 
-From Play to the first frame of the menu with the AOT cache: 9.1-9.3 s with warm file caches (4 starts), 12.5-15.6 s
-after dropping them (3 starts, about 140 MB read from the SD card) and 18.4-25.1 s as the first start after a reboot (5
-reboots, the slowest when started about 2 minutes after the boot).
+From Play to the menu's first frame with the AOT cache: about 9 s with warm file caches, 12.5-15.6 s with cold ones and
+18-25 s as the first start after a reboot.
 
 Through Steam, Mindustry runs the main menu at 58.0-60.0 fps and Ground Zero at 55.2-59.3 fps (slowest 5 % 20-23 ms, GPU
 43-45 % busy, CPU 53-63 %); the game's main thread uses 77-83 % of a core. The gamepad works through Steam's template for
@@ -339,15 +332,12 @@ through DuoDeck's x86 handler. At each Steam start `duodeck-steam` therefore giv
 - `mesa_glthread=true` starts Mesa's GL worker thread.
 - `FEX_ENV` preloads the input event conversion for 32-bit programs (see the handler above).
 
-A launch option still wins over these defaults. Memory ordering off is the one setting that stays a launch option, because
-it is a correctness trade:
+A launch option still wins over these defaults. Memory ordering off is the one setting that stays a launch option,
+because it is a correctness trade: it costs about 45 % of the frame rate here, and nine runs without it showed no fault.
 
 ```
 FEX_TSOENABLED=0 %command%
 ```
-
-- `FEX_TSOENABLED=0`: FEX's x86 memory ordering costs about 45 % of the frame rate here; nine runs without it ended with
-  no crash or visible fault.
 
 With the defaults alone (memory ordering on, no launch option, no profile) the tram ride runs at 52.8-59.4 fps, against
 14.2-32.6 fps with Steam's tool as shipped. Without the defaults the game draws through its own 32-bit x86 Mesa under
@@ -415,28 +405,14 @@ settings, 62-81 % with no options, which is why the FEX settings add about 12 % 
 open there, against 55-60 % at the lower settings. At the lower settings the pass-through (+10-16 %) and the worker
 thread (+14 % cell closed, +20-25 % portal view) are the measured gains.
 
-In the portal view at the lower settings the main thread and the material thread each need 55-64 ms of CPU per frame,
-almost all of it translated x86 code, and both run or wait for a core 85-90 % of the time. The cores mostly wait on
-memory: 0.12-0.22 instructions per cycle and 16-28 L2 cache refills per 1000 instructions. The translated code is
-spread over hundreds of functions, so no single fix in FEX's output stands out. Runs of one setting differ by up to 8 %.
-FEX changes tried, open view / portal view:
-
-- A fixed-size L1 lookup cache (`FEX_DYNAMICL1CACHE=0`), three alternating pairs: 39.8 / 12.5 fps against 41.3 / 12.8.
-- Huge pages for FEX's lookup table (a patched build), six pairs: 12.5 against 12.2 in the portal view; on Half-Life's
-  tram ride 39.8 against 38.7 (39.7 without the first, cold run). Data TLB walks stayed at 1-2 per 1000 instructions.
-- FEX's L2 lookup cache on: 38.0 / 11.5 in one run. Transparent huge pages for all memory: 39.6 / 13.1 in one run; the
-  game's memory stayed on small pages.
-- Steam's update of its FEX to FEX-2612 (2026-12-05): 12.6-12.9 in the portal view, as before.
-
-DuoDeck ships none of these.
+In the portal view at the lower settings the main and material threads each need 55-64 ms of translated x86 code per
+frame, spread over hundreds of functions, and the cores mostly wait on memory (0.12-0.22 instructions per cycle). A fixed
+L1 lookup cache, FEX's L2 lookup cache, huge pages and Steam's FEX-2612 gained nothing beyond run-to-run noise (up to
+8 %), so DuoDeck ships none of them; [DuoDeck's FEX build](#duodecks-fex-build) is what helped.
 
 In the game the first Start press after the map loads does nothing and the next opens the game menu; the D-pad and A work
 in it and in the main menu. Touch starts a new game. Save and Load work (a save is `half-life-NNN.sav`; the console prints
 `KeyValues::SaveToFile: couldn't open file "save/half-life-011.sav.kv"`, which does not stop the load). Audio plays.
-
-As a profile. `profiles/400.json` ships the route (`duodeck-linux-scout`) and the FEX settings only. In the opening cell
-the profile gives 16.4 / 6.2 / 6.2 fps (cell closed, portals open twice) against 14.6 / 4.8 / 4.7 without it (Steam
-Linux Runtime), so about 12 % more cell closed and 30 % more where portals are open.
 
 ### Lower settings (opt-in)
 
