@@ -9,21 +9,8 @@ root=$(cd "$here/../.." && pwd)
 c=$root/cache/armhf
 mkdir -p "$c/downloads" "$c/mesa" "$c/sysroot" "$root/out/packages"
 
-url=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
-key=68B3537F39A313B3E574D06777193F152BDBE6A6
-for f in alarm.tar.gz alarm.tar.gz.sig; do
-  [ -f "$root/cache/$f" ] || {
-    curl -fL -o "$root/cache/$f.part" "$url${f#alarm.tar.gz}"
-    mv "$root/cache/$f.part" "$root/cache/$f"
-  }
-done
-if ! docker image inspect duodeck-alarm-base >/dev/null 2>&1; then
-  docker run --rm -v "$root/cache:/cache:ro" debian:trixie sh -ec "
-    apt-get update -qq && apt-get install -qq -y gnupg curl ca-certificates >/dev/null
-    curl -fsS 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$key' | gpg -q --import
-    gpg --status-fd 1 --verify /cache/alarm.tar.gz.sig /cache/alarm.tar.gz | grep -q 'VALIDSIG $key'"
-  docker import --platform linux/arm64 "$root/cache/alarm.tar.gz" duodeck-alarm-base >/dev/null
-fi
+. "$root/tools/alarm-base.sh"
+ensure_alarm_base "$root"
 
 if [ ! -d "$c/mesa/mesa" ]; then
   docker image inspect duodeck-armhf-cross >/dev/null 2>&1 \
@@ -33,7 +20,8 @@ if [ ! -d "$c/mesa/mesa" ]; then
     -v "$c/downloads:/cache" -v duodeck-armhf-work:/work -v "$c/mesa:/out" duodeck-armhf-cross bash /recipe/mesa.sh
 fi
 if [ ! -d "$c/sysroot/stage" ]; then
-  docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$c/sysroot:/out" duodeck-alarm-base bash /recipe/sysroot.sh
+  docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$root/tools/alarm-pacman.sh:/alarm-pacman.sh:ro" \
+    -v "$c/sysroot:/out" duodeck-alarm-base bash /recipe/sysroot.sh
 fi
 
 tree=$c/tree
@@ -45,10 +33,8 @@ mkdir -p "$tree/usr/share/duodeck"
 cp "$c/sysroot/armhf.packages.txt" "$tree/usr/share/duodeck/armhf.packages.txt"
 
 # Every library finds what it needs in the tree (the files are ARM ELF files, which readelf reads anywhere)
-docker run --rm --platform linux/arm64 -v "$tree:/t:ro" duodeck-alarm-base bash -ec '
-  sed -i -e "/^\[options\]/a DisableSandbox" -e "s/^CheckSpace/#CheckSpace/" /etc/pacman.conf
-  pacman-key --init >/dev/null 2>&1
-  pacman-key --populate archlinuxarm >/dev/null 2>&1
+docker run --rm --platform linux/arm64 -v "$tree:/t:ro" -v "$root/tools/alarm-pacman.sh:/alarm-pacman.sh:ro" duodeck-alarm-base bash -ec '
+  . /alarm-pacman.sh
   pacman -Syu --noconfirm --needed binutils >/dev/null
   cd /t/usr/lib32
   missing=$(find . -type f -name "*.so*" | while read -r f; do
@@ -58,10 +44,9 @@ docker run --rm --platform linux/arm64 -v "$tree:/t:ro" duodeck-alarm-base bash 
   done)
   [ -z "$missing" ] || { echo "$missing"; exit 1; }'
 
-docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$tree:/tree:ro" -v "$root/out/packages:/out" duodeck-alarm-base bash -ec '
-  sed -i -e "/^\[options\]/a DisableSandbox" -e "s/^CheckSpace/#CheckSpace/" /etc/pacman.conf
-  pacman-key --init >/dev/null 2>&1
-  pacman-key --populate archlinuxarm >/dev/null 2>&1
+docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$tree:/tree:ro" -v "$root/out/packages:/out" \
+  -v "$root/tools/alarm-pacman.sh:/alarm-pacman.sh:ro" duodeck-alarm-base bash -ec '
+  . /alarm-pacman.sh
   pacman -Rdd --noconfirm linux-aarch64 >/dev/null
   pacman -Syu --noconfirm --needed base-devel
   useradd -m builder

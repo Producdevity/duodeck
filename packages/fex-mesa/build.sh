@@ -20,9 +20,9 @@ mkdir -p "$root/out/fex-rootfs" "$root/cache/fex-pacman"
 
 docker run --rm --platform linux/arm64 -v "$here:/recipe:ro" -v "$root/packages/mesa:/mesa:ro" \
   -v "$root/fex-rootfs:/fexsrc:ro" -v "$root/cache/fex-pacman:/cache" -v "$root/out/fex-rootfs:/out" \
+  -v "$root/tools/alarm-pacman.sh:/alarm-pacman.sh:ro" \
   -e SNAPSHOT="$ARCH_SNAPSHOT" "$base" bash -euo pipefail -c '
-  sed -i -e "/^\[options\]/a DisableSandbox" -e "s/^CheckSpace/#CheckSpace/" /etc/pacman.conf
-  pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinuxarm >/dev/null 2>&1
+  . /alarm-pacman.sh
   pacman -Rdd --noconfirm linux-aarch64 >/dev/null
   pacman -Syu --noconfirm --needed base-devel archlinux-keyring clang lld llvm libclc spirv-llvm-translator \
     spirv-tools glslang meson python-mako python-packaging python-ply python-pycparser python-yaml cbindgen \

@@ -1,6 +1,19 @@
 # Arch Linux ARM armv7h packages whose libraries make up the 32-bit userland, one per line. sysroot.sh unpacks them
 # without dependency resolution, then adds whatever else their ELF files need (sonames only; optional dependencies
 # stay out).
+# A line "!<glob>" removes files of usr/lib before that step: libraries nothing here needs, whose own dependencies
+# (glib, libxml2 and ICU) would otherwise come with them.
+!libxkbregistry*
+!libpulse-mainloop-glib*
+!libpulsedsp*
+!pulseaudio/libpulsedsp*
+!libdrm_*
+!libharfbuzz-gobject*
+!libharfbuzz-icu*
+!libharfbuzz-subset*
+!mpg123
+!libout123*
+!libsyn123*
 glibc
 gcc-libs
 libgcc

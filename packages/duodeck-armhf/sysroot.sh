@@ -3,11 +3,10 @@
 # their ELF files need) into /w/root, drops everything but the shared libraries and what they load, and moves
 # usr/lib to usr/lib32, where PortMaster and the CFWs it supports look for 32-bit libraries.
 #   /recipe  packages/duodeck-armhf (read-only)
+#   /alarm-pacman.sh  tools/alarm-pacman.sh
 #   /out     result: /out/stage (the package's file tree) and /out/armhf.packages.txt
 set -euo pipefail
-sed -i -e '/^\[options\]/a DisableSandbox' -e 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf
-pacman-key --init >/dev/null 2>&1
-pacman-key --populate archlinuxarm >/dev/null 2>&1
+. /alarm-pacman.sh
 pacman -Syu --noconfirm --needed binutils patchelf python >/dev/null
 
 root=/w/root
@@ -17,13 +16,12 @@ P=(pacman --config /recipe/armhf.conf --root $root --dbpath $root/var/lib/pacman
    --cachedir /w/cache --noconfirm --noscriptlet)
 "${P[@]}" -Sy >/dev/null
 "${P[@]}" -Fy >/dev/null
-"${P[@]}" -Sdd $(grep -v '^#' /recipe/roots.txt)
+roots=$(grep -v '^[#!]' /recipe/roots.txt)
+"${P[@]}" -Sdd $roots
 
-# Libraries nothing here needs, whose own dependencies (glib, libxml2 and ICU) would come with them
-prune() {
-  rm -rf $root/usr/lib/libxkbregistry* $root/usr/lib/libpulse-mainloop-glib* $root/usr/lib/libpulsedsp* \
-    $root/usr/lib/pulseaudio/libpulsedsp* $root/usr/lib/libdrm_* $root/usr/lib/libharfbuzz-{gobject,icu,subset}* \
-    $root/usr/lib/mpg123 $root/usr/lib/libout123* $root/usr/lib/libsyn123*
+prune() { # the "!<glob>" lines of roots.txt
+  local glob
+  for glob in $(sed -n 's/^!//p' /recipe/roots.txt); do rm -rf $root/usr/lib/$glob; done
 }
 needs() { # the sonames the unpacked ELF files need and the sysroot lacks, with one file that needs each
   cd $root/usr/lib
@@ -51,7 +49,7 @@ done
 # Keep the libraries of the wanted packages and what they need; the packages that came only to provide a soname
 # bring files nothing loads (glib2's gio, systemd's tools, ...)
 pacman --dbpath $root/var/lib/pacman -Ql >/w/ql.txt
-python3 -I /recipe/reach.py $root /w/ql.txt $(grep -v '^#' /recipe/roots.txt)
+python3 -I /recipe/reach.py $root /w/ql.txt $roots
 # Static archives, startup objects and the systemd NSS modules are not loaded by anything
 find $root/usr/lib -type f \( -name '*.a' -o -name '*.o' \) -delete
 rm -f $root/usr/lib/libnss_{systemd,mymachines,myhostname,resolve}.so*

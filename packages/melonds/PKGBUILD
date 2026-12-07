@@ -9,6 +9,8 @@ license=(GPL-3.0-or-later)
 depends=(qt6-base qt6-multimedia qt6-svg sdl2-compat libarchive enet zstd faad2 libpcap wayland libglvnd hicolor-icon-theme)
 makedepends=(cmake ninja extra-cmake-modules)
 options=(!lto !debug)
+# DUODECK_SYMBOLS=1 builds melonds-symbols, which keeps the symbols for profiling
+[ -z "${DUODECK_SYMBOLS:-}" ] || { pkgname=melonds-symbols; options+=(!strip); }
 source=("melonDS-$pkgver.tar.gz::https://github.com/melonDS-emu/melonDS/archive/refs/tags/$pkgver.tar.gz"
         0001-gl-upload-only-changed-texture-vram.patch
         0002-drop-debug-logs-and-repeats.patch
