@@ -1,9 +1,8 @@
 # DXVK on PanVK (Mali-G52)
 
-What DXVK needs compared with what PanVK offers on the RG DS (Mali-G52 r1, Bifrost v7).
-
-Source: the device's `vulkaninfo` output (Mesa 26.3.1, Vulkan 1.3.363, kernel 7.2.11-duodeck, with
-`PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`), the sources, and the test programs below.
+What DXVK needs compared with what PanVK offers on the RG DS (Mali-G52 r1, Bifrost v7). Source: the device's
+`vulkaninfo` (Mesa 26.3.1, Vulkan 1.3.363, kernel 7.2.11-duodeck, `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1`), the sources and
+the test programs below.
 
 | Build | On this GPU |
 | --- | --- |
@@ -11,35 +10,33 @@ Source: the device's `vulkaninfo` output (Mesa 26.3.1, Vulkan 1.3.363, kernel 7.
 | DXVK-Sarek 1.10.9 | D3D9 and D3D11 cannot create a device: `geometryShader` is mandatory |
 | DXVK-Sarek 1.14.1 | Creates a device: its D3D9 and D3D11 frontends demand no optional feature. Missing features can show up as rendering errors |
 
+By default DuoDeck runs D3D8 and D3D9 on WineD3D and D3D10 and D3D11 on Sarek, chosen by the Direct3D version a game
+loads ([how it works](games.md#per-direct3d-version-duodeck_d3d11)).
+
 ## Measured on the RG DS
 
-`tools/build-d3dtests.sh` builds Sarek 1.14.1 and two small test programs (a D3D9 and a D3D11 version of the same
-scene). They ran under Proton 11.0 (ARM64), 30 s each, with runs of the two backends alternated:
+`tools/build-d3dtests.sh` builds Sarek 1.14.1 and two test programs (the same scene in D3D9 and D3D11). Under Proton 11.0
+(ARM64), 30 s each, backends alternated:
 
-| | WineD3D (Panfrost OpenGL) | Sarek 1.14.1, ARM64EC build |
+| | WineD3D (Panfrost OpenGL) | Sarek 1.14.1, ARM64EC |
 | --- | --- | --- |
 | D3D9 steady fps, 3 runs | 47.1, 47.1, 43.0 | 42.1, 42.1, 37.7 |
 | D3D11 steady fps, 3 runs | fails | 40.8, 40.5, 39.6 |
 | GPU faults, crashes, hangs | none | none |
-| Picture compared with WineD3D | reference | 0.8 % of pixels differ by more than 2 of 255, none by more than 16 |
+| Picture against WineD3D | reference | 0.8 % of pixels differ by more than 2 of 255, none by more than 16 |
 
-- Sarek creates a device on PanVK. It logs custom border colours, transform feedback, depth bounds and
-  non-seamless cube maps as degraded.
-- WineD3D offers D3D11 only at feature level 9_3 here, and `CreateVertexShader` then fails with `E_INVALIDARG`.
-  Its OpenGL renderer needs GLSL 1.50 for shader model 4, and Panfrost offers 1.40
-  ([compatibility-parity.md](compatibility-parity.md)). Games see the same (BALLxPIT, DREDGE), so D3D10 and D3D11
-  games need Sarek.
-- In D3D9 WineD3D is about 5 fps ahead, which is about as large as the drift between runs. Sarek's x86-64 build was
-  slower than its ARM64EC build (36.8 against 42 fps in D3D9).
-- The scene uses no geometry shaders or stream output, and 30 s cannot show shader-compile stutter in a game.
-
-By default DuoDeck runs D3D8 and D3D9 on WineD3D and D3D10 and D3D11 on Sarek, chosen by the Direct3D version a game
-loads ([how it works](games.md#per-direct3d-version-duodeck_d3d11)).
+- Sarek logs custom border colours, transform feedback, depth bounds and non-seamless cube maps as degraded.
+- WineD3D offers D3D11 only at feature level 9_3 here, and `CreateVertexShader` fails with `E_INVALIDARG` (its OpenGL
+  renderer needs GLSL 1.50 for shader model 4; Panfrost offers 1.40; see [compatibility-parity.md](compatibility-parity.md)).
+  Games see the same (BALLxPIT, DREDGE), so D3D10 and D3D11 games need Sarek.
+- In D3D9 WineD3D is about 5 fps ahead, about the drift between runs. Sarek's x86-64 build was slower than ARM64EC (36.8
+  against 42 fps in D3D9).
+- The scene uses no geometry shaders or stream output, and 30 s cannot show shader-compile stutter.
 
 ## Features PanVK lacks here
 
-"Gate" is the condition in Mesa 26.3.1 `panvk_vX_physical_device.c`. "Never" means 26.3.1 turns it off on every
-Mali generation, so a newer Mali with PanVK would be blocked too.
+"Gate" is the condition in Mesa 26.3.1 `panvk_vX_physical_device.c`; "never" means 26.3.1 turns it off on every Mali
+generation.
 
 | Feature | DXVK 2.7.1 / 3.1.1 | Sarek 1.10.9 | Sarek 1.14.1 | Gate |
 | --- | --- | --- | --- | --- |
@@ -54,49 +51,24 @@ Mali generation, so a newer Mali with PanVK would be blocked too.
 | `transformFeedback` | optional | D3D11 level 10_0 and up | optional | extension not offered |
 | `tessellationShader` | optional | D3D11 level 11_0 and up | optional | never |
 
-Sarek 1.10.9 also asks for `variableMultisampleRate` and `vertexPipelineStoresAndAtomics` at D3D11 level 11_1.
-Both are missing.
-
-## Needed and present
-
-Vulkan 1.3, BC texture compression, `VK_EXT_depth_clip_enable`, custom border colours (not without a format),
-timeline semaphores (they cannot be shared between processes), `VK_KHR_maintenance5`, pipeline libraries,
-`shaderInt64`, the Vulkan memory model and 256 bytes of push constants.
+Sarek 1.10.9 also asks for `variableMultisampleRate` and `vertexPipelineStoresAndAtomics` at D3D11 level 11_1; both are
+missing. Present: Vulkan 1.3, BC texture compression, `VK_EXT_depth_clip_enable`, custom border colours (not without a
+format), timeline semaphores (not shareable between processes), `VK_KHR_maintenance5`, pipeline libraries, `shaderInt64`,
+the memory model and 256 bytes of push constants.
 
 ## What Sarek 1.14.1 loses
 
-Sarek logs a "Degraded features" list at start. From its README, the expected effects here include:
+- No transform feedback: D3D11 stream output and D3D9 `ProcessVertices` fail (particles, grass, skinned meshes in some
+  games).
+- No geometry shaders: whatever a game draws through them is wrong or missing, and the compiler fails on the shader
+  (`Unhandled intrinsic load_per_vertex_input`).
+- Sarek's own copy, blit and resolve passes used a geometry shader to write every layer of a layered image in one draw
+  when `VK_EXT_shader_viewport_index_layer` is missing, which crashed `vkCreateGraphicsPipelines` (DREDGE).
+  `tools/d3dtest/sarek-patches/0001` builds those passes without it: a layered pass writes only its first layer. DREDGE
+  then reached its first screen and ran 10 minutes.
 
-- no transform feedback: D3D11 stream output and D3D9 `ProcessVertices` do not work (particles, grass, skinned
-  meshes in some games);
-- no geometry shaders: anything a game draws through them is wrong or missing.
-
-Sarek's own copy, blit and resolve passes also used a geometry shader, to write every layer of a layered image in
-one draw, whenever the device lacks `VK_EXT_shader_viewport_index_layer`. PanVK on this GPU has neither. Its
-compiler stopped at the shader (`Unhandled intrinsic load_per_vertex_input`) and `vkCreateGraphicsPipelines`
-crashed (DREDGE hit this).
-`tools/d3dtest/sarek-patches/0001` builds those passes without the geometry shader when the device has none: a
-single-layer pass is unchanged, a layered one writes only its first layer. With it DREDGE reached its first screen
-and ran for 10 minutes. A geometry shader in a game itself still reaches the same compiler failure.
-
-## Geometry shaders in upstream Mesa
-
-Checked against Mesa main (27.0.0-devel) on 2026-11-26.
-
-- Experimental support was merged on 2026-11-17 ([!44118](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44118)).
-  It emulates the stage in compute shaders, using code shared through `src/poly`, and stays off unless the
-  `panvk_enable_gs_xfb` driconf option is set (the merge request gives failing tests and a performance regression as the
-  reason).
-- The code that launches geometry shader draws exists only for newer Mali GPUs with a command stream front end (CSF).
-  Bifrost submits work through the older job manager, and its draw code has no geometry shader handling, so the option is
-  not expected to work on this GPU (not tried).
-- No Bifrost work was found in upstream. An old draft ([!38401](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/38401))
-  has no geometry code in its draw path, and the open merge requests for clip distance, cull distance and transform
-  feedback cover only architecture 10 and up.
-
-Stock DXVK would still miss 11 features without geometry shaders, so it stays out of reach. The practical choices for
-Direct3D 9 to 11 are DXVK-Sarek 1.14.1 or later, and WineD3D on Panfrost OpenGL. Sarek's README accepts Mali fixes that
-leave other devices alone. For what a Mali-specific PanVK build could add, see
-[compatibility-parity.md](compatibility-parity.md#jimvulkanmali-panvk).
-
-Direct3D 12 (VKD3D-Proton) was not checked.
+Stock DXVK would still miss 11 features without geometry shaders. The practical choices for Direct3D 9 to 11 are
+DXVK-Sarek 1.14.1 or later and WineD3D on Panfrost OpenGL; Sarek's README accepts Mali fixes that leave other devices
+alone. Upstream Mesa's geometry shader work does not cover Bifrost, and a Mali-specific PanVK build is evaluated in
+[compatibility-parity.md](compatibility-parity.md#jimvulkanmali-panvk). Direct3D 12 (VKD3D-Proton) was not checked here;
+see [components.md](components.md).

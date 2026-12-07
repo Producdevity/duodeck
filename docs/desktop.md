@@ -1,25 +1,13 @@
 # Desktop mode
 
-Steam's "Switch to Desktop" opens a [labwc](https://labwc.github.io) desktop on both screens, and "Return to Gaming"
-goes back to Steam. The desktop is for files, a terminal and other Linux programs; games stay in Steam.
+Steam's "Switch to Desktop" opens a [labwc](https://labwc.github.io) desktop on both screens, and "Return to Gaming" goes
+back to Steam. The desktop is for files, a terminal and other Linux programs; games stay in Steam.
 
-## Timings and footprint
+Measured on the RG DS (labwc 0.20.3, wlroots 0.20.2), with touch and keyboards driven through uinput:
 
-Measured on the RG DS (labwc 0.20.3, wlroots 0.20.2), with touch and keyboards driven through uinput devices and the pad
-through events written to its own input devices.
-
-- Switch to the desktop (`steamos-session-select desktop`, what Steam's menu runs as the steam user): Steam stops in 0.2 to
-  0.4 s, labwc is up after 6 to 10 s, the bars after 7 to 11 s, and the CPU is quiet (three seconds under 25 %) after 11 to
-  15 s.
-- Return to Gaming: the desktop stops in 0.2 s without a forced stop, and Steam reaches its home screen in 34 to 45 s (its
-  own start is 29 to 33 s of that). The Deck gamepad is back afterwards.
-- Boot into the desktop (`BOOT_SESSION=desktop`): a boot start of `steam-session` ends in the desktop after 5.8 s, with
-  `steam-session` inactive and no failed unit.
-- Select at power-on (checked with a uinput stand-in for the pad; a real press needs a reboot): Select held 1.3 s
-  starts the desktop for that boot, labwc is up 15 s later, and Return to Gaming brings Steam back in 15 s. Start held
-  or no key held boots Steam as usual.
-- Memory: MemAvailable 1.4 to 1.6 GB with Steam, 2.1 to 2.3 GB on the desktop. labwc uses 81 MB resident, waybar 63 MB and
-  squeekboard 47 MB.
+- Switch to desktop: Steam stops in 0.2-0.4 s, labwc is up after 6-10 s, bars after 7-11 s.
+- Return to Gaming: the desktop stops in 0.2 s and Steam reaches its home screen in 34-45 s (its own start is 29-33 s).
+- Memory: MemAvailable 1.4-1.6 GB with Steam, 2.1-2.3 GB on the desktop (labwc 81 MB, waybar 63 MB, squeekboard 47 MB).
 - Image size: 42 packages, 16.6 MiB to download, about 82 MiB installed.
 
 ## What is in it
@@ -27,83 +15,71 @@ through events written to its own input devices.
 | | |
 |---|---|
 | Compositor | labwc (wlroots), GPU rendering through Panfrost |
-| Bars | waybar on each screen: the top screen (`DSI-2`) has Apps, the windows on that screen, battery and clock; the bottom screen (`DSI-1`) has Apps, Files, Term, Keys, its windows and Gaming |
-| Programs | pcmanfm-qt (files), foot (terminal), fuzzel (application launcher), grim (screenshots) |
-| On-screen keyboard | squeekboard, shown by itself for a text field when no keyboard is plugged in (see below); the Keys button and the menu show and hide it by hand |
+| Bars | waybar on each screen. Top (`DSI-2`): Apps, windows on that screen, battery, clock. Bottom (`DSI-1`): Apps, Files, Term, Keys, its windows, Gaming |
+| Programs | pcmanfm-qt (files), foot (terminal), fuzzel (launcher), grim (screenshots) |
+| On-screen keyboard | squeekboard ([below](#on-screen-keyboard)); the Keys button and the menu show and hide it by hand |
 | Windows | open maximised on the top screen, whichever screen the tap came from |
 | Layout | one 640x960 area: the top screen above the bottom one |
 
-Files are in `/etc/xdg/labwc`, `/etc/xdg/waybar`, `/etc/xdg/foot` and `/etc/xdg/fuzzel`; the same file in the steam
-user's `~/.config` wins. A tap on an empty part of the desktop opens the menu (Applications, Files, Terminal,
-Keyboard, Return to Gaming, Reboot, Power off). fuzzel has no touch-friendly Escape: close it with the Apps button
-again.
+Config is in `/etc/xdg/labwc`, `/etc/xdg/waybar`, `/etc/xdg/foot` and `/etc/xdg/fuzzel`; the same file in the steam user's
+`~/.config` wins. A tap on an empty part of the desktop opens the menu (Applications, Files, Terminal, Keyboard, Return to
+Gaming, Reboot, Power off). fuzzel has no touch Escape: close it with the Apps button.
 
-The panels report a size of 81 mm for 640 pixels (200 dpi). Programs that scale by DPI draw twice as large:
-`fuzzel.ini` turns that off.
+The panels report 81 mm for 640 pixels (200 dpi), so programs that scale by DPI draw twice as large; `fuzzel.ini` turns
+that off, and the foot and waybar configurations are set for 200 dpi.
 
 ## Windows and screens
 
-The top screen (`DSI-2`) is the main one. A window rule in `rc.xml` puts every new window on it and maximises it, also
-when the tap that started the program was on the bottom screen. To move a window:
-
-- tap the icon at the left of its title bar and choose "To bottom screen" or "To top screen";
-- `Super+Down` moves the focused window to the bottom screen and `Super+Up` to the top one (`rc.xml`, the labwc action
-  `MoveToOutput`).
-
-The moved window keeps its maximised state on the new screen.
+A window rule in `rc.xml` puts every new window on the top screen and maximises it. To move one, tap the icon at the left
+of its title bar and choose "To bottom screen" or "To top screen", or press `Super+Down` / `Super+Up` (`MoveToOutput`).
+The window keeps its maximised state.
 
 ## On-screen keyboard
 
-squeekboard opens by itself when a text field gets focus (foot, the path bar of pcmanfm-qt and fuzzel all ask for it
-through text-input-v3) and hides when the focus leaves. It does this only when no external keyboard is connected.
-squeekboard counts the seat's keyboard, and the RG DS always has one (its buttons, InputPlumber's virtual keyboard), so
-`osk-policy` (`/usr/lib/duodeck/desktop/osk-policy`, started by labwc's autostart) tells it through the setting
-`org.gnome.desktop.a11y.applications screen-keyboard-enabled`: `true` shows the keyboard on focus, `false` leaves it to the
-hardware keyboard. Every 2 s it reads `/proc/bus/input/devices`; a device counts as an external keyboard when it is on
-the USB or Bluetooth bus, has the letter keys, and its name has no InputPlumber, DuoDeck or Steam in it. Plugging in or
-pairing a keyboard switches the behaviour within 2 s, without a restart. The Keys button runs `osk-toggle` and works
-either way.
+squeekboard opens by itself when a text field gets focus (foot, pcmanfm-qt's path bar and fuzzel ask through
+text-input-v3) and hides when focus leaves, but only when no external keyboard is connected. The RG DS always has a
+keyboard as far as squeekboard can tell (InputPlumber's virtual one), so `osk-policy`
+(`/usr/lib/duodeck/desktop/osk-policy`, started by labwc's autostart) sets
+`org.gnome.desktop.a11y.applications screen-keyboard-enabled`: `true` shows the keyboard on focus, `false` leaves it to
+the hardware keyboard. Every 2 s it reads `/proc/bus/input/devices`; a device is an external keyboard when it is on the
+USB or Bluetooth bus, has letter keys and its name has no InputPlumber, DuoDeck or Steam in it. The Keys button runs
+`osk-toggle` and works either way.
 
 ## Switching
 
-`steamos-session-select` (`/usr/lib/duodeck/steam-shims`) is what Steam calls for "Switch to Desktop" (with `plasma`) and
-the desktop calls for "Return to Gaming" (with `gamescope`). It starts one of two system units, and systemd stops the
-other because they conflict:
+`steamos-session-select` (`/usr/lib/duodeck/steam-shims`) is what Steam calls for "Switch to Desktop" (`plasma`) and the
+desktop for "Return to Gaming" (`gamescope`). It starts one of two conflicting system units:
 
-- `duodeck-desktop@labwc.service` starts the desktop. It runs `session-labwc` as the steam user in its own logind
-  session on tty1.
+- `duodeck-desktop@labwc.service` runs `session-labwc` as `steam` in its own logind session on tty1.
 - `steam-session.service` starts Steam.
 
-The steam user may start only these two units (`/etc/polkit-1/rules.d/50-duodeck-session.rules`). If the desktop
-fails or labwc ends by itself (a crash, or Exit in a menu), Steam starts again, so the screens are never left black.
+`steam` may start only these two units (`/etc/polkit-1/rules.d/50-duodeck-session.rules`). If the desktop fails or labwc
+ends by itself (crash, or Exit in a menu), Steam starts again, so the screens are never left black.
 
-The desktop is never enabled, so a reboot starts Steam, also when the last session was the desktop, as on SteamOS.
-To boot into the desktop set `BOOT_SESSION=desktop` in `/etc/duodeck/session.conf`; "Return to Gaming" then starts
-Steam until the next boot. `steam-session.service` checks this once per boot (`boot-session`, an `ExecCondition`).
+The desktop is never enabled, so a reboot starts Steam, as on SteamOS. For desktop at boot set `BOOT_SESSION=desktop` in
+`/etc/duodeck/session.conf`; "Return to Gaming" then starts Steam until the next boot (`steam-session.service` checks
+once per boot with `boot-session`, an `ExecCondition`).
 
 ### Select at power-on
 
-Holding Select while the device starts (the check is made about 10 s after the kernel starts) starts the desktop for that boot, whatever `BOOT_SESSION` says.
-It is the way out of a Steam that does not start, with no computer: the desktop has a terminal, a file manager and
-the settings. `boot-session` runs `boot-hotkey`, which reads the key state of the pad's own buttons (the
-`gpio-keys-control` input, an `EVIOCGKEY` read, so InputPlumber's grab does not hide it). It looks once when
-`steam-session.service` starts and, if Select is down, looks again for a second; a press that ends sooner, or any
-other button, changes nothing. `BOOT_HOTKEY=0` in `/etc/duodeck/session.conf` turns it off. The reading is adapted from
-Armada's boot hotkeys; `tests/boot-hotkey-test.py` runs its decisions on the build host.
+Holding Select while the device starts (checked about 10 s after the kernel starts) starts the desktop for that boot,
+whatever `BOOT_SESSION` says: the way out of a Steam that does not start, with no computer. `boot-hotkey` reads the pad's
+own buttons (`gpio-keys-control`, an `EVIOCGKEY` read, so InputPlumber's grab does not hide it) once when
+`steam-session.service` starts and, if Select is down, again for a second; a shorter press or any other button changes
+nothing. `BOOT_HOTKEY=0` turns it off. Adapted from Armada's boot hotkeys; `tests/boot-hotkey-test.py` runs its decisions
+on the build host.
 
 ## Touch
 
-Both Goodix panels report the same name, vendor and product, and labwc maps a touchscreen to a screen by name, so it
-cannot tell them apart. While the desktop runs, `duodeck-desktop-touch.service` (`touch-proxy`) grabs each panel listed
-in `/etc/duodeck/touch-panels` and repeats its events on a uinput device with the same axes, buttons and properties,
-named `DuoDeck Touch DSI-2` and `DuoDeck Touch DSI-1`. `rc.xml` maps those names to their screens. Gaming mode does not
-use it: gamescope reads the panels itself. Touches act as mouse clicks (`mouseEmulation`), so a window's title bar
-buttons and the menus work by touch.
+Both Goodix panels report the same name, vendor and product, and labwc maps a touchscreen by name. While the desktop runs,
+`duodeck-desktop-touch.service` (`touch-proxy`) grabs each panel listed in `/etc/duodeck/touch-panels` and repeats its
+events on a uinput device named `DuoDeck Touch DSI-2` or `DuoDeck Touch DSI-1`, which `rc.xml` maps to the screens.
+Gaming mode does not use it (gamescope reads the panels). Touches act as mouse clicks (`mouseEmulation`).
 
 ## Pad
 
-The desktop gives the controller to InputPlumber as a mouse and a keyboard (`/usr/lib/duodeck/desktop/controller`,
-profile `/usr/share/inputplumber/profiles/duodeck-desktop.yaml`) and the Deck gamepad comes back when the desktop ends.
+The desktop gives the controller to InputPlumber as a mouse and keyboard (`/usr/lib/duodeck/desktop/controller`, profile
+`/usr/share/inputplumber/profiles/duodeck-desktop.yaml`); the Deck gamepad returns when the desktop ends.
 
 | Pad | Does |
 |---|---|
@@ -115,31 +91,27 @@ profile `/usr/share/inputplumber/profiles/duodeck-desktop.yaml`) and the Deck ga
 | X, Y | Backspace, Tab |
 | Guide, Start | F12, which opens fuzzel |
 
-R1 and L1 send a horizontal scroll step with every vertical one (InputPlumber's wheel target); no program in the image
-scrolls sideways because of it.
+R1 and L1 also send a horizontal scroll step (InputPlumber's wheel target); no program in the image scrolls sideways
+because of it.
 
 ## The bottom screen
 
-The desktop owns both screens. The companion app (clock, battery, performance, Trackpads) runs inside gamescope, so it
-is not running; the bottom screen is a second desktop screen with its own bar.
+The desktop owns both screens. The companion app runs inside gamescope, so it is not running; the bottom screen is a second
+desktop screen with its own bar.
 
 ## Limits
 
-- Which physical panel is `DSI-2`: `/etc/duodeck/touch-panels` was derived from ROCKNIX's calibration rules and
-  checked with uinput replicas of the panels, not with a finger. If a tap lands on the other screen, swap the two
-  paths in that file and restart the desktop.
-- The pad was checked through the kernel's input devices (events written to the pad's evdev nodes reach InputPlumber's
-  grab), not with a thumb on the buttons. The pointer speed (600 pixels per second at full deflection) is a guess.
-- Reboot and Power off in the root menu run `systemctl reboot` and `systemctl poweroff` as the steam user; they were not
-  pressed on the device.
-- A keyboard attached over Bluetooth was not tried; the check is the same as for USB (bus `0005`), and USB was tested
-  with a uinput keyboard.
-- `fuzzel.ini` and the foot and waybar configurations are set for the panels' 200 dpi; other programs that scale by DPI
-  draw twice as large.
-- Booting into the desktop was checked by simulation (`BOOT_SESSION=desktop` with `steam-session` started by hand), not
-  with a reboot.
+- Which panel is `DSI-2`: `/etc/duodeck/touch-panels` came from ROCKNIX's calibration rules and was checked with uinput
+  replicas, not a finger. If a tap lands on the other screen, swap the two paths in that file and restart the desktop.
+- The pad was checked through the kernel's input devices, not with a thumb. The pointer speed (600 px/s at full
+  deflection) is a guess.
+- Reboot and Power off in the root menu (`systemctl` as `steam`) were not pressed on the device.
+- A Bluetooth keyboard was not tried (the check is the same as USB, bus `0005`; USB was tested with a uinput keyboard).
+- Select at power-on was checked with a uinput stand-in for the pad (held 1.3 s starts the desktop, labwc up 15 s later;
+  Return to Gaming brings Steam back in 15 s) and `BOOT_SESSION=desktop` by simulation (`steam-session` started by hand,
+  ends in the desktop after 5.8 s), not with a reboot.
 
 ## Not in the image
 
-Firefox: a start took 13 s cold and 9 s warm and used 430-470 MiB, and its scrolling had a 95th-percentile frame time
-over 110 ms (measured in labwc, KDE and sway alike), so it is left out. `pacman -S firefox` installs it.
+Firefox: a start took 13 s cold and 9 s warm, it used 430-470 MiB, and scrolling had a 95th-percentile frame time over
+110 ms (labwc, KDE and sway alike). `pacman -S firefox` installs it.

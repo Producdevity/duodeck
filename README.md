@@ -20,20 +20,21 @@ On a development RG DS:
 - Windows games run with Proton 11.0 (ARM64): Direct3D 8 and 9 on WineD3D, Direct3D 10 and 11 on DXVK-Sarek. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
 - x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
 - PortMaster ports and emulators show up in the Steam library.
-- Steam's performance overlay and brightness slider work. Sleep and closing the lid suspend the device (`s2idle`).
-- Steam's battery indicator shows the time to full while charging and the time left on the battery (`duodeck-vpower` feeds Steam's `/run/vpower`).
+- Steam's performance overlay and brightness slider work. Sleep and closing the lid suspend with `s2idle`, which is not
+  yet verified on the hardware.
+- Steam's battery indicator shows the time to full while charging and the time left on battery (`duodeck-vpower` feeds
+  Steam's `/run/vpower`).
 
-Steam itself is not in the image: the device downloads Valve's arm64 client on first start.
-[Running games](docs/games.md) lists what was tried and how it ran, and [the device notes](devices/anbernic-rg-ds/README.md#duodeck-image)
-say what was checked on the hardware. [Bottom screen](docs/bottom-screen.md) and [PortMaster](docs/portmaster.md)
-describe those parts.
+Steam itself is not in the image: the device downloads Valve's arm64 client on first start. See
+[Running games](docs/games.md) for what was tried, [the device notes](devices/anbernic-rg-ds/README.md#duodeck-image) for
+what was checked on the hardware, and [Bottom screen](docs/bottom-screen.md) and [PortMaster](docs/portmaster.md) for
+those parts.
 
 ## Install
 
-[Installing DuoDeck](docs/install.md) explains how to write the image to a microSD card and set up Wi-Fi and Steam on
-the handheld. No image is published yet: the first one comes on the
-[releases page](https://github.com/Producdevity/duodeck/releases) once a freshly written card has passed that guide
-from start to finish.
+[Installing DuoDeck](docs/install.md) explains how to write the image to a microSD card and set up Wi-Fi and Steam. No
+image is published yet: the first comes on the [releases page](https://github.com/Producdevity/duodeck/releases) once a
+freshly written card has passed that guide from start to finish.
 
 ## Build
 
