@@ -39,7 +39,6 @@ local function new_stick()
   return {at = {0, 0}, reach = reach}
 end
 
--- Records a point: the dot moves there and the edge sector it points at keeps the farthest radius reached.
 local function point(s, x, y)
   local r = math.sqrt(x * x + y * y)
   if r > 1 then x, y, r = x / r, y / r, 1 end
@@ -145,8 +144,7 @@ function M.hold(on, now)
 end
 
 -- Takes every waiting signal and reply; true when a stick moved. State: {left = stick, right = stick}, each with its
--- position `at` (-1..1, y positive down, inside the unit circle) and `reach`, the farthest radius reached in each of
--- SECTORS edge sectors.
+-- position `at` (-1..1, y positive down) and `reach`, the farthest radius in each of SECTORS edge sectors.
 function M.poll(now)
   if not bus then return false end
   local moved = false

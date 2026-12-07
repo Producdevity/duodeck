@@ -1,9 +1,8 @@
 #!/bin/sh
-# Reconnects Wi-Fi that NetworkManager gave up on. A link that drops during association makes NetworkManager ask for a
-# new password; with no secret agent the attempt fails with "no-secrets" and that profile stays blocked from
-# autoconnecting. A manual activation is allowed, so duodeck-wifi-retry.timer asks once a minute while Wi-Fi is on and
-# the Wi-Fi device is idle and still allowed to autoconnect: an explicit disconnect (Steam's network settings,
-# nmcli device disconnect) turns that off and is left alone.
+# Reconnects Wi-Fi that NetworkManager gave up on: a link dropped during association makes it ask for a password, and
+# with no secret agent the profile fails with "no-secrets" and stays blocked from autoconnecting. A manual activation
+# still works, so duodeck-wifi-retry.timer asks once a minute while the Wi-Fi device is idle and allowed to
+# autoconnect; an explicit disconnect turns that off and is left alone.
 # Adapted from MicroDeck's mdeck-wifi-retry (https://github.com/xXJSONDeruloXx/SteamOSXX, commit bd07dc7, by XxJSONDeruloxX).
 nmcli=${DUODECK_NMCLI:-nmcli}
 [ "$($nmcli radio wifi 2>/dev/null)" = enabled ] || exit 0

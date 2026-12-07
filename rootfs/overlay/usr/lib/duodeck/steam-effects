@@ -9,53 +9,40 @@ directory. No port is opened; root reaches the same pipe through a Unix socket (
 (page targets on about:blank, never web pages) gets a style element built from the window's own stylesheets and
 rebuilt when Steam adds styles; what a window finds in a sheet is kept for the others in Steam's localStorage.
 <options> is a comma list:
-  anim      decorative animations that run 10 s or longer stop (the home screen's slow hero zoom, the focus pulse);
-            Steam otherwise draws 20 frames per s for about 50 s after every move on the home screen
-  backdrop  background blurs (backdrop-filter) go; the panel behind gets a more opaque background instead
+  anim      decorative animations of 10 s or longer stop (Steam otherwise draws 20 frames per s for about 50 s after
+            every move on the home screen)
+  backdrop  backdrop-filter blurs go; the panel behind gets a more opaque background
   filter    blur() is taken out of filter chains
   blend     mix-blend-mode becomes normal
-  blurfade  a blurred element (filter with blur()) whose opacity has a transition appears and goes without the fade:
-            the focus glow behind home-screen capsules is a blurred layer scaled up about 20 times, and its .4 s fade
-            on two capsules per move costs the GPU 30-60 ms of each focus frame
-  glowoff   the blurred, saturated glow behind a focused capsule or cover (filter saturate(3) brightness(2) blur())
-            is not drawn: one blur pass on every frame of a move
-  roothas   :root:has() and html:has() rules are rewritten to match an attribute on the root element, which a
-            MutationObserver keeps up to date; Chromium otherwise re-checks them on the root for every DOM change
-  rvscroll  react-virtualized lists keep pointer-events while they scroll. They toggle it (an inherited property) on
-            the inner container at scroll start and 150 ms after, and each toggle restyles every card in the list
-  snapscroll  in SharedJSContext, scroll animations of react-virtualized lists end at once. The home carousels move
-            focus only when their 100-120 ms scroll animation ends, which slow frames stretch to 170-280 ms
-  phfocus   a selector list that styles ::placeholder under both .gpfocuswithin and :focus-within loses the
-            .gpfocuswithin entry. Chromium restyles the whole subtree of every element that gains or loses
-            .gpfocuswithin while such a selector exists (about 900 elements, 150-300 ms, each time Quick Access opens
-            or closes); Steam's controller focus moves DOM focus too, so :focus-within matches the same fields
+  blurfade  a blurred element with an opacity transition appears and goes without the fade (the capsule focus glow:
+            30-60 ms of GPU per focus frame)
+  glowoff   the blurred, saturated glow behind a focused capsule or cover is not drawn
+  roothas   :root:has() and html:has() rules match an attribute on the root element instead, kept current by a
+            MutationObserver; Chromium otherwise re-checks them on every DOM change
+  rvscroll  react-virtualized lists keep pointer-events while scrolling; the toggle restyles every card
+  snapscroll  in SharedJSContext, react-virtualized scroll animations end at once; the home carousels move focus only
+            when their 100-120 ms animation ends, which slow frames stretch to 170-280 ms
+  phfocus   a ::placeholder selector list under both .gpfocuswithin and :focus-within loses the .gpfocuswithin entry:
+            while it exists, every .gpfocuswithin change restyles ~900 elements (150-300 ms when Quick Access opens)
   navpin    in SharedJSContext, Steam's focus mode stays on the controller after mouse, touch or trackpad input
-  moviegutter  the blurred copy of the start-up movie behind it, which only fills the sides of screens wider than
-            16:9, is not played on narrower screens: decoded and blurred under the movie, it doubled the movie's cost
-  heroshade the home screen's hero art keeps its look with a 50 % black layer over it instead of a brightness(50%)
-            filter, which costs a render pass on every frame that redraws it
-  shinefx   the shine sweep over a focused home capsule keeps Steam's timing and positions, but moves a wider copy
-            of its gradient with a transform (compositor) instead of animating background-position, which restyles
-            and repaints the capsule on every frame of the 1 s sweep
-  barclip   on a game's page, content scrolled under the 40 px status bar is clipped at the bar; Steam's header is
-            taller than the page's scroll range, so the Steam Cloud line stopped behind the clock. Scroll-driven CSS
-  focusfx   a home capsule that gains or loses focus changes look without effects that repaint it on every frame:
-            no shine sweep, the 2 px ring is there at once, brightness and shadow switch at once (the .3 s lift
-            stays), and a capsule label that hides skips its .5 s fade, which is invisible (visibility goes first);
-            the same as focusquiet and focusstill together
-  focusquiet  the focusfx transitions part: brightness and shadow switch at once and hidden labels skip their fade
-  focusstill  the focusfx animations part: no shine sweep and no ring settle
-  focusfirst  in SharedJSContext, the first D-pad press of a move runs as a React transition, so the frame that shows
-            the new focus does not wait for the hero art and game details to re-render
-  focusecho  in SharedJSContext, the new focus gets its classes at once and the store notifications of the move wait
-            for the next frame; with focusfirst, about 60 ms off the first frame after a press
-  launchwait  in SharedJSContext, a game launched while Steam is still starting waits for Steam's UI to load the
-            game's details and leave its login screen instead of stalling for good at ShowInterstitials (not a
-            visual effect)
-  holdrelease  a held direction stops repeating when the controller reports the release: this reads InputPlumber's
-            virtual Steam controller and, once neither the D-pad nor the left stick holds a direction, sends its
-            release to SharedJSContext as a key event, which the page handles before Steam's own release message
-            (not a visual effect)
+  moviegutter  the muted, blurred copy behind the start-up movie is hidden up to 16:9 screens, where the movie covers
+            it: decoded and blurred anyway, it doubled the movie's cost
+  heroshade the home hero art gets a 50 % black layer instead of a brightness(50%) filter (a render pass per frame)
+  shinefx   the capsule shine sweep keeps Steam's timing but moves a wider gradient with a transform instead of
+            animating background-position, which repaints the capsule on every frame
+  barclip   on a game's page, content scrolled under the 40 px status bar is clipped at the bar (the Steam Cloud line
+            stopped behind the clock). Scroll-driven CSS
+  focusfx   focusquiet and focusstill together
+  focusquiet  capsule brightness and shadow switch at once and hidden labels skip their .5 s fade
+  focusstill  no shine sweep and no ring settle on a capsule that gains or loses focus
+  focusfirst  in SharedJSContext, the first D-pad press of a move runs as a React transition, so the frame with the
+            new focus does not wait for the hero art and game details
+  focusecho  in SharedJSContext, the new focus gets its classes at once and the move's store notifications wait for
+            the next frame; with focusfirst, about 60 ms off the first frame after a press
+  launchwait  (not a visual effect) in SharedJSContext, a game launched while Steam is still starting waits for the UI
+            to load the game's details and leave its login screen instead of stalling at ShowInterstitials
+  holdrelease  (not a visual effect) a held direction stops when the controller reports the release: reads
+            InputPlumber's virtual Steam controller and sends the release to SharedJSContext as a key event
 Whatever the options, brightness levels the bottom screen app writes to $XDG_RUNTIME_DIR/duodeck-steam-brightness are
 set through Steam (duodeck_steam_display.py).
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
@@ -87,8 +74,7 @@ PAGE_JS = r"""
     if (!m || +m[4] >= 0.95) return null;
     return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${Math.min(0.95, 1 - (1 - m[4]) * 0.4).toFixed(2)})`;
   };
-  // roothas: a rule on :root:has(X) is rewritten to :root[data-duodeck-has~=key] with the same specificity, and the
-  // attribute is kept in step with document.querySelector(':root X') from a MutationObserver.
+  // roothas: :root:has(X) becomes :root[data-duodeck-has~=key] with the same specificity
   const has = { keys: new Map(), list: [], attrs: new Set(), classes: new Set(), ids: new Set(), siblings: false,
                 compounds: new Set(), observer: null };
   const split = (sel) => {
@@ -162,22 +148,19 @@ PAGE_JS = r"""
     has.observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
                                                      attributeOldValue: true, attributeFilter: filter });
   };
-  // Class names are from Steam CLSTAMP 11201321: LibraryItemBox WYgDg9NyCcMIVuMyZ_NBC, CarouselGameLabelWrapper
-  // ZkD6We6MqGbOsa9K3yiY3 (shown state _3tdVJpA0NVV1y7pIQ87DkB).
+  // Class names are from Steam CLSTAMP 11201321: WYgDg9NyCcMIVuMyZ_NBC is LibraryItemBox, ZkD6We6MqGbOsa9K3yiY3
+  // CarouselGameLabelWrapper (shown state _3tdVJpA0NVV1y7pIQ87DkB).
   const CSS = {
-    // Steam's start-up movie has a muted, blurred copy under it that fills the bars beside the movie on screens wider
-    // than 16:9 (sp.css contenthash 5bb60374dedfac4de374: container j78ibJaZ9aRJEMt_g81_F, copy _2VUyPtEOlkX8X1EiyplQ70).
-    // Steam hides it only below 16:19; in between the movie covers it, yet it is decoded and blurred. Hidden, it is
-    // not decoded.
+    // The blurred copy (_2VUyPtEOlkX8X1EiyplQ70) fills the bars beside the movie on screens wider than 16:9; Steam
+    // hides it only on far narrower ones. Class names from sp.css contenthash 5bb60374dedfac4de374.
     moviegutter: ['@media (max-aspect-ratio: 178/100){.j78ibJaZ9aRJEMt_g81_F video._2VUyPtEOlkX8X1EiyplQ70{display:none}}'],
     heroshade: [
       '._3Mp8R2wnoCl6ko0HAX8IHE{filter:none!important}',
       '._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{content:"";position:absolute;inset:0;' +
         'background:rgba(0,0,0,.5);pointer-events:none}',
       '.BigArtMode ._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{display:none}'],
-    // Steam's tile is 300 % of the capsule and moves by background-position 0 to -180 %, a 3.6x shift. Here the
-    // tile is the same size (60 % of a 500 % box) and the box moves by 72 % of its width, the same 3.6x, with
-    // Steam's duration and easing.
+    // Steam moves a 300 % tile by background-position 0 to -180 % (3.6x); here a 60 % tile in a 500 % box moves by
+    // 72 % of the box, the same 3.6x.
     shinefx: [
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC{overflow-x:clip!important}',
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC::after{left:-400%!important;right:auto!important;width:500%!important;' +
@@ -185,7 +168,7 @@ PAGE_JS = r"""
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.gpfocus::after{animation-name:__ddShine!important;' +
         'background-position:50% 0%!important;transform:translateX(72%)}',
       '@keyframes __ddShine{0%{transform:translateX(0);opacity:1}100%{transform:translateX(72%);opacity:.8}}'],
-    // The status bar is 40 px high; _2l416KfEtI4CL0mCUEmOBw is the game page's scroll panel.
+    // 40 px is the status bar; _2l416KfEtI4CL0mCUEmOBw is the game page's scroll panel
     barclip: [
       '@property --ddbar{syntax:"<length>";inherits:false;initial-value:0px}',
       '@keyframes __ddBar{to{--ddbar:40px}}',
@@ -199,8 +182,7 @@ PAGE_JS = r"""
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.gpfocus::after{animation:none!important}',
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus{animation:none!important}'],
   };
-  // A sheet's override rules and the index paths of its rules to rewrite. Every Steam window loads the same sheets
-  // (about 25000 rules, URLs with a content hash), so the result is kept in Steam's localStorage, one entry per sheet.
+  // Every Steam window loads the same sheets (~25000 rules), so each sheet's scan is cached in localStorage
   const stored = (sheet, key, e) => {
     const slot = 'duodeck-steam-effects ' + sheet.href.split('?')[0];
     try {
@@ -225,7 +207,7 @@ PAGE_JS = r"""
             e.ph.push([[...path, i], sel]);
           const s = r.style, decl = [];
           if (opts.anim && s.animationName && s.animationName !== 'none') {
-            // in a list of animations only the long ones stop, before their first frame
+            // in an animation list only the long ones stop
             const long = total(s).map(x => x >= 10 && x !== Infinity);
             if (long.length === 1 && long[0]) decl.push('animation:none!important');
             else if (long.some(x => x))
@@ -266,7 +248,7 @@ PAGE_JS = r"""
     if (key) stored(sheet, key, e);
     return e;
   };
-  // Replaces the rule at path in place (insert before, delete the old one), so no other rule changes index.
+  // in place, so no other rule changes index
   const replace = (sheet, path, sel, make) => {
     let parent = sheet;
     for (let k = 0; k < path.length - 1 && parent; k++) parent = parent.cssRules && parent.cssRules[path[k]];
@@ -337,9 +319,8 @@ PAGE_JS = r"""
 })()
 """
 
-# Start() of Steam's property animation class (the webpack module holding m_fnBoundAnimationFunc) ends a scroll animation of
-# a react-virtualized list in the same call, End() setting the final value and firing onComplete. Other animations are left
-# alone: one caller sets state after Start().
+# Start() of Steam's animation class (webpack module holding m_fnBoundAnimationFunc) ends a react-virtualized scroll
+# animation in the same call through End(). Other animations are left alone: one caller sets state after Start().
 SNAPSCROLL_JS = r"""
 (() => {
   if (window.__duodeckSnapScroll) return 'again';
@@ -379,8 +360,8 @@ SNAPSCROLL_JS = r"""
 })()
 """
 
-# Each switch of Steam's focus navigation source adds or removes "Focusable" on every Panel, which restyles the whole window
-# (about 960 elements, close to 1 s) on the next D-pad press, so it stays on the controller (Steam starts on mouse).
+# Each switch of Steam's focus navigation source toggles "Focusable" on every Panel: ~960 elements, close to 1 s on
+# the next D-pad press. Steam starts on mouse.
 NAVPIN_JS = r"""
 (() => {
   if (window.__duodeckNavPin) return 'again';
@@ -406,9 +387,8 @@ NAVPIN_JS = r"""
 """
 
 
-# The first D-pad press of a move (not its repeats) is dispatched inside React's startTransition. The focus classes come from
-# useSyncExternalStore, which React always renders synchronously; every other state update the move triggers (hero art, game
-# details) becomes a time-sliced transition, so the frame with the new focus no longer waits for them. Repeats stay
+# The first D-pad press of a move runs inside startTransition: focus classes come from useSyncExternalStore, which
+# always renders synchronously, while the other updates (hero art, game details) become time-sliced. Repeats stay
 # synchronous: as transitions, a held D-pad moved half as many cards.
 FOCUSFIRST_JS = r"""
 (() => {
@@ -453,9 +433,7 @@ FOCUSFIRST_JS = r"""
 })()
 """
 
-# Without this the frame with the new focus waits for the whole synchronous re-render of a D-pad move (about 125 ms on the home
-# screen): the newly focused element gets Steam's gpfocus class at once and the useSyncExternalStore notifications the move fires
-# are held until the next frame, when React sets the same classes.
+# The frame with the new focus otherwise waits for the whole synchronous re-render (~125 ms on the home screen).
 FOCUSECHO_JS = r"""
 (() => {
   if (window.__duodeckFocusEcho) return 'again';
@@ -555,20 +533,17 @@ FOCUSECHO_JS = r"""
 """
 
 
-# Steam's UI answers a launch's ShowInterstitials step with the game's app overview, which it loads 5-15 s after it
-# registers for game actions. A launch that reaches the UI in between throws there (a shortcut's 64-bit game id goes to
-# RegisterForAppDetails, or the missing overview is dereferenced) and waits for good. Game action events and
-# GetActiveGameActions are held, in order, until the overview of their game is loaded, at most 120 s.
-# Overviews load during Steam's after-login setup, while the UI still shows /login. The start handler opens the game's
-# page then, and Steam's login redirect to home replaces that page instead of /login, so B on home went back to /login
-# (a spinner, for good). Events are therefore also held until the UI has left its pre-login routes.
+# The UI answers ShowInterstitials with the game's app overview, loaded 5-15 s after it registers for game actions; a
+# launch arriving earlier throws and waits for good. Game action events and GetActiveGameActions are held, in order,
+# until the game's overview is loaded (at most 120 s) and the UI has left its pre-login routes: otherwise the login
+# redirect replaces the game's page and B on home returned to /login.
 LAUNCHWAIT_JS = r"""
 (() => {
   if (window.__duodeckLaunchWait) return 'again';
   window.__duodeckLaunchWait = 'waiting';
   const limit = 120000, queue = [], games = new Map();
   let timer = 0, tries = 0;
-  // the gamepad UI's route test is Steam's BViewingPreLoginRoute, which logs every call
+  // Steam's own BViewingPreLoginRoute logs every call
   const pastLogin = () => {
     try {
       if (!window.App.BHasCurrentUser()) return false;
@@ -627,7 +602,7 @@ LAUNCHWAIT_JS = r"""
       const ask = () => Promise.resolve(active.apply(this, a));
       return ask().then((list) => new Promise((resolve) => {
         if (!Array.isArray(list) || list.every((x) => ready(x.gameid))) return resolve(list);
-        // asked again once ready: the list may have changed meanwhile
+        // the list may have changed meanwhile
         const check = () => {
           if (list.every((x) => ready(x.gameid)) || Date.now() - since >= limit) resolve(ask());
           else setTimeout(check, 250);
@@ -645,10 +620,9 @@ LAUNCHWAIT_JS = r"""
 """
 
 
-# Steam repeats a held direction with a timer in the page (400 ms, then every 50 ms) and stops it when its release
-# message arrives. That message waits behind Steam's other messages to the page, which Chromium hands over one per
-# task, while the page renders the last move; the timer, older in the queue, moved one card further. Key events take
-# Chromium's input queue, which runs first. F21-F24 are keys Steam does not map.
+# Steam repeats a held direction with a page timer and stops it on a release message, which queues behind Steam's other
+# messages (one per task) while the page renders; the timer moved one card too far. Key events use Chromium's input
+# queue, which runs first. F21-F24 are keys Steam does not map.
 HOLDRELEASE_JS = r"""
 (() => {
   if (window.__duodeckHoldReleaseState) return 'again';
@@ -717,9 +691,8 @@ class DpadWatch:
     as key-up events to each SharedJSContext session for HOLDRELEASE_JS."""
 
     KEYS = {0: ("F21", 0x84), 1: ("F22", 0x85), 2: ("F23", 0x86), 3: ("F24", 0x87)}  # report byte 9: up right left down
-    # Steam's UI presses a direction from the left stick at 65 % deflection on the axis, more off the axis, and
-    # releases it below 62 %. Counting the stick from 60 % and within 67.5 degrees of a direction errs towards held,
-    # which leaves that release to Steam.
+    # Steam presses a direction at 65 % stick deflection on the axis, more off it, and releases below 62 %; 60 % and
+    # 67.5 degrees err towards held, which leaves that release to Steam.
     STICK = (0.6 * 32767) ** 2
     SECTOR = 0.38
 
@@ -1053,7 +1026,7 @@ def handler(pipe, js=None, shared_js=None, shared_sessions=None):
             if not session:
                 attached.discard(tid)
                 return
-            # documents this window loads later (Steam UI reloads), then the current one
+            # later documents (Steam UI reloads), then the current one
             pipe.send("Page.addScriptToEvaluateOnNewDocument", session, source=src)
             pipe.send("Runtime.evaluate", session, expression=src)
             if src is shared_js and shared_sessions is not None:

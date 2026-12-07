@@ -1,12 +1,10 @@
-// FEX's OpenGL pass-through, host side: loaded by FEX as HostThunks{,_32}/libGL-host.so in front of the
-// libGL-host.so of Steam's FEX tool, which it loads and hands FEX's calls to.
+// FEX's OpenGL pass-through, host side: loaded by FEX as HostThunks{,_32}/libGL-host.so in front of the libGL-host.so
+// of Steam's FEX tool, to which it hands FEX's calls.
 //
-// An x86 game creates its GL context on its own X connection, but with pass-through the host driver does the work
-// on a second, host-side connection. When the game asks for a GL version the GPU lacks (Half-Life asks for 4.2
-// first, Panfrost has 3.1), Mesa reports GLXBadFBConfig on that host connection. The game's X error handler, which
-// would catch it and try a lower version, only sees the game's connection, so Xlib's default handler ends the
-// game. Here the context calls run with a handler that catches errors on the host connection and return NULL,
-// which is what the game sees from its own driver in the same case.
+// The host driver works on a second X connection. When the game asks for a GL version the GPU lacks (Half-Life asks
+// for 4.2, Panfrost has 3.1), Mesa reports GLXBadFBConfig on that connection, which the game's own error handler
+// never sees, so Xlib's default handler ends the game. The context calls here run with a handler that catches the
+// error and return NULL, as the game's own driver would.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <limits.h>

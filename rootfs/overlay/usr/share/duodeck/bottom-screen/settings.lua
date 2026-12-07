@@ -150,8 +150,7 @@ function M.layout(S)
   local y = 16
   for _, section in ipairs(M.sections) do y = section(S, L, y) end
   L.height = y + 8
-  -- Targets in reading order: top to bottom, left to right.
-  table.sort(L.targets, function(a, b)
+    table.sort(L.targets, function(a, b)
     if a.y ~= b.y then return a.y < b.y end
     return a.x < b.x
   end)
@@ -256,8 +255,7 @@ local function draw_emulator(S, r, y0)
   if r.channel then
     ui.button(shift(r.channel, y0), r.channel.label, S.pressed == r.channel.id, 16, not r.channel.enabled and "off")
   end
-  -- Automatic updates switch.
-  local t = r.toggle
+    local t = r.toggle
   local on = S.dd.emu and e.auto_update
   ui.text("Auto-update", t.x - 96, y + 19, 14, c.dim, "right", 88)
   ui.toggle(t.x, y + 12, on, false)

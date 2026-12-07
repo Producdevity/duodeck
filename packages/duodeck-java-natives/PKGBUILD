@@ -1,10 +1,8 @@
-# arm64 stand-ins for the native parts that Java games ship for x86-64 only, in one jar. duodeck-java puts
-# /usr/lib/duodeck/java-natives.jar first on the game's class path, so these are found before the game's own. A jar,
-# not a folder, because Java's AOT cache, which duodeck-java uses, accepts only jars on the class path.
-# - libsdl-arcarm64.so: Arc's SDL glue library, built from Arc's sources at _commit, the Arc version Mindustry v160.8
-#   builds with (archash in its gradle.properties). Rebuild it when Arc's SDL.java or SDLGL.java change.
-# - steamworks/SteamAPI.class: Mindustry's Steam library has no arm64 build (Valve ships no arm64 libsteam_api.so);
-#   this class tells the game that Steam is not running (SteamAPI.java).
+# arm64 stand-ins for the native parts Java games ship for x86-64 only, in one jar that duodeck-java puts first on the
+# game's class path (a jar, because Java's AOT cache accepts only jars there).
+# - libsdl-arcarm64.so: Arc's SDL glue, built from Arc's sources at _commit, the version Mindustry v160.8 builds with
+#   (archash in its gradle.properties). Rebuild it when Arc's SDL.java or SDLGL.java change.
+# - steamworks/SteamAPI.class: Valve ships no arm64 libsteam_api.so; this class reports Steam as not running.
 pkgname=duodeck-java-natives
 _commit=7445105cd2683daf5b9ac7033ebb07265d3e814d
 pkgver=160.8

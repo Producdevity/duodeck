@@ -26,16 +26,14 @@ SETTLE_SECONDS = 1.0
 REST_SECONDS = 2.0
 SAMPLE_INTERVAL = 0.005
 STATUS_INTERVAL = 0.05
-# Simulated with a rounded-square edge and a 2.5 sd margin, 32 sectors left some directions at 94 % of full
-# deflection and 64 at 97 %.
+# Simulated: with 32 sectors some directions reached only 94 % of full deflection, with 64 97 %.
 SECTORS = 64
 # The bottom screen draws the roll's reach in this many sectors.
 SHOWN_SECTORS = 32
 # Samples in the running median that takes out the ADC's single-frame spikes before ends and edge are measured.
 MEDIAN = 5
-# Ends and edge sit this many standard deviations of the smoothed rest noise inside the farthest smoothed values, so
-# that a stick held at its edge reaches full deflection through the noise. In simulation 2.5 left directions of a round
-# edge at 98 % and 6 kept them all at 100 %, for 2.5 % more gain in the inner range.
+# Ends and edge sit this many standard deviations of the smoothed rest noise inside the farthest values, so a stick
+# held at its edge reaches full deflection through the noise (simulated: 2.5 left some directions at 98 %).
 NOISE_MARGIN = 6
 # A rest spread (10th to 90th percentile) above this many counts means the stick was moved.
 REST_SPREAD = 32

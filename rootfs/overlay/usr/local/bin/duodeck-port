@@ -7,25 +7,21 @@ script=$1
 [ -f "$script" ] || { echo "duodeck-port: no launch script: $script" >&2; exit 1; }
 shift
 unset LD_PRELOAD
-# Valve's libsteam_api.so finds the running Steam client only through $HOME/.steam (steam.pid, sdkarm64/steamclient.so).
-# A port gets a home without it, so a copy shipped with a port fails SteamAPI_Init. .config, .local and .cache are
-# the real ones.
+# Valve's libsteam_api.so finds the Steam client only through $HOME/.steam, which the port's home lacks, so a port's own
+# copy fails SteamAPI_Init. .config, .local and .cache link to the real ones.
 real_home=${HOME:?}
 export HOME=$real_home/.duodeck-port-home
 for d in .config .local .cache; do
   mkdir -p "$real_home/$d" "$HOME" && { [ -e "$HOME/$d" ] || [ -L "$HOME/$d" ] || ln -s "$real_home/$d" "$HOME/$d"; }
 done
-# Mesa without LLVM: PortMaster's Mono exports its own LLVM symbols, which crash the system Mesa's libLLVM.
-# /usr/lib32 is duodeck-armhf's 32-bit libraries; the loader skips libraries of the other architecture, so 64-bit ports
-# never load them.
+# Mesa without LLVM: PortMaster's Mono exports LLVM symbols that crash the system Mesa's libLLVM.
+# /usr/lib32 holds duodeck-armhf's 32-bit libraries; 64-bit ports skip them.
 export LD_LIBRARY_PATH=/usr/lib/duodeck/mesa-nollvm/lib:/usr/lib32
 export PATH=/usr/lib/duodeck/port-shims:$PATH PM_CAN_MOUNT=N
 DUODECK_PORT_MOUNTS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.XXXXXX") || exit 1
 export DUODECK_PORT_MOUNTS
-# Ports that drive a second screen (BioShock, melonDS-style ports) look for it as a second display
-# of their X server and in PortMaster's DEVICE_HAS_DUAL_SCREEN, as on ROCKNIX's two-output sway. gamescope adds a
-# second monitor to this X server while GAMESCOPE_SECOND_MONITOR is set on the root window, and shows a window placed
-# on it on the second screen.
+# Dual-screen ports look for a second display on their X server and DEVICE_HAS_DUAL_SCREEN, as on ROCKNIX. gamescope
+# adds a second monitor while GAMESCOPE_SECOND_MONITOR is set on the root window.
 second_monitor=
 if [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -n "$DISPLAY" ] && command -v xprop >/dev/null &&
   grep -qa GAMESCOPE_SECOND_MONITOR "$(command -v gamescope)"; then
@@ -33,7 +29,7 @@ if [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -n "$DISPLAY" ] && command -v xprop >/de
   if [[ $mode =~ ^([0-9]+)x([0-9]+) ]]; then
     second_monitor="${BASH_REMATCH[1]},${BASH_REMATCH[2]}"
     xprop -root -f GAMESCOPE_SECOND_MONITOR 32c -set GAMESCOPE_SECOND_MONITOR "$second_monitor"
-    # The monitor appears once Xwayland has bound the new output
+    # Xwayland has to bind the new output first
     for _ in $(seq 20); do
       [ "$(xrandr --listmonitors 2>/dev/null | head -n1)" = "Monitors: 2" ] && break
       sleep 0.1
@@ -41,10 +37,10 @@ if [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -n "$DISPLAY" ] && command -v xprop >/de
     export DEVICE_HAS_DUAL_SCREEN=Y
   fi
 fi
-# Steam and Quick Access pressed together send the port's menu key. InputPlumber reads this file while the process in it
-# runs; a port with no known key gets no file, so its Steam and Quick Access presses are never held back.
+# Steam and Quick Access together send the port's menu key. InputPlumber reads this file while the process in it runs;
+# a port with no known key gets none, so those presses are never held back.
 menu_key_file=${XDG_RUNTIME_DIR:-/tmp}/duodeck-port.chord
-# A config's name for a key -> InputPlumber's. Names it has no key for print nothing.
+# A config's key name -> InputPlumber's; unknown names print nothing
 inputplumber_key() {
   case ${1,,} in
     esc | escape) echo KeyEsc ;;
@@ -55,14 +51,13 @@ inputplumber_key() {
     [a-z0-9]) echo "Key${1^^}" ;;
   esac
 }
-# What Guide does for the port on other PortMaster devices: the `guide` line of the gptokeyb config its script starts
-# gptokeyb with, or RetroArch's menu toggle.
+# What Guide does on other PortMaster devices: the `guide` key of the script's gptokeyb config, or RetroArch's menu toggle
 port_menu_key() {
   local script_text key config dir found
   script_text=$(<"$script")
   if [[ $script_text =~ -c[[:space:]]+\"?([^\"[:space:]]+\.gptk) ]]; then
     config=${BASH_REMATCH[1]##*/}
-    # The script changes into its own folder, named in the script, before it starts gptokeyb.
+    # the script cd's into its own folder before starting gptokeyb
     for dir in . */; do
       dir=${dir%/}
       [ "$dir" = . ] || [[ ${script_text,,} == *"/${dir,,}"* ]] || continue
@@ -75,8 +70,7 @@ port_menu_key() {
   fi
   echo "$key"
 }
-# Whatever the launch script started (the emulator, gptokeyb) stays in the script's process group, and anything that
-# outlives the script keeps Steam's reaper, and so the game, running.
+# Leftovers of the launch script (emulator, gptokeyb) in its process group would keep Steam's reaper, and so the game, running
 stop_port() {
   [ -n "$child" ] || return 0
   kill -TERM -- "-$child" 2>/dev/null || return 0
@@ -87,7 +81,7 @@ stop_port() {
   done
   kill -KILL -- "-$child" 2>/dev/null
 }
-# squashfuse daemons that a port leaves mounted would keep Steam's reaper, and so the game, running
+# squashfuse daemons left mounted would also keep the game running
 cleanup() {
   [ -n "$second_monitor" ] && xprop -root -remove GAMESCOPE_SECOND_MONITOR
   stop_port

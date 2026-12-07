@@ -17,8 +17,8 @@ local json = require("json")
 local lg = love.graphics
 local SHOT_DIR = os.getenv("DUODECK_BOTTOM_SHOT")
 local LIVE_DIR = os.getenv("DUODECK_BOTTOM_LIVE")
--- Sleeping IDLE_WAIT (FRAME while a finger is down) instead of waiting in SDL for events: waiting cost more CPU, idle and
--- while drawing, for no lower latency.
+-- Sleeps IDLE_WAIT (FRAME while a finger is down) rather than waiting for SDL events: that cost more CPU, with no
+-- lower latency.
 local IDLE_WAIT, FRAME = 0.05, 1 / 60
 -- At 60 Hz the Trackpads page took about 7 % of Balatro's frame rate, so it draws at half that while a game has the focus.
 local PADS_GAME_FRAME = 1 / 30
@@ -546,7 +546,6 @@ local CAL_STATUS = "/run/duodeck-stick-calibrate.json"
 local CAL_FILE = "/etc/inputplumber/calibration/adc-joystick"
 local CAL_DEADLINE = 30
 
--- The test view: both sticks as InputPlumber reports them, drawn live against their edge until the user leaves.
 local function cal_test(message, detail)
   sticks.reset()
   S.cal = {phase = "test", message = message, detail = detail}

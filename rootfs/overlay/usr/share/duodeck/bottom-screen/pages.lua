@@ -511,7 +511,6 @@ end
 local STICK_R = 100
 local STICK_Y = 214
 local stick_at = {left = {cx = 168, label = "LEFT STICK"}, right = {cx = 472, label = "RIGHT STICK"}}
--- The gap between two edge sectors, in radians.
 local SECTOR_GAP = 0.03
 
 function M.cal_buttons()
@@ -524,8 +523,7 @@ local function stick(S, side, testing)
   ui.label(p.label, p.cx - STICK_R, cy - STICK_R - 26)
   ui.circle(p.cx, cy, STICK_R, c.card)
   if live then
-    -- How far the stick has reached in each direction: one triangle per edge sector, out to its farthest point.
-    ui.set(c.accent, 0.22)
+        ui.set(c.accent, 0.22)
     local n = #live.reach
     local step = 2 * math.pi / n
     for i = 1, n do

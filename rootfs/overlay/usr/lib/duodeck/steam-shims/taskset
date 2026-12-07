@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Valve's steamwebhelper.sh runs `taskset 0x7c`, the Steam Deck's cores 2-6, which is only 2 of this CPU's 4.
-# Editing that file makes Steam's checksum pass reinstall the whole client, so duodeck-steam puts this first on
-# PATH instead. For that call only: no core mask, plus the web helper arguments (changes taken from SteamOSXX's
-# patch-webhelper.py by xXJSONDeruloXx). Steam would otherwise kill slow renderers as unresponsive.
+# Valve's steamwebhelper.sh runs `taskset 0x7c`, the Steam Deck's cores 2-6, only 2 of this CPU's 4. Editing that file
+# makes Steam's checksum pass reinstall the client, so duodeck-steam puts this first on PATH. For that call only: no
+# core mask, plus the web helper arguments (from SteamOSXX's patch-webhelper.py by xXJSONDeruloXx). Steam would
+# otherwise kill slow renderers as unresponsive.
 if [ "$1" = 0x7c ]; then
   shift
   # Chromium keeps only the last --enable-features, so Steam's own list is extended rather than replaced.
@@ -15,10 +15,9 @@ if [ "$1" = 0x7c ]; then
   [ "$STEAM_UI_LIGHT_EFFECTS" = 1 ] && opts=anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,glowoff,heroshade,barclip,moviegutter,$opts
   # WEBHELPER_EXTRA_ARGS is a list of words
   if fifo=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/steam-effects.XXXXXX") && mkfifo "$fifo/in" "$fifo/out"; then
-    # steam-effects talks to the browser over its DevTools pipe, fd 3 in and fd 4 out. A coproc does not work:
-    # bash keeps its fds out of programs it runs. Opened read-write, the FIFOs never block, even if steam-effects
-    # does not start; steam-effects removes them once open. steamwebhelper closes inherited fds when it starts;
-    # steam-devtools-pipe.so keeps 3 and 4 open.
+    # DevTools pipe for steam-effects: fd 3 in, fd 4 out. No coproc: bash keeps its fds out of programs it runs.
+    # Read-write FIFOs never block, even if steam-effects does not start. steamwebhelper closes inherited fds;
+    # steam-devtools-pipe.so keeps 3 and 4.
     exec 3<>"$fifo/in" 4<>"$fifo/out"
     /usr/lib/duodeck/steam-effects "$opts" "$fifo" 3>&- 4>&- &
     # shellcheck disable=SC2086

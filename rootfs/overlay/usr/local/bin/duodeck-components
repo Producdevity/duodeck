@@ -49,9 +49,8 @@ RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
 USER_AGENT = "duodeck-components/1"
 FARM_LAYOUT = 1
-# Directory of a DLL set (normalized at install) -> Proton's directory for it. Proton for ARM64 copies its
-# aarch64-windows DLLs into system32 and its i386-windows DLLs into syswow64; x86-64 DLLs work in system32 for x86-64
-# games (FEX runs them), ARM64EC DLLs run natively there.
+# PE machine types accepted per DLL set. Proton for ARM64 copies aarch64-windows DLLs into system32 and i386-windows
+# DLLs into syswow64; x86-64 DLLs in system32 run under FEX, ARM64EC DLLs natively.
 PE_MACHINES = {"arm64ec": (0x8664, 0xaa64), "x86_64": (0x8664,), "i386": (0x14c,)}
 ARCH_ALIASES = {"x64": "x86_64", "x86_64": "x86_64", "amd64": "x86_64", "win64": "x86_64",
                 "x32": "i386", "x86": "i386", "i386": "i386", "i686": "i386", "win32": "i386",
@@ -926,7 +925,7 @@ def write_tools():
         if not os.path.isfile(os.path.join(path, "duodeck-tool.json")):
             continue
         if name in mapped:
-            # A game still points at it: it keeps working and runs with the default components
+            # a game still uses it and then runs with the default components
             continue
         remove_tree(path)
         changed = True
@@ -938,8 +937,7 @@ def write_tools():
 
 LAUNCHER = """#!/bin/sh
 # DuoDeck component tool: hands over to duodeck-components, which runs Valve's Proton with the chosen components.
-# Steam runs its Direct3D driver query through every tool it did not install, at each start and one after another.
-# Under FEX on the RG DS each run takes over a minute; Valve's Proton reports no shader cache for this GPU either.
+# Steam queries every tool it did not install for its Direct3D driver at each start; under FEX that takes over a minute each.
 case " $* " in *d3ddriverquery*) exit 1 ;; esac
 for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
   [ -f "$c" ] && exec python3 "$c" launch --tool "${0%/*}" -- "$@"
@@ -1120,7 +1118,7 @@ def populate(real, farm, tree):
         elif isinstance(node, dict):
             populate(os.path.join(real, name), target, node)
         else:
-            # a real file, not a link: Steam's container runtime does not see /usr of the host
+            # a copy: Steam's container runtime does not see the host's /usr
             place(node, target)
 
 
@@ -1332,9 +1330,8 @@ def proton_profile_hook(real, argv):
     return (target, new) if (plan is not None and (target or new != list(argv))) else None
 
 
-# Compatibility tools for Linux games (x86 under FEX). Steam runs such a tool alone, with none of the layers it adds
-# around its own tools, so the tool builds Valve's chain itself: the FEX tool, then the container runtime, then the
-# game's own runtime, each one the command line its toolmanifest.vdf names (docs/profiles.md).
+# Tools for Linux games (x86 under FEX). Steam runs such a tool alone, so it builds Valve's chain itself: the FEX tool,
+# the container runtime, the game's runtime, each by the command line its toolmanifest.vdf names.
 LINUX_TOOLS = {
     "duodeck-linux-scout": {"runtime": "scout", "display_name": "DuoDeck: Steam Linux Runtime 1.0 (scout) with game profile",
                             "layers": ("FEX-Emu", "SteamLinuxRuntime_soldier", "SteamLinuxRuntime")},
@@ -1440,10 +1437,10 @@ def launch_linux(tool_dir, args):
     except (Failure, OSError) as e:
         print("duodeck-components: cannot build the runtime chain: %s" % getattr(e, "message", e), file=sys.stderr)
         return 1
-    # pressure-vessel mounts the folders named here
     resolution = log.get("resolution")
     if resolution and os.path.isfile(RES_TOOL):
         argv = [RES_TOOL, resolution] + argv
+    # pressure-vessel mounts the folders named here
     paths = ":".join(reversed(dirs))
     os.environ["STEAM_COMPAT_TOOL_PATHS"] = paths
     os.environ["STEAM_COMPAT_MOUNTS"] = paths
@@ -1870,8 +1867,6 @@ def profile_check():
     rendered = P.render_all()
     return {"profiles": items, "problems": problems, "rendered": rendered}
 
-
-# Launch options -> profile keys
 
 def split_options(text):
     import shlex

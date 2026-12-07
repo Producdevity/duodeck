@@ -1,8 +1,7 @@
-# Mesa's OpenGL for Panfrost without LLVM, installed beside the system Mesa in /usr/lib/duodeck/mesa-nollvm for
-# PortMaster ports. PortMaster's Mono exports the LLVM it was built with, and the system Mesa's libLLVM binds to those
-# copies and crashes. Same version and source as Arch Linux ARM's mesa, plus the system Mesa's two ASTC fixes
-# (automatic mipmaps for ASTC textures, which The Swapper's font and detail textures ask for). No software rasteriser:
-# a port that cannot use Panfrost fails at start instead of drawing on the CPU.
+# Mesa's OpenGL for Panfrost without LLVM, in /usr/lib/duodeck/mesa-nollvm for PortMaster ports: PortMaster's Mono
+# exports its LLVM, which the system Mesa's libLLVM binds to and crashes. Same source as Arch Linux ARM's mesa plus the
+# system Mesa's two ASTC fixes (automatic ASTC mipmaps, which The Swapper asks for). No software rasteriser, so a port
+# that cannot use Panfrost fails at start instead of drawing on the CPU.
 # Panfrost's internal shaders are OpenCL C compiled at build time, which needs LLVM: the first build makes only those
 # compilers (mesa_clc, vtn_bindgen2, panfrost_compile) with LLVM, the second uses them and links no LLVM.
 pkgname=duodeck-mesa-nollvm

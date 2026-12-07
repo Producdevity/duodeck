@@ -104,9 +104,8 @@ function M.brightness(s, screen)
   return {cur = cur, max = max}
 end
 
--- Steam sets the top screen's level while it runs (steam-effects takes the request from this FIFO, which only has a
--- reader then), so its slider and saved level follow; the bottom screen, and the top one without Steam, are written
--- directly. While the screens are linked, 70-duodeck-backlight.rules copies the top screen's value to the bottom one.
+-- While Steam runs it sets the top screen's level (steam-effects reads this FIFO), so its slider and saved level follow;
+-- otherwise the level is written directly.
 local function ask_steam(level, max)
   local fifo = (os.getenv("XDG_RUNTIME_DIR") or "/run/user/1000") .. "/duodeck-steam-brightness"
   local fd = ffi.C.open(fifo, bit.bor(libc.O_WRONLY, libc.O_NONBLOCK, libc.O_CLOEXEC))
@@ -352,7 +351,7 @@ end
 
 local ART = {"library_hero.jpg", "library_header.jpg", "header.jpg", "library_capsule.jpg", "library_600x900.jpg"}
 
--- Steam keeps library art in appcache/librarycache/<appid>/, in newer clients inside one more folder per image.
+-- Newer Steam clients put library art in one more folder per image under appcache/librarycache/<appid>/.
 function M.find_art(root, appid)
   local base = root .. "/appcache/librarycache/" .. appid
   local found = {}

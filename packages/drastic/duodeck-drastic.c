@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// duodeck-drastic.so: LD_PRELOAD for DraStic under gamescope. DraStic draws both DS screens into one SDL window;
-// this shows the top screen alone in DraStic's window (the main display) and the bottom screen in a second window
-// titled "[w2] DraStic", which gamescope puts on the bottom display (--secondary-title in duodeck-session).
-// Touches on that window move DraStic's stylus. DraStic's menu stays in its own window.
+// duodeck-drastic.so: LD_PRELOAD for DraStic under gamescope. Shows the top screen alone in DraStic's window and the
+// bottom screen in a second window titled "[w2] DraStic" (gamescope puts it on the bottom display, --secondary-title
+// in duodeck-session). Touches on that window move DraStic's stylus.
 //
-// The approach follows SuperDrastic's libdsflip (MIT, github.com/JorreFog/SuperDrastic): DraStic (r2.5.2.x,
-// aarch64) fills each DS screen into its own streaming texture (ARGB8888, 256x192, or 512x384 with hires_3d) with
-// SDL_LockTexture/SDL_UnlockTexture and draws both with SDL_RenderCopy; the destination rectangles tell which screen
-// is where. Its input loop moves the stylus by the relative motion of SDL mouse events and clamps once per frame,
-// so a touch is sent as a move to (0,0), the end of that frame's events, then the move to the touched point.
+// Follows SuperDrastic's libdsflip (MIT, github.com/JorreFog/SuperDrastic): DraStic (r2.5.2.x, aarch64) fills each DS
+// screen into its own streaming texture (ARGB8888, 256x192, or 512x384 with hires_3d) and draws both with
+// SDL_RenderCopy; the destination rectangles tell which is which. Its input loop moves the stylus by relative mouse
+// motion and clamps once per frame, so a touch is sent as a move to (0,0), then the move to the touched point.
 //
-// Pacing: DraStic waits for room in its audio buffer by calling SDL_Delay(0) in a loop, and its audio callback asks
-// for 1024 frames (23 ms) at a time, so whenever the buffer is full the frames arrive in bursts and the CPU spins.
-// After a stall at start-up the buffer stays full for good, because DraStic then runs behind its clock and only the
-// audio can let it go on.
+// Pacing: DraStic waits for room in its audio buffer with SDL_Delay(0) in a loop and its callback asks for 1024
+// frames at a time, so frames arrive in bursts and the CPU spins. After a start-up stall the buffer stays full,
+// because DraStic runs behind its clock and only the audio can let it go on.
 //
-// 3D threads: they now and then miss a wake-up at start-up and wait for each other for good (white screens), so
-// DraStic's own waits on a condition variable wake up every few milliseconds to check their condition again.
+// 3D threads miss a wake-up at start-up now and then and wait for each other for good (white screens), so DraStic's
+// condition-variable waits time out every few milliseconds.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
