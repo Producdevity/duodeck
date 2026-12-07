@@ -78,6 +78,28 @@ game plays it shows only the first, above the tiles.
   copy while it exists. Switching back to linked sets the bottom screen to the top screen's level.
 - Changes made elsewhere show at once: a thread (`blwatch.lua`) waits in `poll(2)` on both `actual_brightness` files, which
   the backlight core notifies on every change.
+- **Steam owns the top screen's level while it runs.** Its slider shows what Steam last set and Steam saves that level,
+  and Steam does not follow a level written to the backlight behind its back (its slider then shows the old level, and
+  the next touch jumps back; checked over DevTools). So the app sends the top screen's level as "level max" to the FIFO
+  `$XDG_RUNTIME_DIR/duodeck-steam-brightness`, which `steam-effects` (`duodeck_steam_display.py`) reads, and sets it with
+  Steam's own `SteamClient.System.Display.SetBrightness`. That call is instant, moves Steam's slider, writes the backlight
+  (udev copies it to the bottom screen when linked) and saves the level, within one level of the request. The setter
+  takes a slider position, not a level; the module converts with Steam's curve (log-linear through 1 %, 29.7 % at 0.5,
+  84.1 % at 0.9, 100 %, measured on this panel). Without Steam's page, or without the FIFO (it has a reader only while
+  `steam-effects` runs), the level is written to the backlight directly, as it always is for the bottom screen.
+- **Persistence.** The backlight levels in `/sys/class/backlight` are the only record of what was set, for both screens
+  and in both modes. `systemd-backlight` saves them at shutdown and restores them at boot (a saved 1 % comes back as
+  1 %, checked); the flag file above is kept too. Steam sets its saved level (`DisplayBrightness` in `config.vdf`) at
+  every start, and the level can change while Steam is down (the restore at boot, a change during a restart), so
+  `duodeck-steam` first runs `duodeck-steam-brightness`, which saves the top screen's current level there. The app
+  writes nothing at start. Only a clean shutdown saves the levels; after a dead battery or a power cut the levels of
+  the last clean one come back. Volume is kept by WirePlumber (`~/.local/state/wireplumber/default-routes`), which
+  Steam's start does not change.
+- **Start of Steam after boot.** Steam treats its first start after boot as a start from the BIOS unless
+  `/tmp/steam_systemmanager` exists: it sets the backlight to 800 whatever it was and fades from there to its saved
+  level over about 6 s. `tmpfiles.d/duodeck-display.conf` creates the file, so Steam fades from the level the backlight
+  has. Before `systemd-backlight` restores the levels (about 4 s after the kernel console appears, when udev reaches
+  the backlight devices) the panels show the kernel's default level, 800 (`default-brightness-level`).
 - Sliders: a finger anywhere on the track or the handle sets the value and the slider follows that finger until it lifts,
   also when it leaves the card. Other fingers do not move it. The value shown changes at once; the backlight is written at
   most every 50 ms and the volume set at most every 0.2 s while the finger moves, and the last value always when it lifts.

@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""usage: duodeck-steam-brightness <steam root>   run while Steam is not running.
+Steam saves the level of its brightness slider as DisplayBrightness in config/config.vdf (the backlight level as a
+fraction of its maximum) and sets that level at every start, over whatever the backlight was left at (the bottom screen
+app, the level systemd-backlight restored at boot). With no saved level it sets 75 %. This writes the level the top
+panel has now (the lowest backlight name, the one Steam uses) as DisplayBrightness, so Steam's start leaves the
+backlight as it is."""
+import glob
+import sys
+from pathlib import Path
+
+sys.path.insert(0, '/usr/lib/duodeck/python')
+from duodeck_steam_config import get_value, set_value, write  # noqa: E402
+
+PATH = ['InstallConfigStore', 'Software', 'Valve', 'Steam', 'System']
+KEY = 'DisplayBrightness'
+
+
+def main(steam_root):
+    panels = sorted(glob.glob('/sys/class/backlight/*'))
+    config = Path(steam_root) / 'config/config.vdf'
+    if not panels or not config.exists():
+        return
+    level = int(Path(panels[0], 'brightness').read_text())
+    maximum = int(Path(panels[0], 'max_brightness').read_text())
+    text = config.read_text()
+    saved = get_value(text, PATH, KEY)
+    # Steam truncates the fraction times the maximum to a level, so the saved value points half a level in
+    if saved is not None and int(float(saved) * maximum) == level:
+        return
+    setting = f'{(level + 0.5) / maximum:.6f}'
+    write(config, set_value(text, PATH, KEY, setting))
+    print(f'== steam: DisplayBrightness {setting} for backlight level {level} of {maximum}')
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1])
+    except (OSError, ValueError, RecursionError) as error:
+        print('== steam: left DisplayBrightness unchanged: ' + str(error), file=sys.stderr)
+        sys.exit(1)

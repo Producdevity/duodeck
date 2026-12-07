@@ -56,6 +56,8 @@ rebuilt when Steam adds styles; what a window finds in a sheet is kept for the o
             virtual Steam controller and, once neither the D-pad nor the left stick holds a direction, sends its
             release to SharedJSContext as a key event, which the page handles before Steam's own release message
             (not a visual effect)
+Whatever the options, brightness levels the bottom screen app writes to $XDG_RUNTIME_DIR/duodeck-steam-brightness are
+set through Steam (duodeck_steam_display.py).
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
 import hashlib
 import json
@@ -68,6 +70,9 @@ import struct
 import sys
 import threading
 import time
+
+sys.path.insert(0, "/usr/lib/duodeck/python")
+from duodeck_steam_display import Bridge  # noqa: E402
 
 PAGE_JS = r"""
 (() => {
@@ -1079,8 +1084,16 @@ def main():
         if opts.get("holdrelease"):
             DpadWatch(pipe, shared_sessions)
         handle = handler(pipe, page, shared or None, shared_sessions)
+        bridge = None
+        try:
+            bridge = Bridge(pipe, shared_sessions, os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
+                                                                "duodeck-steam-brightness"))
+        except OSError as e:
+            print(f"steam-effects: no brightness FIFO: {e!r}", file=sys.stderr)
         for m in pipe.messages():
             if relay and relay.route(m):
+                continue
+            if bridge and bridge.reply(m):
                 continue
             handle(m)
     except Exception as e:  # pylint: disable=broad-except

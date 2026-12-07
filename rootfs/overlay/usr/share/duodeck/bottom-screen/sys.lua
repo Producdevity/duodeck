@@ -104,9 +104,25 @@ function M.brightness(s, screen)
   return {cur = cur, max = max}
 end
 
--- While the screens are linked, 70-duodeck-backlight.rules copies the top screen's value to the bottom one.
+-- Steam sets the top screen's level while it runs (steam-effects takes the request from this FIFO, which only has a
+-- reader then), so its slider and saved level follow; the bottom screen, and the top one without Steam, are written
+-- directly. While the screens are linked, 70-duodeck-backlight.rules copies the top screen's value to the bottom one.
+local function ask_steam(level, max)
+  local fifo = (os.getenv("XDG_RUNTIME_DIR") or "/run/user/1000") .. "/duodeck-steam-brightness"
+  local fd = ffi.C.open(fifo, bit.bor(libc.O_WRONLY, libc.O_NONBLOCK, libc.O_CLOEXEC))
+  if fd < 0 then return false end
+  local line = level .. " " .. max .. "\n"
+  local ok = ffi.C.write(fd, line, #line) == #line
+  ffi.C.close(fd)
+  return ok
+end
+
 function M.set_brightness(s, screen, value)
   local path = s.backlight[screen]
+  if screen == "top" and path then
+    local max = number(path .. "/max_brightness")
+    if max and ask_steam(value, max) then return true end
+  end
   local f = path and io.open(path .. "/brightness", "w")
   if not f then return false end
   f:write(tostring(value))

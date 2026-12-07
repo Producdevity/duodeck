@@ -230,6 +230,8 @@ while :; do
   webhelper_stop
   shm_clean
   dumps_trim
+  # Steam sets its saved brightness at every start; make that the level the panel has
+  env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-steam-brightness "$root" >>"$log" 2>&1
   # Steam's shortcuts and collections are only edited while it is not running
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-ports-sync >>"$log" 2>&1
   proton_settings
