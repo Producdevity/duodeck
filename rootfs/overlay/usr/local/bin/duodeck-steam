@@ -145,6 +145,8 @@ PY
 # Before each start of a Windows game with install scripts, Steam sets up a container of its runtime for the evaluator,
 # which user_settings.py then skips: 6-13 s of the start here. These lines in the runtime's entry point run the same
 # check before the container. Steam rewrites the script when it updates the runtime; this puts them back.
+# They also answer Steam's Direct3D driver query for DuoDeck's tools, which their launcher fails anyway (see
+# duodeck-components): Steam asks again at every start, 12 containers over about 65 s from the start-up movie on.
 runtime_installscript_skip() {
   local lib dir layer='"compatmanager_layer_name"[[:space:]]*"container-runtime"'
   libraries | while IFS= read -r lib; do
@@ -158,6 +160,9 @@ start, end = "# duodeck-installscripts\n", "# duodeck-installscripts end\n"
 lines = start + """if [ "$#" -eq 4 ] && [ "${1##*/}" = proton ] && [ "$2" = run ] && [ "${3##*/}" = iscriptevaluator.exe ] &&
     env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 -I /usr/lib/duodeck/proton/user_settings.py "$2" "$3" "$4"; then
     exit 0
+fi
+if [ "${1##*/}" = proton ] && [ "$2" = run ] && [ -f "${1%/*}/duodeck-tool.json" ]; then
+    case "${3##*/}" in d3ddriverquery*.exe) exit 1 ;; esac
 fi
 """ + end
 text = open(path).read()

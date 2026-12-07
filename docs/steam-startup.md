@@ -54,5 +54,18 @@ The movie plays in a Steam window, on the renderer thread that all of Steam's wi
 - Steam plays a second, blurred copy under the movie for the sides of screens wider than 16:9. At 4:3 the movie covers
   it, yet it doubled the decoding. `steam-effects` option `moviegutter` hides it, and a hidden video is not decoded.
 
+- At every start Steam runs its Direct3D driver query (`d3ddriverquery64.exe`, for its shader cache) through each
+  compatibility tool it did not install, one after another. DuoDeck's tools answer it with a failure, but each answer
+  still cost a container of Steam's runtime: 12 containers over about 65 s, from the movie on. The lines
+  `duodeck-steam` adds to the runtime's `_v2-entry-point` ([games.md](games.md)) now give the same answer before the
+  container, and the 12 queries take 3 s. Three alternating starts each: home screen at 54.3-59.1 s instead of
+  57.2-59.3 s, and the slowest movie frame took 65-89 ms instead of 90-127 ms.
+
+- Steam, its web helper and PipeWire raise the priority of some of their threads (the web helper its compositor and
+  video threads to nice -1, PipeWire to -11), and every such request failed. `steam-session.service` now sets
+  `LimitNICE=-11`. Three starts with both changes: 2-5 movie frames over 50 ms and 10-11 dropped frames, against 3-12
+  and 7-37 with the query change alone. Home screen at 55.0-55.5 s. Moving through the home screen with the D-pad, 2
+  alternating fresh sessions each: 39.3 frames on screen per s with the limit, 37.8-40.1 without.
+
 The CPU stays saturated while the movie plays, since Steam is loading at the same time, so a few frames still come
-late (50-90 ms instead of 33 ms).
+late (50-130 ms instead of 33 ms).

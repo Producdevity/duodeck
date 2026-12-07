@@ -21,6 +21,9 @@ UtmpMode=user
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SEAT=seat0 XDG_VTNR=1
 ExecStartPre=+/usr/bin/chvt 1
 ExecStartPre=+/usr/local/bin/duodeck-session-prep
+# Steam, its web helper and PipeWire raise their own threads' priority, PipeWire the most (nice -11). Without this
+# limit every such request failed, and the start-up movie dropped more frames (docs/steam-startup.md).
+LimitNICE=-11
 # pressure-vessel's bwrap refuses to run with ambient capabilities.
 ExecStart=/usr/bin/setpriv --ambient-caps -all --inh-caps -all -- /usr/local/bin/duodeck-session
 ExecStop=-/usr/local/bin/duodeck-session-stop
