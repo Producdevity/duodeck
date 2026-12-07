@@ -8,7 +8,7 @@ for t in "$here"/*-test.sh "$here"/*-test.py; do
   [ -e "$t" ] || continue
   total=$((total + 1))
   case $t in
-    *.py) cmd="python3 -I $t" ;;
+    *.py) cmd="python3 -I -B $t" ;;
     *) cmd="sh $t" ;;
   esac
   if $cmd >/tmp/duodeck-test.$$ 2>&1; then
