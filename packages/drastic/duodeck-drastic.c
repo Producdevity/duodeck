@@ -12,8 +12,9 @@
 // frames at a time, so frames arrive in bursts and the CPU spins. After a start-up stall the buffer stays full,
 // because DraStic runs behind its clock and only the audio can let it go on.
 //
-// 3D threads miss a wake-up at start-up now and then and wait for each other for good (white screens), so DraStic's
-// condition-variable waits time out every few milliseconds.
+// video_3d_run_thread parks with one pthread_cond_wait and no predicate, and video_3d_start_rendering wakes it without
+// the mutex, so a wake-up that comes first is lost and the 3D threads wait for each other for good (white screens).
+// DraStic is closed source, so its condition-variable waits time out every 5 ms and its loop re-checks.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

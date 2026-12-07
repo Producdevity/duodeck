@@ -42,13 +42,17 @@ pm_platform_helper() {
     fi
 }
 
-# PortMaster's get_controls does not know DuoDeck's controllers, so it puts its whole gamecontrollerdb.txt (over 400 KiB)
-# into sdl_controllerconfig, and ports export that as SDL_GAMECONTROLLERCONFIG. Linux refuses to start a program with
-# an environment string over 128 KiB ("Argument list too long"). Keep the mappings of the connected controllers, which
-# in the Steam session include Steam's virtual controller.
-eval "duodeck_get_controls() $(declare -f get_controls | tail -n +2)"
+# PortMaster's get_controls matches none of DuoDeck's controllers and puts the whole gamecontrollerdb.txt (over 400 KiB)
+# into sdl_controllerconfig, which ports export as SDL_GAMECONTROLLERCONFIG. Linux fails exec with an environment string
+# over 128 KiB (MAX_ARG_STRLEN). As mod_nuubOS.txt does, define get_controls here: the environment gets the mappings of
+# the connected controllers (in the Steam session that includes Steam's virtual controller), SDL the full file.
 get_controls() {
-    duodeck_get_controls "$@"
+    ANALOGSTICKS="2"
+    LOWRES="N"
+    DEVICE="${1}"
+    param_device="${2}"
+    export SDL_GAMECONTROLLERCONFIG_FILE="/tmp/gamecontrollerdb.txt"
+    cp "$controlfolder/gamecontrollerdb.txt" "$SDL_GAMECONTROLLERCONFIG_FILE"
     local id bus vendor product version guids=""
     for id in /sys/class/input/js*/device/id; do
         [ -d "$id" ] || continue
@@ -56,6 +60,7 @@ get_controls() {
         read -r product <"$id/product"; read -r version <"$id/version"
         guids="$guids|${bus:2:2}${bus:0:2}0000${vendor:2:2}${vendor:0:2}0000${product:2:2}${product:0:2}0000${version:2:2}${version:0:2}0000"
     done
+    sdl_controllerconfig=""
     if [ -n "$guids" ]; then
         sdl_controllerconfig="$(grep -E "^(${guids#|})," "$SDL_GAMECONTROLLERCONFIG_FILE")"
     fi

@@ -90,7 +90,6 @@ done
 check "suspend uses s2idle" grep -qx 'MemorySleepMode=s2idle' $r/etc/systemd/sleep.conf.d/50-duodeck.conf
 check "systemd's own suspend unit" test ! -e $r/etc/systemd/system/systemd-suspend.service
 check "sleep hook" test -x $r/usr/lib/systemd/system-sleep/duodeck
-check "no service watchdog through a sleep" grep -qx 'WatchdogSec=0' $r/etc/systemd/system/systemd-logind.service.d/10-duodeck-no-watchdog.conf
 check "fstab: /home does not stop the boot" grep -Eq '^PARTLABEL=duodeck-home /home ext4 [^ ]*nofail' $r/etc/fstab
 check "repart: root" grep -q 'Type=root-arm64' $r/etc/repart.d/50-root.conf
 check "repart: home" grep -q 'Label=duodeck-home' $r/etc/repart.d/60-home.conf

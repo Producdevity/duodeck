@@ -76,9 +76,9 @@ trackpads through a uinput device and a patched InputPlumber; see [docs/bottom-s
 - Audio: RK817 codec (ALSA card `rk817_ext`).
 - Wi-Fi: Realtek RTL8821CS on SDIO (`rtw88_8821cs`).
 - **Sleep**: the kernel offers `s2idle` and `deep`. Steam's Sleep, idle sleep and closing the lid suspend with `s2idle`
-  (`/etc/systemd/sleep.conf.d/50-duodeck.conf`); the lid and the power key wake it. **`s2idle` on the device itself is not
-  verified yet.** `deep` does not come back: a `deep` suspend with a 20 s RTC alarm stayed asleep through the alarm and a
-  power key press, and the device had to be powered off by holding the power key (the kernel has no RAM console, so the
+  (`/etc/systemd/sleep.conf.d/50-duodeck.conf`); the lid and the power key wake it. `s2idle` is verified with an RTC wake
+  (200 s, kernel 7.2.11). `deep` does not come back: a `deep` suspend with a 20 s RTC alarm stayed asleep through the
+  alarm and a power key press, and the device had to be powered off by holding the power key (the kernel has no RAM console, so the
   hang point is unknown).
   - Before sleeping, InputPlumber unplugs its virtual Deck pad (`inputplumber-suspend.service`), because `vhci_hcd`
     refuses to suspend with a device attached (`-EBUSY`).
@@ -86,9 +86,8 @@ trackpads through a uinput device and a patched InputPlumber; see [docs/bottom-s
     (`duodeck-sleep-wifi`, retried), and after a sleep Steam started tells Steam's UI the system resumed (`steam-ui-resume`,
     `SuspendResumeStore.InitiateResume()` over steam-effects' DevTools relay); otherwise Steam stays on its "going to
     sleep" video with the game frozen.
-  - systemd's 3 min `WatchdogSec` is off for its own services (`10-duodeck-no-watchdog.conf`): the monotonic clock runs
-    through an s2idle sleep, so a longer sleep would get them killed on wake. The SoC watchdog (`RuntimeWatchdogSec=40s`,
-    `dw_wdt`) does not fire during a sleep (its suspend callback gates its clocks).
+  - systemd's service watchdogs use `CLOCK_MONOTONIC`, which stops during s2idle, so they stay on. The SoC watchdog
+    (`RuntimeWatchdogSec=40s`, `dw_wdt`) gates its clocks in suspend.
   - `duodeck-sleep status` lists the wake sources; `duodeck-sleep test [secs]` sleeps with an RTC alarm as fallback and
     prints what woke the device (needs someone at the device).
 

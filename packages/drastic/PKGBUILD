@@ -13,7 +13,7 @@ options=(!strip !debug)
 source=("drastic-$pkgver.tar.gz::https://github.com/ROCKNIX/packages/raw/e09577d0c3bddf82501196da28e51b570579b8ba/drastic.tar.gz"
         duodeck-drastic.c)
 sha256sums=('b7bbeb7493bcc355619880c0929cf2709e264f0785ab709a9c305e73b1199b30'
-            '600c17247303c8809930bb33dc853e3a5c29b0a02af064c9cfae35a6eab355bc')
+            'ed55400b87156884b0cfd2ff20887c1f3170359bb63b891ff2143bcdf1b10ae1')
 
 build() {
   gcc -O2 -Wall -Wextra -Werror -shared -fPIC -o duodeck-drastic.so duodeck-drastic.c -ldl

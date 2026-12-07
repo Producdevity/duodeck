@@ -7,8 +7,8 @@ script=$1
 [ -f "$script" ] || { echo "duodeck-port: no launch script: $script" >&2; exit 1; }
 shift
 unset LD_PRELOAD
-# Valve's libsteam_api.so finds the Steam client only through $HOME/.steam, which the port's home lacks, so a port's own
-# copy fails SteamAPI_Init. .config, .local and .cache link to the real ones.
+# Valve's libsteam_api.so looks for the Steam client only in $HOME/.steam (steam.pid, steamclient.so) and has no
+# setting to turn that off, so a port's own copy would reach the signed-in account. Its home has no .steam.
 real_home=${HOME:?}
 export HOME=$real_home/.duodeck-port-home
 for d in .config .local .cache; do

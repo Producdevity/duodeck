@@ -28,9 +28,9 @@ from its GitHub page, checked against the release's `.md5`) on first start.
   unmounts what a port left mounted, as Steam counts the game as running while a `squashfuse` process remains.
 - **Environment.** Both wrappers drop Steam's `LD_LIBRARY_PATH` and `LD_PRELOAD`. `PM_CUR_TTY=/dev/null` and
   `CUR_TTY=/dev/null` (`steam` cannot write `/dev/tty0`).
-- **No Steam account access.** Valve's `libsteam_api.so` finds Steam through `$HOME/.steam`. `duodeck-port` gives ports
-  `~/.duodeck-port-home` as `HOME`, with links to the real `.config`, `.local` and `.cache` and no `.steam`, so
-  `SteamAPI_Init` fails as with Steam not running and a port cannot reach the signed-in account. Files a port writes
+- **No Steam account access.** Valve's `libsteam_api.so` finds Steam only through `$HOME/.steam` and has no switch
+  to turn that off. `duodeck-port` gives ports `~/.duodeck-port-home` as `HOME`, with links to the real `.config`,
+  `.local` and `.cache` and no `.steam`, so `SteamAPI_Init` fails as with Steam not running and a port cannot reach the signed-in account. Files a port writes
   straight into `$HOME` go to that folder.
 - **Graphics.** Ports draw into gamescope through Xwayland. PortMaster's default gl4es on GBM needs the DRM device that
   gamescope holds, so `libgl_DuoDeck.txt` leaves gl4es off and ports use Mesa's OpenGL, as on ROCKNIX. `duodeck-port`
@@ -43,8 +43,9 @@ from its GitHub page, checked against the release's `.md5`) on first start.
   textures correct. The system Mesa stays as it is for everything else.
 - **Controls.** Steam Input stays on for port shortcuts: ports see Steam's virtual controller, which is in SDL's
   controller database, and `gptokeyb` works with it. PortMaster does not know DuoDeck's controllers, so
-  `mod_DuoDeck.txt` keeps only the mappings of connected controllers (the full 460 KB `gamecontrollerdb.txt` would exceed
-  Linux's 128 KiB limit on one environment string).
+  `mod_DuoDeck.txt` defines `get_controls` (as PortMaster's nuubOS module does): ports export only the mappings of
+  connected controllers as `SDL_GAMECONTROLLERCONFIG`, and SDL gets the full file through `SDL_GAMECONTROLLERCONFIG_FILE`
+  (the 460 KB `gamecontrollerdb.txt` as one environment string would exceed Linux's 128 KiB limit).
 
 ### Steam shortcuts
 
