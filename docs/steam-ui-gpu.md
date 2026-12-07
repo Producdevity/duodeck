@@ -121,7 +121,7 @@ for the web helper start. It:
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4, so opening
    them never blocks;
-2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,glowoff,heroshade,barclip,launchwait,holdrelease <dir>`
+2. starts `/usr/lib/duodeck/steam-effects anim,backdrop,roothas,rvscroll,navpin,phfocus,blurfade,glowoff,heroshade,barclip,moviegutter,launchwait,holdrelease <dir>`
    (only `launchwait,holdrelease` with `STEAM_UI_LIGHT_EFFECTS=0`), which
    opens the FIFOs and removes the directory;
 3. starts the web helper with Chromium's `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
@@ -138,7 +138,11 @@ carry the pipe: bash marks its fds close-on-exec.
 
 `steam-effects` attaches to each Steam UI window (`about:blank` page targets, never web pages) and adds one style element
 built from the window's own stylesheets, so it follows Steam's renamed classes. The style is rebuilt when Steam adds
-stylesheets. The options are listed in the script's header; the default set is:
+stylesheets. All windows run on one renderer thread, and each loads the same three sheets (about 25 000 rules), so
+what a window finds in a sheet is kept in Steam's `localStorage` under the sheet's URL, rule count, the script's
+version and the options; the next window, and the next Steam start, rewrite only the rules found. Scanning every window
+held that thread for 4-11 s per window during start, about 38 s in all, and froze the start-up movie
+([Start-up movie](steam-startup.md#start-up-movie)). The options are listed in the script's header; the default set is:
 
 | Option | What it does |
 | --- | --- |
@@ -152,6 +156,7 @@ stylesheets. The options are listed in the script's header; the default set is:
 | `glowoff` | The blurred, saturated copy behind a focused home capsule (3 px) or library cover (50 px, a yellow halo) is not drawn: one blur pass on every frame of a move |
 | `heroshade` | The hero art's `brightness(50%)` filter becomes a 50 % black layer. Same look (max difference 2 of 255), one render pass less |
 | `barclip` | On a game's page, content scrolled under the 40 px status bar is clipped at the bar. The page stops scrolling when the sticky tabs reach the top, which left the Steam Cloud line behind the clock and icons. CSS scroll-driven animation: no script and no work at rest |
+| `moviegutter` | The blurred copy of the start-up movie that Steam plays under it, to fill the sides on screens wider than 16:9, is not played on narrower screens, where the movie covers it. It doubled the decoding and added a blur pass |
 
 `steam-effects` keeps reading the pipe until the browser exits, so the browser never blocks on it. If `steam-effects`
 dies, the browser keeps running and open windows keep their style; windows opened later stay stock until the next web

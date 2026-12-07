@@ -45,3 +45,15 @@ according to `STARTUP_MOVIE` in `/etc/duodeck/session.conf`:
 
 A `steam_os_startup.webm` of your own in that folder is kept. `duodeck-steam` replaces only a file it placed itself,
 which it recognises by its content or by the checksum in `.duodeck-movie`.
+
+The movie plays in a Steam window, on the renderer thread that all of Steam's windows share. Two things made it stall
+(`.agents/evidence/startup-movie-2026-12-07.md`):
+
+- `steam-effects` scanned the about 25 000 style rules of every new window, 4-11 s per window, about 38 s per start.
+  The movie stood still for 7-15 s, and Steam stops the movie 30 s after its window opens, so it was often cut short.
+  What a window finds in a sheet is now kept in `localStorage` and reused ([steam-ui-gpu.md](steam-ui-gpu.md)).
+- Steam plays a second, blurred copy under the movie for the sides of screens wider than 16:9. At 4:3 the movie covers
+  it, yet it doubled the decoding. `steam-effects` option `moviegutter` hides it, and a hidden video is not decoded.
+
+The CPU stays saturated while the movie plays, since Steam is loading at the same time, so a few frames still come
+late (50-90 ms instead of 33 ms).

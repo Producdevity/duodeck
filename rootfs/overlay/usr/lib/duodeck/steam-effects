@@ -7,7 +7,8 @@ steam-shims/taskset starts this next to steamwebhelper, which gets --remote-debu
 and fd 4 on <fifo-dir>/out. This writes DevTools commands to in and reads replies from out, then removes the
 directory. No port is opened; root reaches the same pipe through a Unix socket (Relay below). Each Steam UI window
 (page targets on about:blank, never web pages) gets a style element built from the window's own stylesheets and
-rebuilt when Steam adds styles. <options> is a comma list:
+rebuilt when Steam adds styles; what a window finds in a sheet is kept for the others in Steam's localStorage.
+<options> is a comma list:
   anim      decorative animations that run 10 s or longer stop (the home screen's slow hero zoom, the focus pulse);
             Steam otherwise draws 20 frames per s for about 50 s after every move on the home screen
   backdrop  background blurs (backdrop-filter) go; the panel behind gets a more opaque background instead
@@ -29,6 +30,8 @@ rebuilt when Steam adds styles. <options> is a comma list:
             .gpfocuswithin while such a selector exists (about 900 elements, 150-300 ms, each time Quick Access opens
             or closes); Steam's controller focus moves DOM focus too, so :focus-within matches the same fields
   navpin    in SharedJSContext, Steam's focus mode stays on the controller after mouse, touch or trackpad input
+  moviegutter  the blurred copy of the start-up movie behind it, which only fills the sides of screens wider than
+            16:9, is not played on narrower screens: decoded and blurred under the movie, it doubled the movie's cost
   heroshade the home screen's hero art keeps its look with a 50 % black layer over it instead of a brightness(50%)
             filter, which costs a render pass on every frame that redraws it
   shinefx   the shine sweep over a focused home capsule keeps Steam's timing and positions, but moves a wider copy
@@ -54,6 +57,7 @@ rebuilt when Steam adds styles. <options> is a comma list:
             release to SharedJSContext as a key event, which the page handles before Steam's own release message
             (not a visual effect)
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
+import hashlib
 import json
 import os
 import queue
@@ -156,6 +160,11 @@ PAGE_JS = r"""
   // Class names are from Steam CLSTAMP 11201321: LibraryItemBox WYgDg9NyCcMIVuMyZ_NBC, CarouselGameLabelWrapper
   // ZkD6We6MqGbOsa9K3yiY3 (shown state _3tdVJpA0NVV1y7pIQ87DkB).
   const CSS = {
+    // Steam's start-up movie has a muted, blurred copy under it that fills the bars beside the movie on screens wider
+    // than 16:9 (sp.css contenthash 5bb60374dedfac4de374: container j78ibJaZ9aRJEMt_g81_F, copy _2VUyPtEOlkX8X1EiyplQ70).
+    // Steam hides it only below 16:19; in between the movie covers it, yet it is decoded and blurred. Hidden, it is
+    // not decoded.
+    moviegutter: ['@media (max-aspect-ratio: 178/100){.j78ibJaZ9aRJEMt_g81_F video._2VUyPtEOlkX8X1EiyplQ70{display:none}}'],
     heroshade: [
       '._3Mp8R2wnoCl6ko0HAX8IHE{filter:none!important}',
       '._30D-80Lg-Luy-KxOumBlaY ._1SRoxsfD-XkekIXfr0ofs3::after{content:"";position:absolute;inset:0;' +
@@ -185,14 +194,30 @@ PAGE_JS = r"""
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.gpfocus::after{animation:none!important}',
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus{animation:none!important}'],
   };
-  const build = () => {
-    const out = [], seen = new Set(), found = [], ph = [];
-    const walk = (rules, cond) => {
-      for (const r of rules) {
+  // A sheet's override rules and the index paths of its rules to rewrite. Every Steam window loads the same sheets
+  // (about 25000 rules, URLs with a content hash), so the result is kept in Steam's localStorage, one entry per sheet.
+  const stored = (sheet, key, e) => {
+    const slot = 'duodeck-steam-effects ' + sheet.href.split('?')[0];
+    try {
+      if (e) return localStorage.setItem(slot, JSON.stringify([key, e]));
+      const v = JSON.parse(localStorage.getItem(slot));
+      return v && v[0] === key ? v[1] : null;
+    } catch (x) { return null; }
+  };
+  const scan = (sheet) => {
+    const rules = sheet.cssRules;
+    const key = sheet.href && JSON.stringify([__VERSION__, opts, sheet.href, rules.length]);
+    const hit = key && stored(sheet, key);
+    if (hit) return hit;
+    const e = { out: [], found: [], ph: [] }, seen = new Set();
+    const walk = (rules, cond, path) => {
+      for (let i = 0; i < rules.length; i++) {
+        const r = rules[i];
         if (r instanceof CSSStyleRule) {
-          if (opts.roothas && r.selectorText.includes(':has(')) found.push([r.parentRule || r.parentStyleSheet, r]);
-          else if (opts.phfocus && r.selectorText.includes('gpfocuswithin') && r.selectorText.includes('placeholder'))
-            ph.push([r.parentRule || r.parentStyleSheet, r]);
+          const sel = r.selectorText;
+          if (opts.roothas && sel.includes(':has(')) e.found.push([[...path, i], sel]);
+          else if (opts.phfocus && sel.includes('gpfocuswithin') && sel.includes('placeholder'))
+            e.ph.push([[...path, i], sel]);
           const s = r.style, decl = [];
           if (opts.anim && s.animationName && s.animationName !== 'none') {
             // in a list of animations only the long ones stop, before their first frame
@@ -201,61 +226,85 @@ PAGE_JS = r"""
             else if (long.some(x => x))
               decl.push('animation-play-state:' + long.map(x => x ? 'paused' : 'running').join(', ') + '!important');
           }
-          if (opts.backdrop && s.backdropFilter && s.backdropFilter !== 'none') {
+          const backdrop = opts.backdrop && s.backdropFilter;
+          if (backdrop && backdrop !== 'none') {
             decl.push('backdrop-filter:none!important');
             const bg = opaque(s.backgroundColor);
-            const b = /brightness\(([\d.]+)(%?)\)/.exec(s.backdropFilter);
+            const b = /brightness\(([\d.]+)(%?)\)/.exec(backdrop);
             const dim = b ? 1 - parseFloat(b[1]) / (b[2] ? 100 : 1) : 0;
             if (bg) decl.push('background-color:' + bg + '!important');
             else if (dim > 0.05 && !s.backgroundColor && !s.background)
               decl.push('background-color:rgba(0, 0, 0, ' + Math.min(0.9, dim + 0.15).toFixed(2) + ')!important');
           }
-          if (opts.filter && /blur\(/.test(s.filter))
-            decl.push('filter:' + (s.filter.replace(/blur\([^)]*\)/g, '').trim() || 'none') + '!important');
-          if (opts.blurfade && /blur\(/.test(s.filter) && /opacity|all/.test(s.transitionProperty) &&
-              s.transitionDuration.split(',').some(x => parseFloat(x) > 0))
-            decl.push('transition:none!important');
-          if (opts.glowoff && /saturate\(3\)\s+brightness\((2|200%)\)\s+blur\(/.test(s.filter))
-            decl.push('display:none!important');
+          const filter = (opts.filter || opts.blurfade || opts.glowoff) && s.filter;
+          if (filter && /blur\(/.test(filter)) {
+            if (opts.filter) decl.push('filter:' + (filter.replace(/blur\([^)]*\)/g, '').trim() || 'none') + '!important');
+            if (opts.blurfade && /opacity|all/.test(s.transitionProperty) &&
+                s.transitionDuration.split(',').some(x => parseFloat(x) > 0))
+              decl.push('transition:none!important');
+            if (opts.glowoff && /saturate\(3\)\s+brightness\((2|200%)\)\s+blur\(/.test(filter))
+              decl.push('display:none!important');
+          }
           if (opts.blend && s.mixBlendMode && s.mixBlendMode !== 'normal') decl.push('mix-blend-mode:normal!important');
           if (decl.length) {
-            const rule = r.selectorText + '{' + decl.join(';') + '}', full = cond ? cond + '{' + rule + '}' : rule;
-            if (!seen.has(full)) { seen.add(full); out.push(full); }
+            const rule = sel + '{' + decl.join(';') + '}', full = cond ? cond + '{' + rule + '}' : rule;
+            if (!seen.has(full)) { seen.add(full); e.out.push(full); }
           }
         } else if (r.cssRules && !(r instanceof CSSKeyframesRule)) {
           const c = r instanceof CSSMediaRule ? '@media ' + r.conditionText :
                     r instanceof CSSSupportsRule ? '@supports ' + r.conditionText : null;
-          walk(r.cssRules, c || cond);
+          walk(r.cssRules, c || cond, [...path, i]);
         }
       }
     };
+    walk(rules, null, []);
+    if (key) stored(sheet, key, e);
+    return e;
+  };
+  // Replaces the rule at path in place (insert before, delete the old one), so no other rule changes index.
+  const replace = (sheet, path, sel, make) => {
+    let parent = sheet;
+    for (let k = 0; k < path.length - 1 && parent; k++) parent = parent.cssRules && parent.cssRules[path[k]];
+    const i = path[path.length - 1], r = parent && parent.cssRules && parent.cssRules[i];
+    if (!r || r.selectorText !== sel) return false;
+    const next = make(sel);
+    if (next === null) return false;
+    try {
+      parent.insertRule(next + r.cssText.slice(sel.length), i);
+      parent.deleteRule(i + 1);
+      return true;
+    } catch (e) { return false; }
+  };
+  const done = new WeakMap();  // sheet -> [its rule count, its override rules]
+  const build = () => {
+    const out = [], seen = new Set(), before = has.keys.size;
+    let rewrote = false;
     for (const sheet of document.styleSheets) {
       if (sheet.ownerNode && sheet.ownerNode.id === 'duodeck-steam-effects') continue;
-      try { walk(sheet.cssRules, null); } catch (e) {}
-    }
-    for (const [parent, r] of ph) {
-      const list = split(r.selectorText);
-      const keep = list.filter(x => !(/\.gpfocuswithin(?![\w-])[^\s>+~]*[\s>+~].*placeholder$/.test(x) &&
-                                     list.includes(x.replace(/\.gpfocuswithin(?![\w-])/, ':focus-within'))));
-      if (!keep.length || keep.length === list.length) continue;
-      const i = [...parent.cssRules].indexOf(r);
+      let d = done.get(sheet);
       try {
-        parent.insertRule(keep.join(', ') + r.cssText.slice(r.selectorText.length), i);
-        parent.deleteRule(i + 1);
-      } catch (e) {}
-    }
-    const before = has.keys.size;
-    for (const [parent, r] of found) {
-      const sel = split(r.selectorText).map(rewrite).join(', ');
-      if (sel === r.selectorText) continue;
-      const i = [...parent.cssRules].indexOf(r);
-      try {
-        parent.insertRule(sel + r.cssText.slice(r.selectorText.length), i);
-        parent.deleteRule(i + 1);
-      } catch (e) {}
+        if (!d || d[0] !== sheet.cssRules.length) {
+          const e = scan(sheet);
+          for (const [path, sel] of e.ph) {
+            replace(sheet, path, sel, (sel) => {
+              const list = split(sel);
+              const keep = list.filter(x => !(/\.gpfocuswithin(?![\w-])[^\s>+~]*[\s>+~].*placeholder$/.test(x) &&
+                                             list.includes(x.replace(/\.gpfocuswithin(?![\w-])/, ':focus-within'))));
+              return !keep.length || keep.length === list.length ? null : keep.join(', ');
+            });
+          }
+          for (const [path, sel] of e.found) {
+            if (replace(sheet, path, sel, (sel) => { const n = split(sel).map(rewrite).join(', '); return n === sel ? null : n; }))
+              rewrote = true;
+          }
+          d = [sheet.cssRules.length, e.out];
+          done.set(sheet, d);
+        }
+      } catch (e) { continue; }
+      for (const x of d[1]) if (!seen.has(x)) { seen.add(x); out.push(x); }
     }
     if (has.keys.size !== before) hasWatch();
-    if (found.length) hasUpdate();
+    if (rewrote) hasUpdate();
     let el = document.getElementById('duodeck-steam-effects');
     if (!el) { el = document.createElement('style'); el.id = 'duodeck-steam-effects'; }
     if (opts.rvscroll)
@@ -1023,7 +1072,9 @@ def main():
         shared_scripts = {"snapscroll": SNAPSCROLL_JS, "navpin": NAVPIN_JS, "focusfirst": FOCUSFIRST_JS,
                           "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS, "holdrelease": HOLDRELEASE_JS}
         shared = ";\n".join(js for k, js in shared_scripts.items() if opts.get(k))
-        page = PAGE_JS.replace("__OPTS__", json.dumps(opts)) if set(opts) - set(shared_scripts) else None
+        version = hashlib.sha1(PAGE_JS.encode()).hexdigest()[:12]
+        page = (PAGE_JS.replace("__OPTS__", json.dumps(opts)).replace("__VERSION__", json.dumps(version))
+                if set(opts) - set(shared_scripts) else None)
         shared_sessions = set()
         if opts.get("holdrelease"):
             DpadWatch(pipe, shared_sessions)
