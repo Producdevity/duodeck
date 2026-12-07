@@ -43,6 +43,9 @@ rebuilt when Steam adds styles; what a window finds in a sheet is kept for the o
             to load the game's details and leave its login screen instead of stalling at ShowInterstitials
   holdrelease  (not a visual effect) a held direction stops when the controller reports the release: reads
             InputPlumber's virtual Steam controller and sends the release to SharedJSContext as a key event
+Each option checks the running client for what it changes (the CSS classes its rules name, the modules and functions
+of Steam's scripts) and stays off where they are missing. The log, once per option and state: "steam-effects: <option>
+on|off[: reason]", after the client build.
 Whatever the options, brightness levels the bottom screen app writes to $XDG_RUNTIME_DIR/duodeck-steam-brightness are
 set through Steam (duodeck_steam_display.py).
 This keeps reading until the browser exits, whatever happens, so the browser never blocks writing to the pipe."""
@@ -61,9 +64,14 @@ import time
 sys.path.insert(0, "/usr/lib/duodeck/python")
 from duodeck_steam_display import Bridge  # noqa: E402
 
+# Runtime.addBinding makes duodeckReport(json) call the browser, which hands it to Reports
+REPORT_JS = r"""const client = (/Valve Steam Client[^\/]*\/[^\/]*\/(\d+)/.exec(navigator.userAgent) || [])[1] || '';
+  const report = (n, s, d) => { try { self.duodeckReport(JSON.stringify({ n, s, d, b: client })); } catch (e) {} };"""
+
 PAGE_JS = r"""
 (() => {
   const opts = __OPTS__;
+  __REPORT__
   const total = (s) => {
     const d = s.animationDuration.split(',').map(x => parseFloat(x) * (x.trim().endsWith('ms') ? 0.001 : 1));
     const n = s.animationIterationCount.split(',').map(x => x.trim() === 'infinite' ? Infinity : parseFloat(x));
@@ -182,6 +190,11 @@ PAGE_JS = r"""
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.gpfocus::after{animation:none!important}',
       '.BasicUI .WYgDg9NyCcMIVuMyZ_NBC.Focusable:focus{animation:none!important}'],
   };
+  // An option with CSS above applies only if the style sheets still have every class its rules name.
+  const CLASS_RE = /\.(-?[_a-zA-Z][\w-]*)/g;
+  const NEEDS = {};
+  for (const k of Object.keys(CSS)) NEEDS[k] = [...new Set([...CSS[k].join('\n').matchAll(CLASS_RE)].map(m => m[1]))];
+  const WANT = new Set(Object.values(NEEDS).flat());
   // Every Steam window loads the same sheets (~25000 rules), so each sheet's scan is cached in localStorage
   const stored = (sheet, key, e) => {
     const slot = 'duodeck-steam-effects ' + sheet.href.split('?')[0];
@@ -196,12 +209,14 @@ PAGE_JS = r"""
     const key = sheet.href && JSON.stringify([__VERSION__, opts, sheet.href, rules.length]);
     const hit = key && stored(sheet, key);
     if (hit) return hit;
-    const e = { out: [], found: [], ph: [] }, seen = new Set();
+    const e = { out: [], found: [], ph: [], cls: [], n: {} }, seen = new Set(), cls = new Set();
+    const tally = (k) => { e.n[k] = (e.n[k] || 0) + 1; };
     const walk = (rules, cond, path) => {
       for (let i = 0; i < rules.length; i++) {
         const r = rules[i];
         if (r instanceof CSSStyleRule) {
           const sel = r.selectorText;
+          for (const m of sel.matchAll(CLASS_RE)) if (WANT.has(m[1])) cls.add(m[1]);
           if (opts.roothas && sel.includes(':has(')) e.found.push([[...path, i], sel]);
           else if (opts.phfocus && sel.includes('gpfocuswithin') && sel.includes('placeholder'))
             e.ph.push([[...path, i], sel]);
@@ -212,10 +227,12 @@ PAGE_JS = r"""
             if (long.length === 1 && long[0]) decl.push('animation:none!important');
             else if (long.some(x => x))
               decl.push('animation-play-state:' + long.map(x => x ? 'paused' : 'running').join(', ') + '!important');
+            if (long.some(x => x)) tally('anim');
           }
           const backdrop = opts.backdrop && s.backdropFilter;
           if (backdrop && backdrop !== 'none') {
             decl.push('backdrop-filter:none!important');
+            tally('backdrop');
             const bg = opaque(s.backgroundColor);
             const b = /brightness\(([\d.]+)(%?)\)/.exec(backdrop);
             const dim = b ? 1 - parseFloat(b[1]) / (b[2] ? 100 : 1) : 0;
@@ -225,14 +242,24 @@ PAGE_JS = r"""
           }
           const filter = (opts.filter || opts.blurfade || opts.glowoff) && s.filter;
           if (filter && /blur\(/.test(filter)) {
-            if (opts.filter) decl.push('filter:' + (filter.replace(/blur\([^)]*\)/g, '').trim() || 'none') + '!important');
+            if (opts.filter) {
+              decl.push('filter:' + (filter.replace(/blur\([^)]*\)/g, '').trim() || 'none') + '!important');
+              tally('filter');
+            }
             if (opts.blurfade && /opacity|all/.test(s.transitionProperty) &&
-                s.transitionDuration.split(',').some(x => parseFloat(x) > 0))
+                s.transitionDuration.split(',').some(x => parseFloat(x) > 0)) {
               decl.push('transition:none!important');
-            if (opts.glowoff && /saturate\(3\)\s+brightness\((2|200%)\)\s+blur\(/.test(filter))
+              tally('blurfade');
+            }
+            if (opts.glowoff && /saturate\(3\)\s+brightness\((2|200%)\)\s+blur\(/.test(filter)) {
               decl.push('display:none!important');
+              tally('glowoff');
+            }
           }
-          if (opts.blend && s.mixBlendMode && s.mixBlendMode !== 'normal') decl.push('mix-blend-mode:normal!important');
+          if (opts.blend && s.mixBlendMode && s.mixBlendMode !== 'normal') {
+            decl.push('mix-blend-mode:normal!important');
+            tally('blend');
+          }
           if (decl.length) {
             const rule = sel + '{' + decl.join(';') + '}', full = cond ? cond + '{' + rule + '}' : rule;
             if (!seen.has(full)) { seen.add(full); e.out.push(full); }
@@ -245,6 +272,7 @@ PAGE_JS = r"""
       }
     };
     walk(rules, null, []);
+    e.cls = [...cls];
     if (key) stored(sheet, key, e);
     return e;
   };
@@ -262,33 +290,46 @@ PAGE_JS = r"""
       return true;
     } catch (e) { return false; }
   };
-  const done = new WeakMap();  // sheet -> [its rule count, its override rules]
+  const done = new WeakMap();  // sheet -> [its rule count, its override rules, its needed classes, rules per option]
+  const states = {}, counts = {}, classes = new Set();
+  let settled = 0, rules = 0;
+  // a window without Steam's large style sheets (a bare popup) has nothing to say
+  const settle = () => { if (rules >= 1000) for (const [k, v] of Object.entries(states)) report(k, v[0], v[1]); };
   const build = () => {
     const out = [], seen = new Set(), before = has.keys.size;
     let rewrote = false;
+    classes.clear();
+    rules = 0;
+    for (const k of Object.keys(counts)) delete counts[k];
     for (const sheet of document.styleSheets) {
       if (sheet.ownerNode && sheet.ownerNode.id === 'duodeck-steam-effects') continue;
       let d = done.get(sheet);
       try {
         if (!d || d[0] !== sheet.cssRules.length) {
           const e = scan(sheet);
+          const n = Object.assign({}, e.n);
           for (const [path, sel] of e.ph) {
-            replace(sheet, path, sel, (sel) => {
+            if (replace(sheet, path, sel, (sel) => {
               const list = split(sel);
               const keep = list.filter(x => !(/\.gpfocuswithin(?![\w-])[^\s>+~]*[\s>+~].*placeholder$/.test(x) &&
                                              list.includes(x.replace(/\.gpfocuswithin(?![\w-])/, ':focus-within'))));
               return !keep.length || keep.length === list.length ? null : keep.join(', ');
-            });
+            })) n.phfocus = (n.phfocus || 0) + 1;
           }
           for (const [path, sel] of e.found) {
-            if (replace(sheet, path, sel, (sel) => { const n = split(sel).map(rewrite).join(', '); return n === sel ? null : n; }))
+            if (replace(sheet, path, sel, (sel) => { const r = split(sel).map(rewrite).join(', '); return r === sel ? null : r; })) {
               rewrote = true;
+              n.roothas = (n.roothas || 0) + 1;
+            }
           }
-          d = [sheet.cssRules.length, e.out];
+          d = [sheet.cssRules.length, e.out, e.cls, n];
           done.set(sheet, d);
         }
       } catch (e) { continue; }
       for (const x of d[1]) if (!seen.has(x)) { seen.add(x); out.push(x); }
+      rules += d[0];
+      for (const x of d[2]) classes.add(x);
+      for (const [k, v] of Object.entries(d[3])) counts[k] = (counts[k] || 0) + v;
     }
     if (has.keys.size !== before) hasWatch();
     if (rewrote) hasUpdate();
@@ -297,7 +338,16 @@ PAGE_JS = r"""
     if (opts.rvscroll)
       out.push('.ReactVirtualized__Grid__innerScrollContainer,.ReactVirtualized__Collection__innerScrollContainer,' +
                '.ReactVirtualized__Masonry__innerScrollContainer{pointer-events:inherit!important}');
-    for (const k of Object.keys(CSS)) if (opts[k] || (opts.focusfx && (k === 'focusquiet' || k === 'focusstill'))) out.push(...CSS[k]);
+    for (const k of Object.keys(CSS)) {
+      if (!(opts[k] || (opts.focusfx && (k === 'focusquiet' || k === 'focusstill')))) continue;
+      const missing = NEEDS[k].filter(c => !classes.has(c));
+      states[k] = missing.length ? ['off', 'no class ' + missing.join(', ')] : ['on'];
+      if (!missing.length) out.push(...CSS[k]);
+    }
+    for (const k of ['anim', 'backdrop', 'filter', 'blend', 'blurfade', 'glowoff', 'roothas', 'phfocus'])
+      if (opts[k]) states[k] = counts[k] ? ['on', counts[k] + ' rules'] : ['off', 'no rule to change'];
+    clearTimeout(settled);
+    settled = setTimeout(settle, 30000);
     const text = out.join('\n');
     if (el.textContent !== text) el.textContent = text;
     if (document.head && document.head.lastElementChild !== el) document.head.appendChild(el);
@@ -325,13 +375,15 @@ SNAPSCROLL_JS = r"""
 (() => {
   if (window.__duodeckSnapScroll) return 'again';
   window.__duodeckSnapScroll = 'waiting';
-  let tries = 0;
+  __REPORT__
+  let tries = 0, miss = 'no webpack chunk list';
   const patch = () => {
     const c = self.webpackChunksteamui;
     if (!c || c.push === Array.prototype.push) return false;
     let req;
     c.push([[Symbol('duodeck')], {}, (r) => { req = r; }]);
     if (!req || !req.m) return false;
+    miss = 'no animation class with m_propTargets, Start and End';
     let n = 0;
     for (const id of Object.keys(req.m)) {
       const src = String(req.m[id]);
@@ -354,7 +406,11 @@ SNAPSCROLL_JS = r"""
     if (n) window.__duodeckSnapScroll = 'patched ' + n;
     return n > 0;
   };
-  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  const loop = () => {
+    if (patch()) report('snapscroll', 'on', window.__duodeckSnapScroll);
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('snapscroll', 'off', miss);
+  };
   loop();
   return 'installed';
 })()
@@ -365,10 +421,13 @@ SNAPSCROLL_JS = r"""
 NAVPIN_JS = r"""
 (() => {
   if (window.__duodeckNavPin) return 'again';
-  let tries = 0;
+  __REPORT__
+  let tries = 0, miss = 'no FocusNavController';
   const pin = () => {
     const f = window.FocusNavController;
-    if (!f || typeof f.ChangeNavigationSource !== 'function' || !f.NavigationSource) return false;
+    if (!f) return false;
+    miss = 'FocusNavController lacks ChangeNavigationSource or NavigationSource';
+    if (typeof f.ChangeNavigationSource !== 'function' || !f.NavigationSource) return false;
     const orig = window.__duodeckNavPin = f.ChangeNavigationSource;
     f.ChangeNavigationSource = function (type, ...rest) {
       const cur = this.m_navigationSource && this.m_navigationSource.Value &&
@@ -380,7 +439,11 @@ NAVPIN_JS = r"""
     if (t !== 1 && t !== 2 && typeof f.UpdateSourceToGamepad === 'function') f.UpdateSourceToGamepad(true);
     return true;
   };
-  const loop = () => { if (!pin() && ++tries < 600) setTimeout(loop, 200); };
+  const loop = () => {
+    if (pin()) report('navpin', 'on');
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('navpin', 'off', miss);
+  };
   loop();
   return 'installed';
 })()
@@ -394,7 +457,8 @@ FOCUSFIRST_JS = r"""
 (() => {
   if (window.__duodeckFocusFirst) return 'again';
   window.__duodeckFocusFirst = 'waiting';
-  let tries = 0;
+  __REPORT__
+  let tries = 0, miss = 'no webpack chunk list';
   const patch = () => {
     const c = self.webpackChunksteamui;
     if (!c || c.push === Array.prototype.push) return false;
@@ -414,6 +478,7 @@ FOCUSFIRST_JS = r"""
           if (typeof v === 'function' && v.prototype && typeof v.prototype.DispatchButtonDown === 'function') base = v;
       }
     }
+    miss = (react ? '' : 'no React with startTransition; ') + (base ? '' : 'no class with DispatchButtonDown');
     if (!react || !base) return false;
     const p = base.prototype;
     if (Object.prototype.hasOwnProperty.call(p, '__duodeckDispatch')) return true;
@@ -427,7 +492,11 @@ FOCUSFIRST_JS = r"""
     window.__duodeckFocusFirst = 'patched ' + react.version;
     return true;
   };
-  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  const loop = () => {
+    if (patch()) report('focusfirst', 'on');
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('focusfirst', 'off', miss);
+  };
   loop();
   return 'installed';
 })()
@@ -438,7 +507,8 @@ FOCUSECHO_JS = r"""
 (() => {
   if (window.__duodeckFocusEcho) return 'again';
   window.__duodeckFocusEcho = 'waiting';
-  let tries = 0, moving = false, pending = new Set(), scheduled = false, win = null;
+  __REPORT__
+  let tries = 0, moving = false, pending = new Set(), scheduled = false, win = null, miss = 'no webpack chunk list';
   const wrapped = new WeakMap();
   const flush = () => {
     scheduled = false;
@@ -490,6 +560,8 @@ FOCUSECHO_JS = r"""
           if (typeof v === 'function' && v.prototype && typeof v.prototype.SetDOMFocusAndScroll === 'function') node = v;
       }
     }
+    miss = (stores.length ? '' : 'no useSyncExternalStore; ') + (base ? '' : 'no class with DispatchButtonDown; ') +
+           (node ? '' : 'no class with SetDOMFocusAndScroll');
     if (!stores.length || !base || !node) return false;
     for (const x of stores) {
       if (x.useSyncExternalStore.__duodeck) continue;
@@ -526,7 +598,11 @@ FOCUSECHO_JS = r"""
     window.__duodeckFocusEcho = 'patched ' + stores.filter(x => x.useSyncExternalStore.__duodeck).length + (req.c ? ' c' : ' noc');
     return true;
   };
-  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  const loop = () => {
+    if (patch()) report('focusecho', 'on');
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('focusecho', 'off', miss);
+  };
   loop();
   return 'installed';
 })()
@@ -541,8 +617,18 @@ LAUNCHWAIT_JS = r"""
 (() => {
   if (window.__duodeckLaunchWait) return 'again';
   window.__duodeckLaunchWait = 'waiting';
+  __REPORT__
   const limit = 120000, queue = [], games = new Map();
-  let timer = 0, tries = 0;
+  let timer = 0, tries = 0, broken = false;
+  const miss = 'no SteamClient.Apps.RegisterForGameActionUserRequest or GetActiveGameActions';
+  // null while the UI has not created its stores
+  const api = () => {
+    const s = window.appStore, a = window.App, u = window.SteamUIStore;
+    if (!s || !a || !u) return null;
+    const w = u.ActiveWindowInstance;
+    return typeof s.GetAppOverviewByGameID === 'function' && typeof a.BHasCurrentUser === 'function' &&
+           (!w || (typeof w.IsGamepadUIWindow === 'function' && 'LocationPathName' in w));
+  };
   // Steam's own BViewingPreLoginRoute logs every call
   const pastLogin = () => {
     try {
@@ -553,7 +639,16 @@ LAUNCHWAIT_JS = r"""
       return !!p && !['/', '/index.html', '/sp.html'].includes(p) && !/^\/(login|oobe)(\/|$)/.test(p);
     } catch (e) { return false; }
   };
+  // Without the functions below there is nothing to wait for: launches go through as they would in stock Steam.
   const ready = (gameid) => {
+    if (api() === false) {
+      if (!broken) {
+        broken = true;
+        window.__duodeckLaunchWait = 'off';
+        report('launchwait', 'off', 'no appStore.GetAppOverviewByGameID, App.BHasCurrentUser or IsGamepadUIWindow');
+      }
+      return true;
+    }
     try { return !!window.appStore.GetAppOverviewByGameID(String(gameid)) && pastLogin(); } catch (e) { return false; }
   };
   const flush = () => {
@@ -613,7 +708,11 @@ LAUNCHWAIT_JS = r"""
     window.__duodeckLaunchWait = 'patched';
     return true;
   };
-  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  const loop = () => {
+    if (patch()) report('launchwait', 'on');
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('launchwait', 'off', miss);
+  };
   loop();
   return 'installed';
 })()
@@ -627,7 +726,8 @@ HOLDRELEASE_JS = r"""
 (() => {
   if (window.__duodeckHoldReleaseState) return 'again';
   window.__duodeckHoldReleaseState = 'waiting';
-  let tries = 0;
+  __REPORT__
+  let tries = 0, miss = 'no webpack chunk list';
   const patch = () => {
     const c = self.webpackChunksteamui;
     if (!c || c.push === Array.prototype.push) return false;
@@ -644,6 +744,7 @@ HOLDRELEASE_JS = r"""
         try { gen = new v().m_ButtonRepeatHandler.m_inputRepeatGenerator; } catch (e) {}
       }
     }
+    miss = 'no button repeat generator (m_inputRepeatGenerator) with setInterval';
     const p = gen && Object.getPrototypeOf(gen);
     if (!p || !('m_ActiveInputId' in gen) || typeof p.Reset !== 'function' ||
         !String(p.HandleInputButtonDown).includes('setInterval')) return false;
@@ -679,7 +780,11 @@ HOLDRELEASE_JS = r"""
     window.__duodeckHoldReleaseState = 'patched';
     return true;
   };
-  const loop = () => { if (!patch() && ++tries < 600) setTimeout(loop, 200); };
+  const loop = () => {
+    if (patch()) report('holdrelease', 'on');
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('holdrelease', 'off', miss);
+  };
   loop();
   return 'installed';
 })()
@@ -992,7 +1097,28 @@ class Relay:
             pass
 
 
-def handler(pipe, js=None, shared_js=None, shared_sessions=None):
+class Reports:
+    """What each option found in the client, from the pages (see REPORT_JS). Logged once per option and state."""
+
+    def __init__(self):
+        self.logged = set()
+        self.build = None
+
+    def take(self, payload):
+        try:
+            r = json.loads(payload)
+            name, state, detail = str(r["n"]), str(r["s"]), r.get("d")
+        except (ValueError, KeyError, TypeError):
+            return
+        if self.build is None and r.get("b"):
+            self.build = r["b"]
+            print(f"steam-effects: Steam client build {self.build}", file=sys.stderr, flush=True)
+        if (name, state) not in self.logged:
+            self.logged.add((name, state))
+            print(f"steam-effects: {name} {state}" + (f": {detail}" if detail else ""), file=sys.stderr, flush=True)
+
+
+def handler(pipe, js=None, shared_js=None, shared_sessions=None, reports=None):
     attaching = {}  # request id -> (target id, script)
     attached = set()
     sessions = {}  # target id -> session id, SharedJSContext only
@@ -1013,7 +1139,11 @@ def handler(pipe, js=None, shared_js=None, shared_sessions=None):
 
     def handle(m):
         method = m.get("method")
-        if method in ("Target.targetCreated", "Target.targetInfoChanged"):
+        if method == "Runtime.bindingCalled":
+            params = m.get("params") or {}
+            if reports and params.get("name") == "duodeckReport":
+                reports.take(params.get("payload"))
+        elif method in ("Target.targetCreated", "Target.targetInfoChanged"):
             consider(m["params"]["targetInfo"])
         elif method == "Target.targetDestroyed":
             tid = m["params"]["targetId"]
@@ -1026,6 +1156,7 @@ def handler(pipe, js=None, shared_js=None, shared_sessions=None):
             if not session:
                 attached.discard(tid)
                 return
+            pipe.send("Runtime.addBinding", session, name="duodeckReport")
             # later documents (Steam UI reloads), then the current one
             pipe.send("Page.addScriptToEvaluateOnNewDocument", session, source=src)
             pipe.send("Runtime.evaluate", session, expression=src)
@@ -1049,14 +1180,14 @@ def main():
     try:
         shared_scripts = {"snapscroll": SNAPSCROLL_JS, "navpin": NAVPIN_JS, "focusfirst": FOCUSFIRST_JS,
                           "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS, "holdrelease": HOLDRELEASE_JS}
-        shared = ";\n".join(js for k, js in shared_scripts.items() if opts.get(k))
+        shared = ";\n".join(js for k, js in shared_scripts.items() if opts.get(k)).replace("__REPORT__", REPORT_JS)
         version = hashlib.sha1(PAGE_JS.encode()).hexdigest()[:12]
-        page = (PAGE_JS.replace("__OPTS__", json.dumps(opts)).replace("__VERSION__", json.dumps(version))
-                if set(opts) - set(shared_scripts) else None)
+        page = (PAGE_JS.replace("__REPORT__", REPORT_JS).replace("__OPTS__", json.dumps(opts))
+                .replace("__VERSION__", json.dumps(version)) if set(opts) - set(shared_scripts) else None)
         shared_sessions = set()
         if opts.get("holdrelease"):
             DpadWatch(pipe, shared_sessions)
-        handle = handler(pipe, page, shared or None, shared_sessions)
+        handle = handler(pipe, page, shared or None, shared_sessions, Reports())
         bridge = None
         try:
             bridge = Bridge(pipe, shared_sessions, os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",

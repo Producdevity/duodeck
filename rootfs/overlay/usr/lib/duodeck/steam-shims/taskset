@@ -1,11 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Valve's steamwebhelper.sh runs `taskset 0x7c`, the Steam Deck's cores 2-6, only 2 of this CPU's 4. Editing that file
-# makes Steam's checksum pass reinstall the client, so duodeck-steam puts this first on PATH. For that call only: no
-# core mask, plus the web helper arguments (from SteamOSXX's patch-webhelper.py by xXJSONDeruloXx). Steam would
-# otherwise kill slow renderers as unresponsive.
-if [ "$1" = 0x7c ]; then
-  shift
+# Valve's steamwebhelper.sh pins the web helper to 2 of this CPU's 4 cores, and Steam reinstalls an edited copy, so
+# duodeck-steam puts this first on PATH: the web helper starts unpinned with the arguments below (from SteamOSXX's
+# patch-webhelper.py by xXJSONDeruloXx; without --disable-hang-monitor Steam kills slow renderers). Other taskset calls
+# pass through.
+cmd=()
+for a; do
+  if [ ${#cmd[@]} -gt 0 ] || [ "${a##*/}" = steamwebhelper ]; then cmd+=("$a"); fi
+done
+if [ ${#cmd[@]} -gt 0 ]; then
+  set -- "${cmd[@]}"
   # Chromium keeps only the last --enable-features, so Steam's own list is extended rather than replaced.
   # AllowUndamagedNonrootRenderPassToSkip lets the compositor reuse render passes that did not change.
   feat=AllowUndamagedNonrootRenderPassToSkip

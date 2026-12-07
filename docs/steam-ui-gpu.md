@@ -78,13 +78,19 @@ setting stops only the hero zoom and 2 of the 12 blurs.
 
 ### How it works
 
-Steam's files cannot be edited (its checksum pass reinstalls the client), so `steam-shims/taskset`, already first on
-`PATH` for the web helper start:
+Steam's files cannot be edited (its checksum pass reinstalls the client), and `steamwebhelper.sh` starts the browser as
+`taskset 0x7c steamwebhelper` (the Steam Deck's cores 2-6, only 2 of this CPU's 4). `steam-shims/taskset`, first on `PATH`,
+takes over when the command taskset is given is the web helper, whatever mask precedes it; any other `taskset` call goes
+to the real one. It:
 
 1. makes two FIFOs in a private directory under `$XDG_RUNTIME_DIR` and opens them read-write as fds 3 and 4;
 2. starts `/usr/lib/duodeck/steam-effects <options> <dir>`, which opens the FIFOs and removes the directory;
-3. starts the web helper with `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
+3. starts the web helper with no core mask (all four cores), `--disable-hang-monitor`, the `--enable-features` list
+   below, `WEBHELPER_EXTRA_ARGS`, `--remote-debugging-pipe` (DevTools over fds 3 and 4, no port) and
    `LD_PRELOAD=/usr/lib/duodeck/steam-devtools-pipe.so`.
+
+Setting the affinity from the session (a systemd unit, a cpuset) cannot replace the shim: those only narrow a mask, so the
+web helper would keep Valve's, and the arguments and the pipe have to be there when the browser starts.
 
 `steamwebhelper` closes inherited fds above 2 when it starts. The preload library (`rootfs/src/steam-devtools-pipe.c`)
 keeps 3 and 4 open in the browser process only, then removes itself from `LD_PRELOAD` so child processes and games do not
@@ -98,6 +104,13 @@ built from the window's own stylesheets, so it follows Steam's renamed classes. 
 load the same three sheets (about 25 000 rules), so what a window finds in a sheet is cached in Steam's `localStorage`
 (keyed by sheet URL, rule count, script version and options). Scanning every window held that thread for about 38 s per
 start and froze the start-up movie ([Start-up movie](steam-startup.md#start-up-movie)).
+
+Each option checks the running client for what it changes and stays off where that is missing, which a Steam update can
+cause. CSS options apply only while the style sheets still have every class their rules name; the options that rewrite
+Steam's own rules count the rules they matched; the script patches look for the modules and functions they wrap and
+give up after 2 minutes. `steam-effects` logs the result once per option and state in `logs/steamwebhelper.log`, after
+the client build: `steam-effects: <option> on|off[: reason]`. No list of known builds is kept. An option that is off
+leaves the UI as Steam ships it.
 
 If `steam-effects` dies, the browser keeps running and open windows keep their style; later windows stay stock until the
 web helper restarts. It works with `CEF_GPU=0` and with `CDP_PORT` empty.

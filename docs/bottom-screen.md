@@ -71,8 +71,9 @@ Home lists up to three downloads, newest progress first (during a game, only the
 - **Persistence**: `systemd-backlight` saves both levels at shutdown and restores them at boot (after a power cut the last
   clean shutdown's levels return). `duodeck-steam` first runs `duodeck-steam-brightness`, which stores the top level in
   Steam's `DisplayBrightness`, because Steam applies that value at every start. Volume is kept by WirePlumber.
-- **First Steam start after boot**: Steam would set the backlight to 800 and fade to its saved level over 6 s unless
-  `/tmp/steam_systemmanager` exists; `tmpfiles.d/duodeck-display.conf` creates it.
+- **First Steam start after boot**: without `/tmp/steam_systemmanager`, Steam's first-start marker, Steam sets the
+  backlight to 800 and fades to its saved level. `tmpfiles.d/duodeck-display.conf` creates it at boot, so the level
+  `systemd-backlight` restored stays.
 - **Sliders** follow the finger that touched them until it lifts. The backlight is written at most every 50 ms and the
   volume every 0.2 s (so what is heard trails the finger by up to 0.25 s); the last value always when it lifts. The
   speaker icon mutes. Volume changes made elsewhere show within a second (`pactl subscribe`; without it, a read every
