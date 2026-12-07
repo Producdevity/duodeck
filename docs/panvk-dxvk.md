@@ -13,6 +13,9 @@ the test programs below.
 By default DuoDeck runs D3D8 and D3D9 on WineD3D and D3D10 and D3D11 on Sarek, chosen by the Direct3D version a game
 loads ([how it works](games.md#per-direct3d-version-duodeck_d3d11)).
 
+`packages/duodeck-proton` builds the same split into Proton itself (`PROTON_USE_WINED3D9=1` selects Wine's `d3d8` and
+`d3d9`). It is not built or shipped yet.
+
 ## Measured on the RG DS
 
 `tools/build-d3dtests.sh` builds Sarek 1.14.1 and two test programs (the same scene in D3D9 and D3D11). Under Proton 11.0

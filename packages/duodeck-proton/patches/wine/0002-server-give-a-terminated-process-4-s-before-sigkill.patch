@@ -1,0 +1,21 @@
+Subject: [PATCH] server: Give a terminated process 4 s before SIGKILL.
+
+With 0.5 s a program that quit normally on a busy SD card was killed
+before its unix process had exited, and Proton exited with 247.
+---
+ server/process.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/server/process.c b/server/process.c
+index 287718a..493e05a 100644
+--- a/server/process.c
++++ b/server/process.c
+@@ -629,7 +629,7 @@ static void process_sigkill( void *private )
+     int signal = 0;
+ 
+     process->sigkill_delay *= 2;
+-    if (process->sigkill_delay >= TICKS_PER_SEC / 2)
++    if (process->sigkill_delay >= TICKS_PER_SEC * 4)
+         signal = SIGKILL;
+ 
+     if (!kill( process->unix_pid, signal ) && !signal)

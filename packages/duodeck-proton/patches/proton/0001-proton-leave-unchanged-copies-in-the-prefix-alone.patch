@@ -1,0 +1,69 @@
+Subject: [PATCH] proton: Leave unchanged copies in the prefix alone.
+
+At every start Proton copies Steam's client DLLs and its Direct3D DLLs
+into the prefix again, about 115 MB. On an SD card the write-back takes
+15-25 s while the game starts, and the game's own writes wait seconds
+for the ext4 journal behind it. A copy whose size and mtime match the
+source is now kept; new copies get the source's mtime.
+---
+ proton | 44 +++++++++++++++++++++++++++++---------------
+ 1 file changed, 29 insertions(+), 15 deletions(-)
+
+diff --git a/proton b/proton
+index 268d6e0..2b91bba 100755
+--- a/proton
++++ b/proton
+@@ -159,24 +159,38 @@ def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, op
+         if os.path.isdir(dst):
+             dst = os.path.join(dst, os.path.basename(src))
+ 
+-        if file_exists(dst, follow_symlinks=False):
+-            os.remove(dst)
+-        elif track_file and prefix is not None:
+-            track_file.write(os.path.relpath(dst, prefix) + '\n')
+-
+-        if os.path.islink(src) and not follow_symlinks:
+-            shutil.copyfile(src, dst, follow_symlinks=False)
++        src_stat = None if os.path.islink(src) and not follow_symlinks else os.stat(src)
++        try:
++            dst_stat = os.lstat(dst)
++        except FileNotFoundError:
++            dst_stat = None
++
++        # A copy with the source's size and mtime is left alone: rewriting the ~115 MB copied at every start
++        # stalls the game's own file writes on slow storage. Copies get the source's mtime for this.
++        if src_stat and dst_stat and stat.S_ISREG(dst_stat.st_mode) and \
++                (dst_stat.st_size, dst_stat.st_mtime_ns) == (src_stat.st_size, src_stat.st_mtime_ns):
++            pass
+         else:
+-            copyfile(src, dst)
++            if dst_stat:
++                os.remove(dst)
++            elif track_file and prefix is not None:
++                track_file.write(os.path.relpath(dst, prefix) + '\n')
+ 
+-        if copy_metadata:
+-            shutil.copystat(src, dst, follow_symlinks=follow_symlinks)
+-        else:
+-            shutil.copymode(src, dst, follow_symlinks=follow_symlinks)
++            if os.path.islink(src) and not follow_symlinks:
++                shutil.copyfile(src, dst, follow_symlinks=False)
++            else:
++                copyfile(src, dst)
++
++            if copy_metadata:
++                shutil.copystat(src, dst, follow_symlinks=follow_symlinks)
++            else:
++                shutil.copymode(src, dst, follow_symlinks=follow_symlinks)
++                if src_stat:
++                    os.utime(dst, ns=(src_stat.st_atime_ns, src_stat.st_mtime_ns))
+ 
+-        if add_write_perm:
+-            new_mode = os.lstat(dst).st_mode | stat.S_IWUSR | stat.S_IWGRP
+-            os.chmod(dst, new_mode)
++            if add_write_perm:
++                new_mode = os.lstat(dst).st_mode | stat.S_IWUSR | stat.S_IWGRP
++                os.chmod(dst, new_mode)
+ 
+         if not file_exists(src + '.debug', follow_symlinks=True):
+             link_debug = False

@@ -20,7 +20,6 @@
 # later save in that prefix fails. Such a file older than 5 minutes is removed.
 import glob
 import os
-import shutil
 import stat
 import sys
 import time
@@ -165,7 +164,8 @@ if __name__ == "__main__":
 _SAREK = ("/usr/share/duodeck/dxvk-sarek", "/run/host/usr/share/duodeck/dxvk-sarek")
 # Sarek's folder -> Proton's DXVK folder of the same architecture
 _ARCHES = {"arm64ec": "aarch64-windows", "x32": "i386-windows", "x64": "x86_64-windows"}
-_MARK = ".duodeck-d3d11"
+_SPLIT = "d3d11-split"
+_NOTE = "explorer wait 60 s, exit grace 4 s"
 # win32u waits 10 s for explorer.exe (get_desktop_window: mov w1, #10000), then runs without a display driver.
 # Explorer took up to 37 s with the disk busy, so the copy waits up to 60 s.
 _EXPLORER_WAIT = (bytes.fromhex("01e28452e2031f2a"), bytes.fromhex("014c9d52e2031f2a"))
@@ -178,22 +178,16 @@ _LOADER = ("files/bin-arm64/wine", "files/lib/wine/aarch64-unix/wine", "files/li
 _WIN32U = "files/lib/wine/aarch64-unix/win32u.so"
 _WINESERVER = "files/bin-arm64/wineserver"
 
-def _populate(real, farm, tree):
-    os.mkdir(farm)
-    for name in sorted(set(os.listdir(real)) | set(tree)):
-        node = tree.get(name)
-        dest = os.path.join(farm, name)
-        if node is None:
-            os.symlink(os.path.join(real, name), dest)
-        elif isinstance(node, dict):
-            _populate(os.path.join(real, name), dest, node)
-        elif isinstance(node, bytes):
-            with open(dest, "wb") as f:
-                f.write(node)
-            os.chmod(dest, 0o755)
-        else:
-            # a copy: Proton runs where the host's /usr is not
-            shutil.copy(node, dest)
+
+def _farms():
+    """duodeck_proton_farm, from the host's /usr (/run/host/usr in Steam's container)."""
+    for d in ("/usr/lib/duodeck/python", "/run/host/usr/lib/duodeck/python"):
+        if os.path.isfile(os.path.join(d, "duodeck_proton_farm.py")):
+            if d not in sys.path:
+                sys.path.insert(0, d)
+            break
+    import duodeck_proton_farm
+    return duodeck_proton_farm
 
 
 def _patch(path, change):
@@ -224,21 +218,6 @@ def _patched(real):
     return files
 
 
-def _remove_stale(root, keep):
-    # copies whose Proton folder is gone
-    for name in os.listdir(root):
-        path = os.path.join(root, name)
-        if not name.endswith(".d3d11") or path == keep:
-            continue
-        try:
-            with open(os.path.join(path, _MARK)) as f:
-                src = f.readline().strip()
-        except OSError:
-            continue
-        if not os.path.isdir(src):
-            shutil.rmtree(path, ignore_errors=True)
-
-
 def _split_farm(real):
     sarek = next((d for d in _SAREK if os.path.isfile(os.path.join(d, "arm64ec", "dxgi.dll"))), None)
     if not sarek:
@@ -255,49 +234,15 @@ def _split_farm(real):
                 files["files/lib/wine/dxvk/" + arch + "/" + name + ".dll"] = path
     if "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" not in files:
         return None
-    parts = [real, "explorer wait 60 s, exit grace 4 s"]
-    checked = ("version", "proton", _WIN32U, _WINESERVER) + _LOADER
-    for path in [os.path.join(real, p) for p in checked] + sorted(files.values()):
-        try:
-            st = os.stat(path)
-        except OSError:
-            continue
-        parts.append("%s %d %d" % (path, st.st_mtime, st.st_size))
-    stamp = "\n".join(parts) + "\n"
     root = os.path.join(os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "duodeck-sarek")
     farm = os.path.join(root, os.path.basename(real) + ".d3d11")
-    try:
-        with open(os.path.join(farm, _MARK)) as f:
-            if f.read() == stamp:
-                return farm
-    except OSError:
-        pass
-    files.update(_patched(real))
-    tree = {}
-    for rel, src in files.items():
-        node = tree
-        for part in rel.split("/")[:-1]:
-            node = node.setdefault(part, {})
-        node[os.path.basename(rel)] = src
-    tmp = "%s.build.%d" % (farm, os.getpid())
-    os.makedirs(root, exist_ok=True)
-    shutil.rmtree(tmp, ignore_errors=True)
-    try:
-        _populate(real, tmp, tree)
-        with open(os.path.join(tmp, _MARK), "w") as f:
-            f.write(stamp)
-        if os.path.isdir(farm):
-            old = "%s.old.%d" % (farm, os.getpid())
-            os.rename(farm, old)
-            shutil.rmtree(old, ignore_errors=True)
-        os.rename(tmp, farm)
-        _remove_stale(root, farm)
-    except OSError:
-        shutil.rmtree(tmp, ignore_errors=True)
-        # another start built it at the same time
-        if not os.path.isfile(os.path.join(farm, _MARK)):
-            raise
-    return farm
+    inputs = list(files.values()) + [os.path.join(real, p) for p in (_WIN32U, _WINESERVER) + _LOADER]
+
+    def overlays():
+        files.update(_patched(real))
+        return files
+
+    return _farms().build(_SPLIT, real, farm, overlays, inputs, _NOTE)
 
 
 def _d3d9_builtin():
@@ -362,7 +307,7 @@ def _d3d11_split():
     real = os.path.dirname(os.path.abspath(argv[0]))
     if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun"):
         return
-    if os.path.exists(os.path.join(real, _MARK)):
+    if os.path.exists(os.path.join(real, ".duodeck-farm")) and _farms().kind(real) == _SPLIT:
         _d3d9_builtin()
         return
     if not _proton_fits(real):

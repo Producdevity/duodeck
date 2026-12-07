@@ -1,0 +1,50 @@
+Subject: [PATCH] proton: Add PROTON_USE_WINED3D9 for Direct3D 9 on WineD3D
+ with DXVK for 10 and 11.
+
+DXVK-Sarek runs Direct3D 10 and 11 on GPUs where WineD3D stops at
+feature level 9_3, while its Direct3D 9 is 15-23 % slower than
+WineD3D's there. Proton picks one layer per prefix; this option keeps
+d3d9 on Wine's own and the rest on DXVK.
+---
+ proton | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/proton b/proton
+index 2b91bba..da3373b 100755
+--- a/proton
++++ b/proton
+@@ -1040,6 +1040,7 @@ class CompatData:
+                     not ("WINEDLLOVERRIDES" in g_session.env and "dxgi=b" in g_session.env["WINEDLLOVERRIDES"])
+             use_nvapi = 'disablenvapi' not in g_session.compat_config or 'forcenvapi' in g_session.compat_config
+             use_dxvk_d3d8 = "dxvkd3d8" in g_session.compat_config
++            use_wined3d9 = not use_wined3d and "wined3d9" in g_session.compat_config
+ 
+             builtin_dll_copy = os.environ.get("PROTON_DLL_COPY",
+                     #dxsetup redist
+@@ -1101,6 +1102,7 @@ class CompatData:
+                 builtin_dll_copy,
+                 str(use_nvapi),
+                 str(use_dxvk_d3d8),
++                str(use_wined3d9),
+             ))
+ 
+             # check whether any prefix config has changed
+@@ -1187,6 +1189,10 @@ class CompatData:
+                     vkd3d_protonfiles = ["d3d12", "d3d12core"]
+                     wined3dfiles = []
+ 
++                if use_wined3d9:
++                    dxvkfiles.remove("d3d9")
++                    wined3dfiles.append("d3d9")
++
+                 if use_dxvk_dxgi:
+                     dxvkfiles.append("dxgi")
+                 else:
+@@ -1798,6 +1804,7 @@ class Session:
+         if not self.check_environment("PROTON_USE_WINED3D", "wined3d"):
+             self.check_environment("PROTON_USE_WINED3D11", "wined3d")
+         self.check_environment("PROTON_DXVK_D3D8", "dxvkd3d8")
++        self.check_environment("PROTON_USE_WINED3D9", "wined3d9")
+         self.check_environment("PROTON_NO_D3D11", "nod3d11")
+         self.check_environment("PROTON_NO_D3D10", "nod3d10")
+         self.check_environment("PROTON_NO_FSYNC", "nofsync")

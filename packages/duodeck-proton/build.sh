@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# DuoDeck's Proton: Valve's Proton for ARM64 at the commit below with patches/proton and patches/wine, and
+# DXVK-Sarek's d3d11, d3d10core and dxgi in its DXVK folder. Needs an arm64 Linux host with Docker and about 32 GB free.
+#   build.sh          full build (needs tools/build-d3dtests.sh first): out/duodeck-proton/duodeck-proton-<tag>.tar.xz
+#   build.sh check    apply the patches only
+#   build.sh parts    build only wineserver and win32u.so: out/duodeck-proton/parts/
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+PROTON_TAG=proton-11.0-3
+PROTON_COMMIT=e78e12322b45bb31e95420a98d41e9aa13c2c07f
+WINE_COMMIT=957ac7cfa4f533fe995b3cccdddf9646b25f16f0
+name=duodeck-proton-${PROTON_TAG#proton-}
+src=$root/cache/duodeck-proton/src
+build=$root/cache/duodeck-proton/build
+out=$root/out/duodeck-proton
+
+if [ ! -d "$src/.git" ]; then
+  mkdir -p "${src%/*}"
+  git clone --branch "$PROTON_TAG" https://github.com/ValveSoftware/Proton "$src"
+fi
+[ "$(git -C "$src" rev-parse HEAD)" = "$PROTON_COMMIT" ] || { echo "$src is not $PROTON_TAG"; exit 1; }
+if [ "${1:-}" = check ] || [ "${1:-}" = parts ]; then
+  git -C "$src" submodule update --init --depth 1 wine
+else
+  git -C "$src" submodule update --init --recursive --depth 1
+fi
+[ "$(git -C "$src/wine" rev-parse HEAD)" = "$WINE_COMMIT" ] || { echo "$src/wine is not $WINE_COMMIT"; exit 1; }
+git -C "$src" checkout -- proton
+git -C "$src/wine" checkout -- .
+git -C "$src" apply "$here"/patches/proton/*.patch
+git -C "$src/wine" apply "$here"/patches/wine/*.patch
+[ "${1:-}" = check ] && { echo "patches apply to $PROTON_TAG"; exit 0; }
+
+if [ "${1:-}" = parts ]; then
+  # Valve's SDK image and aarch64 flags for Proton 11.0 (Makefile.in, make/rules-*.mk)
+  sdk=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/arm64-llvm:4.0.20260714.251823-0
+  mkdir -p "$out/parts" "$root/cache/duodeck-proton/wine-obj"
+  docker run --rm --platform linux/arm64 -v "$src/wine:/src:ro" -v "$root/cache/duodeck-proton/wine-obj:/obj" \
+    -v "$out/parts:/out" "$sdk" bash -euo pipefail -c '
+    rm -rf /tmp/wine && cp -a /src /tmp/wine && cd /tmp/wine
+    tools/make_requests
+    XDG_CACHE_HOME=/obj dlls/winevulkan/make_vulkan -x vk.xml -X video.xml
+    tools/make_specfiles || true
+    autoreconf -fi >/obj/autoreconf.log 2>&1
+    cd /obj
+    [ -f Makefile ] || CFLAGS="-O2 -fwrapv -fno-strict-aliasing -ggdb -ffunction-sections -fdata-sections -fno-omit-frame-pointer -march=armv8.2-a -mtune=cortex-x3" \
+      /tmp/wine/configure -C --disable-tests --with-mingw --enable-archs=arm64ec,aarch64,i386,x86_64 \
+        --host=aarch64-linux-gnu >/obj/configure.log
+    make -j"$(nproc)" server/wineserver dlls/win32u/win32u.so >/obj/make.log
+    cp server/wineserver dlls/win32u/win32u.so /out/'
+  ls -l "$out/parts"
+  exit 0
+fi
+
+for a in arm64ec x32 x64; do
+  [ -f "$root/out/d3dtest/sarek/$a/dxgi.dll" ] || { echo "run tools/build-d3dtests.sh first"; exit 1; }
+done
+mkdir -p "$build" "$out"
+(cd "$build" && "$src/configure.sh" --target-arch=arm64 --container-engine=docker --build-name="$name" &&
+  make -j"$(nproc)" redist)
+dist=$build/redist
+declare -A arch=([arm64ec]=aarch64-windows [x32]=i386-windows [x64]=x86_64-windows)
+for a in "${!arch[@]}"; do
+  d=$dist/files/lib/wine/dxvk/${arch[$a]}
+  [ -d "$d" ] || continue
+  for f in d3d11 d3d10core dxgi; do
+    [ -f "$root/out/d3dtest/sarek/$a/$f.dll" ] && cp "$root/out/d3dtest/sarek/$a/$f.dll" "$d/$f.dll"
+  done
+done
+tar -C "$build" -cJf "$out/$name.tar.xz" --transform "s,^redist,$name," redist
+ls -l "$out/$name.tar.xz"

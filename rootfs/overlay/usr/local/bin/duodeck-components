@@ -48,7 +48,6 @@ PROTON_HOOK = "/usr/lib/duodeck/proton/user_settings.py"
 RESERVE = 512 << 20
 GITHUB_TTL = 6 * 3600
 USER_AGENT = "duodeck-components/1"
-FARM_LAYOUT = 1
 # PE machine types accepted per DLL set. Proton for ARM64 copies aarch64-windows DLLs into system32 and i386-windows
 # DLLs into syswow64; x86-64 DLLs in system32 run under FEX, ARM64EC DLLs natively.
 PE_MACHINES = {"arm64ec": (0x8664, 0xaa64), "x86_64": (0x8664,), "i386": (0x14c,)}
@@ -63,20 +62,23 @@ class Failure(Exception):
         self.code, self.message, self.extra = code, message, extra
 
 
-_PROFILES = None
+def _module(name):
+    """A module of /usr/lib/duodeck/python, or /run/host/usr/lib/duodeck/python in Steam's container."""
+    if name not in sys.modules:
+        for d in (os.environ.get("DUODECK_PYTHON_DIR"), "/usr/lib/duodeck/python", "/run/host/usr/lib/duodeck/python"):
+            if d and os.path.isfile(os.path.join(d, name + ".py")):
+                if d not in sys.path:
+                    sys.path.insert(0, d)
+                break
+    return __import__(name)
 
 
 def profiles():
-    """The duodeck_profiles module: /usr/lib/duodeck/python, or /run/host/usr/lib/duodeck/python in Steam's container."""
-    global _PROFILES
-    if _PROFILES is None:
-        for d in (os.environ.get("DUODECK_PYTHON_DIR"), "/usr/lib/duodeck/python", "/run/host/usr/lib/duodeck/python"):
-            if d and os.path.isfile(os.path.join(d, "duodeck_profiles.py")):
-                sys.path.insert(0, d)
-                break
-        import duodeck_profiles
-        _PROFILES = duodeck_profiles
-    return _PROFILES
+    return _module("duodeck_profiles")
+
+
+def farms():
+    return _module("duodeck_proton_farm")
 
 
 # ---------------------------------------------------------------- small helpers
@@ -198,10 +200,6 @@ def host_path(path):
     if path.startswith("/usr/") and not os.path.exists(path) and os.path.exists("/run/host" + path):
         return "/run/host" + path
     return path
-
-
-def exists_anywhere(path):
-    return os.path.exists(path) or (path.startswith("/run/host/") and os.path.exists(path[len("/run/host"):]))
 
 
 def catalog():
@@ -936,25 +934,23 @@ def write_tools():
 
 
 LAUNCHER = """#!/bin/sh
-# DuoDeck component tool: hands over to duodeck-components, which runs Valve's Proton with the chosen components.
+# DuoDeck compatibility tool: hands over to `duodeck-components @COMMAND@`.
 # Steam queries every tool it did not install for its Direct3D driver at each start; under FEX that takes over a minute each.
 case " $* " in *d3ddriverquery*) exit 1 ;; esac
 for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
-  [ -f "$c" ] && exec python3 "$c" launch --tool "${0%/*}" -- "$@"
+  [ -f "$c" ] && exec python3 "$c" @COMMAND@ --tool "${0%/*}" -- "$@"
 done
 echo "duodeck-components is missing" >&2
 exit 1
 """
 
 
-def write_tool(name, proton, preset, display, manifest_text):
-    path = os.path.join(TOOLS_DIR, name)
-    info = {"schema": SCHEMA, "proton": proton["path"], "preset": preset, "display_name": display}
-    vdf = ('"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "%s"\n    {\n      "install_path" "."\n'
-           '      "display_name" "%s"\n      "from_oslist" "windows"\n      "to_oslist" "linux"\n    }\n  }\n}\n'
-           % (name, display.replace('"', "'")))
-    files = {"compatibilitytool.vdf": (vdf, 0o644), "toolmanifest.vdf": (manifest_text, 0o644),
-             "proton": (LAUNCHER, 0o755), "duodeck-tool.json": (json.dumps(info, indent=1, sort_keys=True) + "\n", 0o644)}
+def launcher(command):
+    return LAUNCHER.replace("@COMMAND@", command)
+
+
+def write_tool_files(path, files):
+    """Writes the tool's files that differ; True when Steam has to read the tool again."""
     changed = not os.path.isdir(path)
     os.makedirs(path, exist_ok=True)
     for fname, (text, mode) in files.items():
@@ -969,6 +965,18 @@ def write_tool(name, proton, preset, display, manifest_text):
             if fname in ("compatibilitytool.vdf", "toolmanifest.vdf"):
                 changed = True
     return changed
+
+
+def write_tool(name, proton, preset, display, manifest_text):
+    path = os.path.join(TOOLS_DIR, name)
+    info = {"schema": SCHEMA, "proton": proton["path"], "preset": preset, "display_name": display}
+    vdf = ('"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "%s"\n    {\n      "install_path" "."\n'
+           '      "display_name" "%s"\n      "from_oslist" "windows"\n      "to_oslist" "linux"\n    }\n  }\n}\n'
+           % (name, display.replace('"', "'")))
+    files = {"compatibilitytool.vdf": (vdf, 0o644), "toolmanifest.vdf": (manifest_text, 0o644),
+             "proton": (launcher("launch"), 0o755),
+             "duodeck-tool.json": (json.dumps(info, indent=1, sort_keys=True) + "\n", 0o644)}
+    return write_tool_files(path, files)
 
 
 def vdf_parse(text):
@@ -1100,97 +1108,17 @@ def tree_overlays(comp, kind_spec_):
     return out
 
 
-def place(src, dst):
-    try:
-        os.link(src, dst)
-    except OSError:
-        shutil.copy2(src, dst)
-
-
-def populate(real, farm, tree):
-    os.mkdir(farm)
-    names = set(os.listdir(real)) | set(tree)
-    for name in sorted(names):
-        target = os.path.join(farm, name)
-        node = tree.get(name)
-        if node is None:
-            os.symlink(os.path.join(real, name), target)
-        elif isinstance(node, dict):
-            populate(os.path.join(real, name), target, node)
-        else:
-            # a copy: Steam's container runtime does not see the host's /usr
-            place(node, target)
-
-
 def build_farm(proton, overlays):
-    """A copy of Proton's folder made of symlinks, with the overlay files in place. Proton copies DLLs into the game's
-    prefix from its own folder and links its builtins from wherever it runs, so this changes only games run through it."""
-    try:
-        with open(os.path.join(proton, "version"), "rb") as f:
-            version = f.read()
-    except OSError:
-        version = b""
-    st = os.stat(os.path.join(proton, "proton"))
-    parts = [str(FARM_LAYOUT), proton, version.decode(errors="replace"), "%d %d" % (st.st_mtime, st.st_size)]
-    for dest in sorted(overlays):
-        s = os.stat(overlays[dest])
-        parts.append("%s %s %d %d" % (dest, overlays[dest], s.st_mtime, s.st_size))
-    stamp = "\n".join(parts) + "\n"
-    key = hashlib.sha256(stamp.encode()).hexdigest()[:16]
-    farm = os.path.join(ROOT, "farms", "%s-%s" % (slug(os.path.basename(proton)), key))
-    marker = os.path.join(farm, ".duodeck-farm")
-    try:
-        with open(marker) as f:
-            if f.read() == stamp:
-                return farm
-    except OSError:
-        pass
-    tree = {}
-    for dest, src in overlays.items():
-        node = tree
-        parts_ = dest.split("/")
-        for p in parts_[:-1]:
-            node = node.setdefault(p, {})
-        node[parts_[-1]] = src
-    os.makedirs(os.path.dirname(farm), exist_ok=True)
-    tmp = "%s.build.%d" % (farm, os.getpid())
-    shutil.rmtree(tmp, ignore_errors=True)
-    populate(proton, tmp, tree)
-    with open(os.path.join(tmp, ".duodeck-farm"), "w") as f:
-        f.write(stamp)
-    if os.path.isdir(farm):
-        remove_tree(farm)
-    try:
-        os.rename(tmp, farm)
-    except OSError:
-        # another start of the same game built it at the same time
-        shutil.rmtree(tmp, ignore_errors=True)
-    return farm
+    """Proton's folder with the overlay files in place (duodeck_proton_farm), named after what it was built from."""
+    F = farms()
+    key = hashlib.sha256(F.stamp("components", proton, overlays.values()).encode()).hexdigest()[:16]
+    return F.build("components", proton, os.path.join(ROOT, "farms", "%s-%s" % (slug(os.path.basename(proton)), key)),
+                   overlays)
 
 
 def gc_farms():
     """Removes Proton copies that refer to files no longer installed."""
-    base = os.path.join(ROOT, "farms")
-    try:
-        names = os.listdir(base)
-    except OSError:
-        return
-    for name in names:
-        marker = os.path.join(base, name, ".duodeck-farm")
-        try:
-            with open(marker) as f:
-                lines = f.read().splitlines()
-        except OSError:
-            if ".build." in name:
-                shutil.rmtree(os.path.join(base, name), ignore_errors=True)
-            continue
-        ok = os.path.isdir(lines[1]) if len(lines) > 1 else False
-        for line in lines[4:]:
-            fields = line.split(" ")
-            if len(fields) >= 4 and not exists_anywhere(" ".join(fields[1:-2])):
-                ok = False
-        if not ok:
-            remove_tree(os.path.join(base, name))
+    farms().prune(os.path.join(ROOT, "farms"))
 
 
 def launch_plan(tool_info, appid, use_global=True):
@@ -1339,16 +1267,6 @@ LINUX_TOOLS = {
 
 RES_TOOL = os.environ.get("DUODECK_RES_TOOL", "/usr/local/bin/duodeck-res")
 
-LINUX_LAUNCHER = """#!/bin/sh
-case " $* " in *d3ddriverquery*) exit 1 ;; esac
-for c in /run/host/usr/local/bin/duodeck-components /usr/local/bin/duodeck-components; do
-  [ -f "$c" ] && exec python3 "$c" launch-linux --tool "${0%/*}" -- "$@"
-done
-echo "duodeck-components is missing" >&2
-exit 1
-"""
-
-
 def write_linux_tool(name, spec):
     path = os.path.join(TOOLS_DIR, name)
     info = {"schema": SCHEMA, "kind": "linux-runtime", "runtime": spec["runtime"], "layers": list(spec["layers"]),
@@ -1357,22 +1275,10 @@ def write_linux_tool(name, spec):
            '      "display_name" "%s"\n      "from_oslist" "linux"\n      "to_oslist" "linux"\n    }\n  }\n}\n'
            % (name, spec["display_name"].replace('"', "'")))
     manifest = '"manifest"\n{\n  "version" "2"\n  "commandline" "/run %verb% --"\n  "use_tool_subprocess_reaper" "1"\n}\n'
-    files = {"compatibilitytool.vdf": (vdf, 0o644), "toolmanifest.vdf": (manifest, 0o644), "run": (LINUX_LAUNCHER, 0o755),
+    files = {"compatibilitytool.vdf": (vdf, 0o644), "toolmanifest.vdf": (manifest, 0o644),
+             "run": (launcher("launch-linux"), 0o755),
              "duodeck-tool.json": (json.dumps(info, indent=1, sort_keys=True) + "\n", 0o644)}
-    changed = not os.path.isdir(path)
-    os.makedirs(path, exist_ok=True)
-    for fname, (text, mode) in files.items():
-        target = os.path.join(path, fname)
-        try:
-            with open(target, encoding="utf-8") as f:
-                same = f.read() == text
-        except OSError:
-            same = False
-        if not same:
-            write_text(target, text, mode)
-            if fname in ("compatibilitytool.vdf", "toolmanifest.vdf"):
-                changed = True
-    return changed
+    return write_tool_files(path, files)
 
 
 def steam_tool_dir(name):

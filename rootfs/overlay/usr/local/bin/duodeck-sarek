@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs a Windows game under Proton with DXVK-Sarek instead of WineD3D. Steam launch option:  duodeck-sarek %command%
-# Proton copies its DXVK files into the prefix from a fixed place in its own folder, so this builds a symlink copy of
-# Proton's folder with Sarek's d3d8, d3d9, d3d10core, d3d11 and dxgi there and starts the game through it.
+# Proton copies its DXVK files into the prefix from a fixed place in its own folder, so this starts the game through a
+# copy of Proton's folder (duodeck_proton_farm) with Sarek's d3d8, d3d9, d3d10core, d3d11 and dxgi there.
 sarek=${DUODECK_SAREK_DIR:-/usr/share/duodeck/dxvk-sarek}
 steam=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}
 args=("$@") idx=
@@ -17,53 +17,18 @@ if [ -f "$real/duodeck-tool.json" ]; then
   echo "duodeck-sarek: ${real##*/} is a duodeck-components tool, which picks the Direct3D layer itself" >&2
   exec "$@"
 fi
-root=$steam/duodeck-sarek
-farm=$root/${real##*/}
 
 declare -A arch=([arm64ec]=aarch64-windows [x32]=i386-windows [x64]=x86_64-windows)
-stamp=$({ echo "$real"; cat "$real/version"; stat -c '%Y %s' "$real/proton"; stat -c '%n %Y %s' "$sarek"/*/*.dll; } | cksum)
-
-link_all() { # dir-in-proton dir-in-farm [name to leave out]
-  local f
-  for f in "$1"/* "$1"/.[!.]*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    [ "${f##*/}" = "$3" ] || ln -s "$f" "$2/"
+overlays=()
+for a in "${!arch[@]}"; do
+  [ -d "$real/files/lib/wine/dxvk/${arch[$a]}" ] || continue
+  for f in d3d8 d3d9 d3d10core d3d11 dxgi; do
+    [ -f "$sarek/$a/$f.dll" ] && overlays+=("files/lib/wine/dxvk/${arch[$a]}/$f.dll=$sarek/$a/$f.dll")
   done
-}
-
-build() {
-  local tmp=$root/.build.$$ d a f
-  rm -rf "$tmp"
-  mkdir -p "$tmp/files/lib/wine/dxvk" || return 1
-  link_all "$real" "$tmp" files
-  link_all "$real/files" "$tmp/files" lib
-  mkdir -p "$tmp/files/lib" && link_all "$real/files/lib" "$tmp/files/lib" wine
-  link_all "$real/files/lib/wine" "$tmp/files/lib/wine" dxvk
-  for d in "$real"/files/lib/wine/dxvk/*; do
-    if [ -d "$d" ]; then
-      mkdir -p "$tmp/files/lib/wine/dxvk/${d##*/}"
-      link_all "$d" "$tmp/files/lib/wine/dxvk/${d##*/}"
-    else
-      ln -s "$d" "$tmp/files/lib/wine/dxvk/"
-    fi
-  done
-  for a in "${!arch[@]}"; do
-    d=$tmp/files/lib/wine/dxvk/${arch[$a]}
-    [ -d "$d" ] || continue
-    for f in d3d8 d3d9 d3d10core d3d11 dxgi; do
-      [ -f "$sarek/$a/$f.dll" ] || case $f in d3d8|d3d10core) continue ;; esac
-      # a copy: the container runtime does not see /usr
-      rm -f "$d/$f.dll" && cp "$sarek/$a/$f.dll" "$d/$f.dll" || return 1
-    done
-  done
-  echo "$stamp" > "$tmp/.sarek-stamp"
-  if [ -d "$farm" ]; then mv "$farm" "$root/.old.$$" && rm -rf "$root/.old.$$"; fi
-  mv "$tmp" "$farm"
-}
-
-if [ "$(cat "$farm/.sarek-stamp" 2>/dev/null)" != "$stamp" ]; then
-  mkdir -p "$root" && build || { rm -rf "$root"/.build.$$; echo "duodeck-sarek: could not build $farm" >&2; exit 1; }
-fi
+done
+farm=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 -I /usr/lib/duodeck/python/duodeck_proton_farm.py \
+  build sarek "$real" "$steam/duodeck-sarek/${real##*/}" "${overlays[@]}") && [ -f "$farm/proton" ] ||
+  { echo "duodeck-sarek: could not build the copy of $real" >&2; exit 1; }
 
 args[idx]=$farm/proton
 export PROTON_USE_WINED3D=0
