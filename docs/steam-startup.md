@@ -46,8 +46,7 @@ according to `STARTUP_MOVIE` in `/etc/duodeck/session.conf`:
 A `steam_os_startup.webm` of your own in that folder is kept. `duodeck-steam` replaces only a file it placed itself,
 which it recognises by its content or by the checksum in `.duodeck-movie`.
 
-The movie plays in a Steam window, on the renderer thread that all of Steam's windows share. Two things made it stall
-(`.agents/evidence/startup-movie-2026-12-07.md`):
+The movie plays in a Steam window, on the renderer thread that all of Steam's windows share. Two things made it stall:
 
 - `steam-effects` scanned the about 25 000 style rules of every new window, 4-11 s per window, about 38 s per start.
   The movie stood still for 7-15 s, and Steam stops the movie 30 s after its window opens, so it was often cut short.
