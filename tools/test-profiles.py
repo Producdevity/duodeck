@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 OVERLAY = os.path.join(HERE, "..", "rootfs", "overlay")
 failures = []
@@ -232,7 +233,7 @@ write(os.path.join(shipped, "400.json"), PORTAL)
 
 
 def dc(*args, ok=(0,)):
-    p = subprocess.run([sys.executable, DC, "--json"] + list(args), env=env, stdout=subprocess.PIPE,
+    p = subprocess.run([sys.executable, "-B", DC, "--json"] + list(args), env=env, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, text=True)
     try:
         out = json.loads(p.stdout)
@@ -455,7 +456,7 @@ os.chmod(fake, 0o755)
 compat = os.path.join(tmp, "compat400")
 env = dict(os.environ, DUODECK_PYTHON_DIR=os.path.join(OVERLAY, "usr/lib/duodeck/python"), SteamAppId="400", STEAM_COMPAT_DATA_PATH=compat, STEAM_COMPAT_LIBRARY_PATHS=os.path.join(steam, "steamapps"))
 env.pop("STEAM_COMPAT_FEX_CONFIG", None)
-res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
+res = subprocess.run([sys.executable, "-I", "-B", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
                       os.path.join(tools_dir, "duodeck-linux-scout"), "--", "waitforexitandrun", "--", "/g/hl2.sh", "/g/hl2_linux", "-game", "portal"],
                      env=env, capture_output=True, text=True)
 check("-novid +exec duodeck.cfg -game portal" in res.stdout and "/g/hl2_linux -novid" in res.stdout,
@@ -466,7 +467,7 @@ check("THUNK:  0 true" in res.stdout, "launch-linux: TSO off, glthread; the host
 check("TOOLS: %s/SteamLinuxRuntime:%s/SteamLinuxRuntime_soldier:%s/FEX-Emu" % (common, common, common) in res.stdout,
       "launch-linux: tool paths as Steam names them")
 env2 = dict(env, STEAM_COMPAT_FEX_CONFIG="Multiblock:0", DUODECK_PROFILE="0")
-res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
+res = subprocess.run([sys.executable, "-I", "-B", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
                       os.path.join(tools_dir, "duodeck-linux-scout"), "--", "waitforexitandrun", "--", "/g/hl2_linux"],
                      env=env2, capture_output=True, text=True)
 check("-novid" not in res.stdout and "APPCFG: \n" in res.stdout, "launch-linux: DUODECK_PROFILE=0 leaves the launch as it was")
@@ -479,7 +480,7 @@ with open(fakeres, "w") as f:
 os.chmod(fakeres, 0o755)
 resprofile = dict(PORTAL, appid=401, resolution="480x360")
 write(os.path.join(shipped, "401.json"), resprofile)
-res = subprocess.run([sys.executable, "-I", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
+res = subprocess.run([sys.executable, "-I", "-B", os.path.join(OVERLAY, "usr/local/bin/duodeck-components"), "launch-linux", "--tool",
                       os.path.join(tools_dir, "duodeck-linux-scout"), "--", "waitforexitandrun", "--", "/g/hl2_linux"],
                      env=dict(env, SteamAppId="401", DUODECK_RES_TOOL=fakeres), capture_output=True, text=True)
 check("RES: 480x360" in res.stdout and "ARGV: waitforexitandrun" in res.stdout,

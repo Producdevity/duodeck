@@ -12,9 +12,9 @@ Steam lists DuoDeck's tools under a game's Properties > Compatibility:
 | --- | --- |
 | Proton 11.0-3 (DuoDeck) | [packages/duodeck-proton](../packages/duodeck-proton/README.md), as shipped; the default for Windows-only games. Nothing from this page applies |
 | Proton 11.0 (ARM64) | Valve's build, all Direct3D on WineD3D. Nothing from this page applies |
-| Proton 11.0 (ARM64) + DuoDeck | The components chosen with `set` for this game, else the global choice, else Valve's build |
-| Proton 11.0 (ARM64) + DXVK-Sarek 1.14.1 (ARM64EC), and the newest installed working build of each Direct3D layer source | That Direct3D layer, plus the other choices made with `set` |
-| GE-Proton 11-14 + DuoDeck, one per installed GE-Proton | GE-Proton with the components chosen with `set` |
+| Proton 11.0-3 (DuoDeck) + DuoDeck | The components chosen with `set` for this game, else the global choice, else DuoDeck's Proton as shipped |
+| Proton 11.0-3 (DuoDeck) + DXVK-Sarek 1.14.1 (ARM64EC), and the newest installed working build of each Direct3D layer source | That Direct3D layer, plus the other choices made with `set` |
+| Proton 11.0 (ARM64) + DuoDeck, GE-Proton 11-14 + DuoDeck, one per other ARM64 Proton | That Proton with the components chosen with `set` |
 
 Older builds get no entry of their own, so the list stays short; pick them with `set`. Steam runs a Direct3D driver
 query through every tool it did not install, at each start. DuoDeck's tools answer it at once without starting Wine,

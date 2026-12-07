@@ -124,6 +124,24 @@ check({a: t for t, apps_ in mapped.items() for a in apps_},
 check(dc.profile_pending()["done"], [], "second start: nothing left to do")
 check(os.path.exists(os.path.join(tmp, "profiles/.pending.json")), False, "no queue left")
 
+# DuoDeck's Proton is the base of the main DuoDeck tool, ahead of Valve's
+def proton_folder(path, vdf=None):
+    os.makedirs(os.path.join(path, "files", "bin-arm64"))
+    write(os.path.join(path, "proton"), "")
+    write(os.path.join(path, "toolmanifest.vdf"), "")
+    if vdf:
+        write(os.path.join(path, "compatibilitytool.vdf"), vdf)
+
+
+os.environ["DUODECK_COMPONENTS_CATALOG"] = os.path.join(overlay, "usr/share/duodeck/components/catalog.json")
+os.remove(os.path.join(tools, dc.WINDOWS_TOOL, "compatibilitytool.vdf"))
+proton_folder(os.path.join(tools, dc.WINDOWS_TOOL), '"compatibilitytools" { "compat_tools" { "duodeck-proton" {'
+              ' "install_path" "." "display_name" "Proton 11.0-3 (DuoDeck)" } } }')
+proton_folder(os.path.join(steam, "steamapps/common/Proton 11.0 (ARM64)"))
+dc.CATALOG = os.environ["DUODECK_COMPONENTS_CATALOG"]
+check([p["name"] for p in dc.proton_installs()], ["Proton 11.0-3 (DuoDeck)", "Proton 11.0 (ARM64)"], "Proton bases")
+check(dc.default_proton()["path"], os.path.join(tools, dc.WINDOWS_TOOL), "default base")
+
 # the user takes one of them over: the entry stays
 dc.steam_state(lambda q, r: dc.queue_tool(q, r, "10", "other-tool"))
 dc.profile_pending()

@@ -15,12 +15,12 @@ LAYOUT = 3
 MARK = ".duodeck-farm"
 
 
-def _exists(path):
-    if os.path.exists(path):
+def _exists(path, test=os.path.exists):
+    if test(path):
         return True
     if path.startswith("/run/host/"):
-        return os.path.exists(path[len("/run/host"):])
-    return os.path.exists("/run/host" + path)
+        return test(path[len("/run/host"):])
+    return test("/run/host" + path)
 
 
 def stamp(kind, real, inputs=()):
@@ -128,7 +128,7 @@ def prune(root, keep=()):
             continue
         lines = (text or "").splitlines()
         files = [line.split(" ", 2) for line in lines[2:]]
-        gone = kind(path) is None or len(lines) < 2 or not os.path.isdir(lines[1]) or \
+        gone = kind(path) is None or len(lines) < 2 or not _exists(lines[1], os.path.isdir) or \
             any(len(f) == 3 and f[0] != "-" and not _exists(f[2]) for f in files)
         if gone:
             shutil.rmtree(path, ignore_errors=True)

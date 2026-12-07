@@ -8,8 +8,8 @@
  "proton": {
   "name": "Proton",
   "description": "The Windows compatibility layer every DuoDeck tool runs. Valve's comes from Steam; GE-Proton adds media codecs and game fixes.",
-  "preferred": ["Proton 11.0 (ARM64)"],
-  "stock": {"name": "Valve's Proton 11.0 (ARM64)", "notes": "Installed and updated by Steam."},
+  "preferred": ["Proton 11.0-3 (DuoDeck)", "Proton 11.0 (ARM64)"],
+  "stock": {"name": "The tool's own Proton", "notes": "The build the tool is named after: DuoDeck's Proton for the main DuoDeck tools."},
   "sources": [
    {
     "id": "ge",

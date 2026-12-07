@@ -266,9 +266,26 @@ def is_arm64_proton(path):
 
 
 def proton_installs():
-    """ARM64 Proton builds: Valve's, installed by Steam, then the ones installed here (GE-Proton). x86-64 Proton
-    cannot be a base."""
+    """ARM64 Proton builds: the system's (DuoDeck's own), Valve's, installed by Steam, then the ones installed here
+    (GE-Proton). x86-64 Proton cannot be a base."""
     found = []
+    system = host_path(SYSTEM_TOOLS_DIR)
+    try:
+        names = sorted(os.listdir(system))
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(system, name)
+        if not is_arm64_proton(path):
+            continue
+        try:
+            with open(os.path.join(path, "compatibilitytool.vdf"), encoding="utf-8", errors="replace") as f:
+                tools = vdf_parse(f.read()).get("compatibilitytools", {}).get("compat_tools", {})
+            display = tools[name]["display_name"]
+        except (OSError, KeyError, TypeError):
+            display = name
+        found.append({"kind": "proton", "version": slug(name), "name": display, "path": path, "builtin": True,
+                      "removable": False})
     for apps in library_folders():
         common = os.path.join(apps, "common")
         try:
@@ -1412,7 +1429,7 @@ def launch(tool_dir, args):
     """Runs inside Steam's container runtime. Any failure here falls back to Valve's Proton unchanged."""
     appid = launch_appid()
     info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
-    proton = info.get("proton")
+    proton = info["proton"] = host_path(info.get("proton") or "")
     if not proton or not os.path.isfile(os.path.join(proton, "proton")):
         # the Proton this tool was made for has been removed
         try:

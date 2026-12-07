@@ -731,15 +731,16 @@ The image's bootloader is sectors 64 to 32767 of $UBOOT_IMAGE_URL (sha256 \`$UBO
 ## Packages DuoDeck builds (not in this archive)
 
 Their PKGBUILDs and patches are in duodeck/packages/; the upstream sources are the exact versions and commits pinned
-below. Installed in this image: $(awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }' "$state/own-installed").
+below. A package built from a local file names the tag its build script pins. Installed in this image: $(awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }' "$state/own-installed").
 
 | Package | Version | Upstream sources |
 |---|---|---|
 EOF
   for f in "$state"/own/*.srcinfo; do
     awk -F' = ' '$1 == "pkgbase" { b = $2 } $1 == "\tepoch" { e = $2 ":" } $1 == "\tpkgver" { v = $2 }
-      $1 == "\tpkgrel" { r = $2 } $1 ~ /^\tsource/ && $2 ~ /:\/\// { sub(/^[^:]*::/, "", $2); s = s (s ? "<br>" : "") $2 }
-      END { printf "| %s | %s | %s |\n", b, e v "-" r, s }' "$f"
+      $1 == "\tpkgrel" { r = $2 } $1 == "\turl" { u = $2 }
+      $1 ~ /^\tsource/ && $2 ~ /:\/\// { sub(/^[^:]*::/, "", $2); s = s (s ? "<br>" : "") $2 }
+      END { printf "| %s | %s | %s |\n", b, e v "-" r, s ? s : u }' "$f"
   done
   cat <<EOF
 
