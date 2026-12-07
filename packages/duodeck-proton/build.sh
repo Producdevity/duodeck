@@ -1,9 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # DuoDeck's Proton: Valve's Proton for ARM64 at the commit below with patches/proton and patches/wine, and
-# DXVK-Sarek's d3d11, d3d10core and dxgi in its DXVK folder. Needs Docker and about 32 GB free. On
-# macOS the full build runs in an arm64 Linux container (JOBS sets make's parallelism, default 6).
-#   build.sh          full build (needs tools/build-d3dtests.sh first): out/duodeck-proton/duodeck-proton-<tag>.tar.xz
+# DXVK-Sarek's d3d11, d3d10core and dxgi in its DXVK folder, packed for Arch Linux ARM (PKGBUILD). Needs Docker and
+# about 32 GB free. On macOS the Proton build runs in an arm64 Linux container (JOBS sets make's parallelism, default 6).
+#   build.sh          tarball (needs tools/build-d3dtests.sh first), then package: out/duodeck-proton/, out/packages/
+#   build.sh tarball  out/duodeck-proton/duodeck-proton-<tag>.tar.xz only
+#   build.sh package  out/packages/ from an existing tarball
 #   build.sh check    apply the patches only
 #   build.sh parts    build only wineserver and win32u.so: out/duodeck-proton/parts/
 set -euo pipefail
@@ -17,15 +19,29 @@ src=$root/cache/duodeck-proton/src
 build=$root/cache/duodeck-proton/build
 out=$root/out/duodeck-proton
 
-if [ "$(uname -s)" != Linux ] && [ -z "${1:-}" ]; then
+package() {
+  [ -f "$out/$name.tar.xz" ] || { echo "run packages/duodeck-proton/build.sh tarball first"; exit 1; }
+  grep -qx "_tag=${PROTON_TAG#proton-}" "$here/PKGBUILD" && grep -qx "pkgver=$(echo "${PROTON_TAG#proton-}" | tr - .)" "$here/PKGBUILD" ||
+    { echo "PKGBUILD's _tag and pkgver are not ${PROTON_TAG#proton-}"; exit 1; }
+  SOURCES_DIR=$out "$root/tools/build-package.sh" duodeck-proton
+  ls -l "$root"/out/packages/duodeck-proton-*
+}
+mode=${1:-all}
+if [ "$mode" = package ]; then
+  package
+  exit 0
+fi
+if [ "$(uname -s)" != Linux ] && [ "$mode" != check ] && [ "$mode" != parts ]; then
   # Proton's makefile passes its paths to docker run, so they must mean the same in the Docker VM
   docker build -q --platform linux/arm64 -t duodeck-proton-runner - >/dev/null <<'EOF'
 FROM docker:cli
 RUN apk add --no-cache bash make git tar xz coreutils
 EOF
-  exec docker run --rm --platform linux/arm64 -v /var/run/docker.sock:/var/run/docker.sock -v "$root:$root" \
+  docker run --rm --platform linux/arm64 -v /var/run/docker.sock:/var/run/docker.sock -v "$root:$root" \
     -w "$root" -e JOBS="${JOBS:-6}" \
-    -e CARGO_HOME="$root/cache/duodeck-proton/cargo" duodeck-proton-runner bash "$here/build.sh"
+    -e CARGO_HOME="$root/cache/duodeck-proton/cargo" duodeck-proton-runner bash "$here/build.sh" tarball
+  [ "$mode" = all ] && package
+  exit 0
 fi
 
 if [ ! -d "$src/.git" ]; then
@@ -33,7 +49,7 @@ if [ ! -d "$src/.git" ]; then
   git clone --branch "$PROTON_TAG" https://github.com/ValveSoftware/Proton "$src"
 fi
 [ "$(git -C "$src" rev-parse HEAD)" = "$PROTON_COMMIT" ] || { echo "$src is not $PROTON_TAG"; exit 1; }
-if [ "${1:-}" = check ] || [ "${1:-}" = parts ]; then
+if [ "$mode" = check ] || [ "$mode" = parts ]; then
   git -C "$src" submodule update --init --depth 1 wine
 else
   git -C "$src" submodule update --init --recursive --depth 1
@@ -45,9 +61,9 @@ git -C "$src" checkout -- proton
 git -C "$src/wine" checkout -- .
 git -C "$src" apply "$here"/patches/proton/*.patch
 git -C "$src/wine" apply "$here"/patches/wine/*.patch
-[ "${1:-}" = check ] && { echo "patches apply to $PROTON_TAG"; exit 0; }
+[ "$mode" = check ] && { echo "patches apply to $PROTON_TAG"; exit 0; }
 
-if [ "${1:-}" = parts ]; then
+if [ "$mode" = parts ]; then
   # Valve's SDK image and aarch64 flags for Proton 11.0 (Makefile.in, make/rules-*.mk)
   sdk=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/arm64-llvm:4.0.20260714.251823-0
   mkdir -p "$out/parts" "$root/cache/duodeck-proton/wine-obj"
@@ -85,3 +101,5 @@ for a in "${!arch[@]}"; do
 done
 tar -C "$build" -cJf "$out/$name.tar.xz" --transform "s,^redist,$name," redist
 ls -l "$out/$name.tar.xz"
+[ "$mode" = all ] && package
+exit 0

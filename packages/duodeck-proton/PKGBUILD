@@ -1,0 +1,40 @@
+# Built from the tarball packages/duodeck-proton/build.sh makes in the same run (hence no checksum).
+pkgname=duodeck-proton
+_tag=11.0-3
+pkgver=11.0.3
+pkgrel=1
+pkgdesc="Valve's Proton $_tag for ARM64 with DuoDeck's patches and DXVK-Sarek, as a Steam compatibility tool"
+arch=(aarch64)
+url='https://github.com/ValveSoftware/Proton'
+license=(BSD-3-Clause LGPL-2.1-or-later Zlib MIT)
+options=(!strip !debug)
+source=("duodeck-proton-$_tag.tar.xz")
+noextract=("${source[@]}")
+sha256sums=(SKIP)
+
+package() {
+  # Steam reads this folder on every library. The folder is read-only for the steam user: Proton writes nothing into it
+  # that a game start needs.
+  local d=$pkgdir/usr/share/steam/compatibilitytools.d/duodeck-proton
+  install -d "$d"
+  bsdtar -xf "duodeck-proton-$_tag.tar.xz" --strip-components=1 -C "$d" --no-same-owner
+  cat >"$d/compatibilitytool.vdf" <<VDF
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "duodeck-proton"
+    {
+      "install_path" "."
+      "display_name" "Proton $_tag (DuoDeck)"
+      "from_oslist" "windows"
+      "to_oslist" "linux"
+    }
+  }
+}
+VDF
+  # DuoDeck's user_settings.py is in the image, not in this package; the relative link stays valid under /run/host/usr
+  ln -s ../../../../lib/duodeck/proton/user_settings.py "$d/user_settings.py"
+  install -Dm644 "$d/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$d/LICENSE.OFL" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.OFL"
+}

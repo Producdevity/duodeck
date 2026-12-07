@@ -38,22 +38,13 @@ write(os.path.join(real, "version"), "1 proton-11.0-3-arm64\n")
 write(os.path.join(real, "files/lib/wine/dxvk/aarch64-windows/d3d11.dll"), "proton d3d11")
 write(os.path.join(real, "files/lib/wine/dxvk/aarch64-windows/d3d9.dll"), "proton d3d9")
 write(os.path.join(real, "files/lib/wine/aarch64-windows/ntdll.dll"), "ntdll")
-write(os.path.join(real, "files/bin-arm64/wineserver"), "server")
 sarek = os.path.join(tmp, "sarek/arm64ec/d3d11.dll")
 write(sarek, "sarek d3d11", mtime=1700000000)
 
 root = os.path.join(tmp, "farms")
-farm = os.path.join(root, "Proton 11.0 (ARM64).d3d11")
-calls = []
-
-
-def overlays():
-    calls.append(1)
-    return {"files/lib/wine/dxvk/aarch64-windows/d3d11.dll": sarek, "files/bin-arm64/wineserver": b"patched"}
-
-
-inputs = [sarek, os.path.join(real, "files/bin-arm64/wineserver")]
-check(F.build("d3d11-split", real, farm, overlays, inputs, "note"), farm, "build returns the farm")
+farm = os.path.join(root, "Proton 11.0 (ARM64).sarek")
+overlays = {"files/lib/wine/dxvk/aarch64-windows/d3d11.dll": sarek}
+check(F.build("sarek", real, farm, overlays), farm, "build returns the farm")
 dxvk = os.path.join(farm, "files/lib/wine/dxvk/aarch64-windows")
 check(open(os.path.join(dxvk, "d3d11.dll")).read(), "sarek d3d11", "overlay file in place")
 check(os.path.islink(os.path.join(dxvk, "d3d11.dll")), False, "overlay is a real file")
@@ -61,25 +52,21 @@ check(int(os.stat(os.path.join(dxvk, "d3d11.dll")).st_mtime), 1700000000, "overl
 check(os.readlink(os.path.join(dxvk, "d3d9.dll")), os.path.join(real, "files/lib/wine/dxvk/aarch64-windows/d3d9.dll"),
       "other files are links")
 check(os.path.islink(os.path.join(farm, "files/lib/wine/aarch64-windows")), True, "untouched folders are one link")
-server = os.path.join(farm, "files/bin-arm64/wineserver")
-check((open(server).read(), os.stat(server).st_mode & 0o777), ("patched", 0o755), "contents are written executable")
-check(F.kind(farm), "d3d11-split", "kind")
+check(F.kind(farm), "sarek", "kind")
 check(F.kind(real), None, "Proton's own folder is no farm")
 
 ino = os.stat(os.path.join(farm, F.MARK)).st_ino
-F.build("d3d11-split", real, farm, overlays, inputs, "note")
-check((len(calls), os.stat(os.path.join(farm, F.MARK)).st_ino), (1, ino), "a current farm is not built again")
-F.build("d3d11-split", real, farm, overlays, inputs, "other note")
-check(len(calls), 2, "a changed note builds again")
+F.build("sarek", real, farm, overlays)
+check(os.stat(os.path.join(farm, F.MARK)).st_ino, ino, "a current farm is not built again")
 os.utime(sarek, (1700000100, 1700000100))
-F.build("d3d11-split", real, farm, overlays, inputs, "other note")
-check(len(calls), 3, "a changed input builds again")
+F.build("sarek", real, farm, overlays)
+check(os.stat(os.path.join(farm, F.MARK)).st_ino == ino, False, "a changed input builds again")
 
 # prune: farms whose sources are gone and old layouts go; the kept farm and other folders stay
 sarek2 = os.path.join(tmp, "sarek2.dll")
 write(sarek2, "x")
-other = F.build("sarek", real, os.path.join(root, "Proton 11.0 (ARM64)"),
-                {"files/lib/wine/dxvk/aarch64-windows/d3d9.dll": sarek2})
+F.build("sarek", real, os.path.join(root, "Proton 11.0 (ARM64)"),
+        {"files/lib/wine/dxvk/aarch64-windows/d3d9.dll": sarek2})
 old = os.path.join(root, "old")
 os.makedirs(old)
 os.symlink(os.path.join(real, "proton"), os.path.join(old, "proton"))

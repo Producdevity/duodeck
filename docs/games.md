@@ -5,16 +5,22 @@ output unless noted.
 
 ## Windows games
 
-Force **Proton 11.0 (ARM64)** in the game's properties under Compatibility. The games here were run that way. Valve's
-default, x86-64 Proton under FEX, is untested with DuoDeck's x86 system.
+Windows-only games get **Proton 11.0-3 (DuoDeck)** at the next Steam start: Valve's Proton 11.0 ARM64 with four patches
+and Sarek's Direct3D 10/11 DLLs ([packages/duodeck-proton](../packages/duodeck-proton/README.md)). Games with a Linux
+build, and any game with a tool already chosen, are left alone; pick another tool under Compatibility to override. The
+games here were run with it, or with Valve's Proton 11.0 (ARM64) for the numbers that say so. Valve's default, x86-64
+Proton under FEX, is untested with DuoDeck's x86 system. Do not set a tool for all games (Settings > Compatibility >
+Enable Steam Play for all other titles): Steam then installs the Windows version of games that also have a Linux one, and
+on this device it removed the Linux files of Half-Life and Steam's Linux runtimes.
 
 Before every start of a Windows game with install scripts (most have the Visual C++ redistributable), Steam runs
 `iscriptevaluator.exe` through Proton. It starts Wine, finds every step already done and exits, and Steam keeps no
 record of that. DuoDeck skips the run when the prefix's registry shows every step as done: `duodeck-steam` copies
-`/usr/lib/duodeck/proton/user_settings.py` into each Proton folder and Proton loads it at start-up. A `user_settings.py`
-of your own is left alone. A new or changed step, or a kind of step the check does not know, still runs the evaluator.
-`PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in `session.conf` turns the skip off. Balatro, `RunGame` to first frame: 49.5, 60.0
-and 53.3 s without the skip, 40.6, 36.8 and 35.3 s with it.
+`/usr/lib/duodeck/proton/user_settings.py` into each Steam- and `duodeck-components`-installed Proton folder (DuoDeck's
+own links to it) and Proton loads it at start-up. A `user_settings.py` of your own is left alone. A new or changed step,
+or a kind of step the check does not know, still runs the evaluator. `PROTON_SKIP_DONE_INSTALLSCRIPTS=0` in
+`session.conf` turns the skip off. Balatro, `RunGame` to first frame: 49.5, 60.0 and 53.3 s without the skip, 40.6, 36.8
+and 35.3 s with it.
 
 Proton only loads that file inside a container of Steam's runtime that pressure-vessel first sets up for the
 evaluator, so a skipped run still took about 13 s. `duodeck-steam` also adds a few lines to the runtime's
@@ -22,23 +28,16 @@ evaluator, so a skipped run still took about 13 s. `duodeck-steam` also adds a f
 3 alternating starts per arm: 40.3 s without the lines and 34.5 s with them after dropping the file caches (spread
 0.5 s and 2.4 s), 36.1 s and 28.6 s with warm caches (spread 2.4 s and 0.9 s).
 
-At every start Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again, about 115 MB. The SD card
-needs 15-25 s to write that back while the game starts, and any file write by the game in that time can wait seconds
-for an ext4 journal commit queued behind it. The same hook leaves a copy in place when its size and modification time
-match the source. A 32-bit Direct3D 9 test that writes a Proton log, 4 alternating starts per arm: longest frame 1.3,
-8.3, 1.5 and 6.3 s with the copies, 93, 128, 68 and 78 ms without them. Data written in the first minute fell from
-about 105 MB to 36 MB. Measured again on 2026-12-04 with the current image: 84, 72, 83 and 109 ms, 28-30 MB.
-Proton Experimental (ARM64) with the hook: 45, 59, 903 and 76 ms. GE-Proton 11-14 writes 178 MB of Wine's `+seh`
-channel into that log at every start, so it ran with the log minus `+seh`: 72-97 MB written without the hook and 33-36 MB
-with it. Interleaved with Proton 11.0 (ARM64) under the same log, both had a frame of 1-2 s in 1 or 2 of 4 starts, a
-write by the test waiting for the journal. What each start still rewrites is mostly FEX's code cache (5.4 MB) and the
-prefix's `system.reg` (3.9 MB).
+Stock Proton copies Steam's client DLLs and its Direct3D DLLs into the prefix again at every start, about 115 MB. The SD
+card needs 15-25 s to write that back while the game starts, and a game's own writes can wait seconds for an ext4
+journal commit queued behind it. DuoDeck's Proton leaves a copy in place when its size and modification time match the
+source. A 32-bit Direct3D 9 test that writes a Proton log, 4 alternating starts per arm: longest frame 1.3, 8.3, 1.5 and
+6.3 s with the copies, 68-128 ms without them; data written in the first minute fell from about 105 MB to 28-36 MB. What
+each start still rewrites is mostly FEX's code cache (5.4 MB) and the prefix's `system.reg` (3.9 MB).
 
-Without the skip, 2 of 10 starts of the same test hung until killed. A thread had waited 6-7 s for the ext4 journal
-while wineserver was reading its memory. The kernel lacked `CONFIG_CROSS_MEMORY_ATTACH`, so wineserver used ptrace:
-it stops the thread and gives up waiting after 3 s. The stop still arrives later and leaves the game's other threads
-stopped for good. The skip only made such waits rarer. The kernel now has the option: 0 of 10 starts without the skip
-hung.
+With the copies rewritten, 2 of 10 starts of the same test hung until killed: a thread had waited 6-7 s for the ext4
+journal while wineserver read its memory through ptrace, which gives up after 3 s and leaves the game's threads stopped.
+The kernel now has `CONFIG_CROSS_MEMORY_ATTACH`: 0 of 10 starts hung.
 
 Balatro, Play to first frame: 28.6 s with warm file caches, 34.5 s after dropping them and 35.9 s as the first start
 after a reboot (3 reboots, 35.7-36.3 s). Of the warm start, about 3 s are Steam's launch tasks with the skipped
@@ -55,39 +54,23 @@ about 230 MB without it.
 
 WineD3D cannot run Direct3D 10 or 11 on this GPU: its OpenGL renderer needs GLSL 1.50 for shader model 4 and Panfrost
 has 1.40, so it stops at feature level 9_3 and `CreateVertexShader` fails ([panvk-dxvk.md](panvk-dxvk.md)). DXVK-Sarek
-1.14.1 runs them. By default a game gets Sarek when it loads Direct3D 10 or 11 and WineD3D when it loads Direct3D 8 or
-9, with no launch option.
+1.14.1 runs them. DuoDeck's Proton ([packages/duodeck-proton](../packages/duodeck-proton/README.md)) runs Direct3D 8 and
+9 on WineD3D and 10 and 11 on Sarek with no launch option: its DXVK folder holds Sarek's `d3d11`, `d3d10core` and
+`dxgi`, and `PROTON_USE_WINED3D9=1`, which the tool defaults to through `user_settings.py`, keeps `d3d8` and `d3d9` on
+Wine's own, so Wine's `d3d10.dll` calls Sarek's `d3d10core`.
 
-### Per Direct3D version: `DUODECK_D3D11`
+- `PROTON_USE_WINED3D9=0 %command%` puts Direct3D 8 and 9 on Sarek too; `PROTON_USE_WINED3D=1 %command%` puts everything
+  on WineD3D.
+- Any other Proton build (Valve's, GE-Proton) gets `PROTON_USE_WINED3D=1` from the same file, because its DXVK finds no
+  usable GPU here: Direct3D 10 and 11 games need DuoDeck's Proton.
+- DREDGE crashed in Sarek's `dxgi.dll` while creating its device with `DXVK_LOG_LEVEL=info`, `DXVK_LOG_PATH` and the HUD
+  set; Proton's default is `none`.
 
-`DUODECK_D3D11=sarek` is the default in `session.conf`. DuoDeck's `user_settings.py`, which Proton imports before it sets
-the prefix up, starts Proton again from a copy of its folder built from symlinks in
-`~/.local/share/Steam/duodeck-sarek/`. The copy's DXVK folder holds Sarek's `d3d11`, `d3d10core` and `dxgi`, and `d3d9`
-is switched back to Wine's own, so Wine's `d3d10.dll` calls Sarek's `d3d10core`. The copy is rebuilt when Proton or
-Sarek changes. Proton's folder and the game's folder are not changed.
-
-`duodeck-steam` copies the hook into Steam's Proton builds and into GE-Proton builds that `duodeck-components` installed,
-and `duodeck-components` also copies it at install. Proton 11.0 (ARM64), Proton Experimental (ARM64) and GE-Proton 11-14
-split this way. Valve's x86-64 Proton - Experimental has no ARM64 DXVK folder, so it gets no split. GE-Proton replaces
-links in the prefix to builtin DLLs outside its own folder with copies; the hook makes it count its original folder as
-its own, so a GE prefix is 415 MB instead of 1.1 GB (367 MB without the hook).
-
-- `DUODECK_D3D11=wined3d %command%` as launch options puts everything on WineD3D for that game;
-  `DUODECK_D3D11=wined3d` in `session.conf` does it for every game.
-- It only acts while `PROTON_USE_WINED3D=1` (the session's value), so `duodeck-sarek` and the `duodeck-components` tools
-  keep their own choice.
-- DXVK logging stays off (`DXVK_LOG_LEVEL=none`) unless set: DREDGE crashed in Sarek's `dxgi.dll` while creating its
-  device with `DXVK_LOG_LEVEL=info`, `DXVK_LOG_PATH` and the HUD set.
-- The first start after a change of Proton, Sarek or this setting updates the game's prefix, which takes longer.
-
-The copy also raises two Wine time limits (each found as an exact byte sequence, skipped when a Proton build lacks it),
-because both failed with 32-bit programs while another job read large files from the card:
-
-- Wait for `explorer.exe` (`NtUserWaitForInputIdle`): 10 s to 60 s. Stock Proton needed 4.0-6.6 s in 4 of 5 starts and
-  30.7 s in the fifth, which then had no display driver and could not create a Direct3D device. For this change the copy
-  holds real copies of Wine's loader files and `WINESERVER` points at the changed wineserver.
-- Time wineserver gives a program's unix process to exit before `SIGKILL`: 0.5 s to 4 s. With 0.5 s Proton exited with
-  247 in 7 of 12 runs although the game had quit normally; with 4 s the exit code was 0 in 9 of 9.
+Wine's wait for `explorer.exe` (`NtUserWaitForInputIdle`) is 60 s instead of 10 s and wineserver gives a program's unix
+process 4 s instead of 0.5 s to exit before `SIGKILL` (Wine patches in the same package), because both failed with 32-bit
+programs while another job read large files from the card. Stock Proton needed 4.0-6.6 s for `explorer.exe` in 4 of 5
+starts and 30.7 s in the fifth, which then had no display driver. With 0.5 s Proton exited with 247 in 7 of 12 runs
+although the game had quit normally; with 4 s the exit code was 0 in 9 of 9.
 
 Sarek is shipped in `/usr/share/duodeck/dxvk-sarek`, built by `tools/build-d3dtests.sh`: ARM64EC with llvm-mingw, so
 64-bit games run it natively, and i386 and x86-64 with mingw-w64 gcc. It includes `d3d10core` and `d3d8` and carries two
@@ -183,9 +166,9 @@ handheld's own stick, which is hidden from games; Steam's controller is `js2`. O
 be affected the same way. The Linux version's launcher ignores the buttons: tap **Start** on the top screen.
 
 Under Proton, a launcher window like this one is driven by Proton's gamepad helper, xalia. xalia asks Direct3D (DXGI) for
-the screen, and with DXVK there is none, because DXVK rejects this GPU ([panvk-dxvk.md](panvk-dxvk.md)): xalia exits with
-"No displays available". `session.conf` therefore sets `PROTON_USE_WINED3D=1`; with it xalia stays running, the D-pad
-moves its cursor between the launcher's options and A on **Start** starts the game.
+the screen, and Valve's DXVK has none on this GPU ([panvk-dxvk.md](panvk-dxvk.md)): xalia exits with "No displays
+available". With WineD3D, or with DuoDeck's Proton and its Sarek `dxgi`, xalia stays running, the D-pad moves its cursor
+between the launcher's options and A on **Start** starts the game.
 
 On Proton the main menu holds the screen's 60 Hz. In the first tutorial room the game runs at 24.4-26.9 fps with the
 engine's main thread using a whole core (93 %) and the GPU 25-27 % busy, so the engine is the limit. The game is OpenGL

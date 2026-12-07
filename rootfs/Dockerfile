@@ -43,11 +43,12 @@ RUN pacman-key --init && pacman-key --populate archlinuxarm \
 # (packages/inputplumber), arm64 libraries for Java games run by duodeck-java (Mindustry), Azahar (3DS), DraStic (DS)
 # with its two-screen hook, melonDS (DS) with DuoDeck's patches, the PlayStation and Sega libretro cores from
 # upstream, which Arch Linux ARM ships years or months behind or not at all, sdl2-compat with a render scale fix
-# (packages/sdl2-compat), and FEX for Steam's FEX tool (packages/duodeck-fex-emu).
+# (packages/sdl2-compat), FEX for Steam's FEX tool (packages/duodeck-fex-emu), and DuoDeck's Proton, a per-game
+# tool choice for Windows games (packages/duodeck-proton).
 # A repository update must not replace any of these builds.
 COPY --from=packages / /tmp/packages/
 RUN pacman -U --noconfirm --needed --disable-sandbox /tmp/packages/*.pkg.tar.* \
- && sed -i '/^\[options\]/a IgnorePkg = gamescope gtk2 mangohud mesa vulkan-panfrost duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar melonds drastic libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx sdl2-compat duodeck-fex-emu' /etc/pacman.conf \
+ && sed -i '/^\[options\]/a IgnorePkg = gamescope gtk2 mangohud mesa vulkan-panfrost duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar melonds drastic libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx sdl2-compat duodeck-fex-emu duodeck-proton' /etc/pacman.conf \
  && pacman -Scc --noconfirm --disable-sandbox && rm -rf /tmp/packages /var/cache/pacman/pkg/*
 # The tarball ships accounts with well-known passwords. Login is by SSH key only.
 RUN userdel -r alarm && usermod -p '!' root

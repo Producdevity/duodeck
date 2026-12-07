@@ -1,7 +1,7 @@
 # Components
 
 `duodeck-components` lets a game run with another Direct3D layer, FEX build, GPU driver or Proton build, chosen per
-game or for all games, and puts it back to stock with one command. It never changes system files or Valve's Proton:
+game or for all games, and puts it back to the default with one command. It never changes system files or Valve's Proton:
 everything lives in `~/.local/share/duodeck/components` of the `steam` user.
 
 ## Using it
@@ -10,8 +10,9 @@ Steam lists DuoDeck's tools under a game's Properties > Compatibility:
 
 | Tool in Steam's list | What the game gets |
 | --- | --- |
-| Proton 11.0 (ARM64) | Stock. Nothing from this page applies |
-| Proton 11.0 (ARM64) + DuoDeck | The components chosen with `set` for this game, else the global choice, else stock |
+| Proton 11.0-3 (DuoDeck) | [packages/duodeck-proton](../packages/duodeck-proton/README.md), as shipped; the default for Windows-only games. Nothing from this page applies |
+| Proton 11.0 (ARM64) | Valve's build, all Direct3D on WineD3D. Nothing from this page applies |
+| Proton 11.0 (ARM64) + DuoDeck | The components chosen with `set` for this game, else the global choice, else Valve's build |
 | Proton 11.0 (ARM64) + DXVK-Sarek 1.14.1 (ARM64EC), and the newest installed working build of each Direct3D layer source | That Direct3D layer, plus the other choices made with `set` |
 | GE-Proton 11-14 + DuoDeck, one per installed GE-Proton | GE-Proton with the components chosen with `set` |
 
@@ -20,17 +21,17 @@ query through every tool it did not install, at each start. DuoDeck's tools answ
 which under FEX took over a minute per tool and slowed Steam's start; Valve's Proton reports no shader cache for this
 GPU either.
 
-Back to stock: pick Proton 11.0 (ARM64) again, or `duodeck-components set <appid> <kind> default`.
+Back to Valve's Proton: pick Proton 11.0 (ARM64) again, or reset one kind with `duodeck-components set <appid> <kind> default`.
 
 The launch option `duodeck-sarek %command%` ([Running games](games.md#direct3d-10-and-11-games-dxvk-sarek)) keeps working
-with Valve's Proton. With a DuoDeck tool it steps aside and the components decide.
+with DuoDeck's and Valve's Proton. With a `duodeck-components` tool it steps aside and the components decide.
 
 The first start through a new tool takes longer: Proton links the game's prefix to the copy's files once. TIS-100
 showed its window after 115-120 s the first time and after 45 s the next time (105 s with Valve's Proton).
 
 A game's component choices are part of its [profile](profiles.md): `set <appid> <kind> <version>` writes them there, and
-for a game that has a profile they also apply when Steam runs the game with Valve's Proton, not only with a DuoDeck
-tool (the hook in `user_settings.py` starts Proton again from a copy of its folder, as for the Direct3D split).
+for a game that has a profile they also apply when Steam runs the game with DuoDeck's or Valve's Proton, not only with a
+`duodeck-components` tool (the hook in `user_settings.py` starts Proton again from a copy of its folder).
 The global choice still applies only through DuoDeck's tools. The tool list also holds `duodeck-linux-scout` for
 Linux games on Steam's runtime; it has no components, only the profile.
 
@@ -42,7 +43,7 @@ duodeck-components overview                       # what is installed, chosen an
 duodeck-components available dxvk                 # releases that can be installed
 duodeck-components install dxvk stable            # newest working release; or a version from `available`
 duodeck-components set 370360 dxvk sarek-1.14.1   # for one game (Steam app ID); `global` for all games
-duodeck-components set 370360 dxvk default        # back to the global choice, then stock
+duodeck-components set 370360 dxvk default        # back to the global choice, then the Proton build's own
 duodeck-components remove dxvk sarek-1.14.1
 duodeck-components config auto_update.dxvk on     # a daily timer installs new releases of that kind
 ```
@@ -59,7 +60,7 @@ The Mali-G52 (Bifrost) runs PanVK, which reports Vulkan 1.3 but lacks features m
 
 | Build | Direct3D 11, 64-bit | Direct3D 9, 32-bit | Notes |
 | --- | --- | --- | --- |
-| Stock (WineD3D on Panfrost OpenGL) | fails: `CreateVertexShader` at feature level 9_3 | 53.4 fps | DuoDeck's default |
+| The Proton build's own (WineD3D on Panfrost OpenGL) | fails: `CreateVertexShader` at feature level 9_3 | 53.4 fps | Direct3D 9 on DuoDeck's Proton too |
 | DXVK-Sarek 1.14.1 ARM64EC (built in) | 44.6 fps | - | 64-bit games run it natively |
 | DXVK-Sarek 1.14.1, 1.14.0 | 43.0, 42.9 fps | 1.14.1: 39.5 fps | x86-64 DLLs, run under FEX |
 | DXVK-Sarek 1.13.0 | 35.7 fps | - | |
@@ -71,7 +72,7 @@ The Mali-G52 (Bifrost) runs PanVK, which reports Vulkan 1.3 but lacks features m
 fps are 8 s averages of a small test scene, so they compare builds, not games. Dashes were not run.
 
 With GE-Proton 11-14 as the base (`GE-Proton 11-14 + DuoDeck`) the same test programs ran: DXVK-Sarek 1.14.1 ARM64EC
-42.1 fps (Direct3D 11, 64-bit) and stock 51.8 fps (Direct3D 9, 32-bit).
+42.1 fps (Direct3D 11, 64-bit) and WineD3D 51.8 fps (Direct3D 9, 32-bit).
 
 Not offered:
 
@@ -87,8 +88,9 @@ Not offered:
 **Direct3D 8-11 (`dxvk`).** A set of DLLs (`d3d8`, `d3d9`, `d3d10core`, `d3d11`, `dxgi`) that replaces Proton's
 DXVK for the game. 64-bit games get the ARM64EC DLLs when the release has them (they run natively), else the x86-64
 DLLs (run under FEX, about 12 % slower in our test); 32-bit games get the x86 DLLs. Choosing a Direct3D layer turns
-WineD3D off for that game. Stock is WineD3D on Panfrost's OpenGL, which DuoDeck's session selects: Direct3D 9 games run
-on it, Direct3D 10 and 11 games do not. DXVK-Sarek 1.14.1 for ARM64EC ships with DuoDeck and cannot be removed.
+WineD3D off for that game. Without a choice a game gets its Proton's own: DuoDeck's Proton splits Direct3D 8 and 9 (WineD3D on Panfrost's OpenGL) from
+10 and 11 (Sarek); the base builds of the tools above run all on WineD3D, where Direct3D 10 and 11 games fail. DXVK-Sarek
+1.14.1 for ARM64EC ships with DuoDeck and cannot be removed.
 For 32-bit games `DXVK_LOG_LEVEL` is always `none`, even when the launch options set it: TIS-100 with Sarek's 32-bit
 DLLs exited before its first frame with `DXVK_LOG_LEVEL=info` and ran with `none`. `launches/<appid>.json` lists the
 value that was replaced under `overridden`.
@@ -101,8 +103,9 @@ Only the game uses it: Steam, gamescope and other games keep the system Mesa. Th
 pointed at the component's files.
 
 **Proton (`proton`).** GE-Proton's ARM64 builds, as a base for DuoDeck's tools. Valve's Proton stays Steam's to
-install and update. An installed build gets DuoDeck's `user_settings.py`, so Direct3D 10 and 11 games run on
-DXVK-Sarek and the per-start copy skip applies ([games.md](games.md)).
+install and update; DuoDeck's own is a package. An installed build gets DuoDeck's `user_settings.py` (profiles and the
+install-script skip, [games.md](games.md)).
+
 
 ## Where builds come from
 

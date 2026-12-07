@@ -10,11 +10,9 @@ the test programs below.
 | DXVK-Sarek 1.10.9 | D3D9 and D3D11 cannot create a device: `geometryShader` is mandatory |
 | DXVK-Sarek 1.14.1 | Creates a device: its D3D9 and D3D11 frontends demand no optional feature. Missing features can show up as rendering errors |
 
-By default DuoDeck runs D3D8 and D3D9 on WineD3D and D3D10 and D3D11 on Sarek, chosen by the Direct3D version a game
-loads ([how it works](games.md#per-direct3d-version-duodeck_d3d11)).
-
-`packages/duodeck-proton` builds the same split into Proton itself (`PROTON_USE_WINED3D9=1` selects Wine's `d3d8` and
-`d3d9`). It is not built or shipped yet.
+DuoDeck's Proton ([packages/duodeck-proton](../packages/duodeck-proton/README.md)) runs D3D8 and D3D9 on WineD3D and
+D3D10 and D3D11 on Sarek: `PROTON_USE_WINED3D9=1` selects Wine's `d3d8` and `d3d9` and DXVK's folder holds Sarek
+([how it works](games.md#direct3d-10-and-11-games-dxvk-sarek)).
 
 ## Measured on the RG DS
 

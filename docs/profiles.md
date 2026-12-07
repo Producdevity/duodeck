@@ -73,7 +73,7 @@ Switches: the launch option `DUODECK_PROFILE=0 %command%` for one game, `DUODECK
 | Route | What runs | Where the settings go |
 |---|---|---|
 | Linux game on Steam's runtime (Half-Life, Portal) | the tool `duodeck-linux-scout` runs `duodeck-components launch-linux` | environment as usual; a profile with `multiblock` or `gl_thunks` gets a FEX app config in `compatdata/<appid>/fex-emu/` (it replaces the one `fex-compat-tool` writes, so it carries the defaults too); otherwise the tool writes its own with `duodeck-steam`'s defaults |
-| Windows game on Valve's Proton | `user_settings.py`, which Proton loads at start | environment and arguments set before Proton starts; components, when named, from a copy of Proton's folder |
+| Windows game on DuoDeck's or Valve's Proton | `user_settings.py`, which Proton loads at start | environment and arguments set before Proton starts; components, when named, from a copy of Proton's folder |
 | Windows game on a DuoDeck tool | `duodeck-components launch` | the same, plus the components' own variables |
 | Linux game with no tool (Steam's "native" setting) | `fex-binfmt`, run by the kernel for x86 programs | reads `profiles/.rendered/<appid>.env`, written by `duodeck-components profile render` at each Steam start and after each change |
 

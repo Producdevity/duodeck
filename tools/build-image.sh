@@ -29,7 +29,7 @@ fi
 BOOT_UUID=d0d0dec0-0001-4b00-8000-000000000001
 ROOT_UUID=d0d0dec0-0002-4b00-8000-000000000002
 ROOT_TYPE=b921b045-1df0-41c3-af44-4c6f280d3fae
-ROOT_GIB=8
+ROOT_GIB=10
 kernel=out/$DEVICE_NAME/kernel
 work=/tmp/img
 mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees $work/boot/known-good

@@ -1,30 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # duodeck-proton-user-settings
-# duodeck-steam copies this file into each Proton install as user_settings.py, which Proton imports before it sets up
-# the game's prefix. Environment: DUODECK_D3D11=wined3d keeps Direct3D 10 and 11 on WineD3D;
-# PROTON_SKIP_DONE_INSTALLSCRIPTS=0 turns off the install-script skip.
+# duodeck-steam copies this file into each Proton install of Steam and of duodeck-components as user_settings.py, which
+# Proton imports before it sets up the game's prefix; DuoDeck's own Proton (packages/duodeck-proton) links to it.
+# Environment: PROTON_SKIP_DONE_INSTALLSCRIPTS=0 turns off the install-script skip.
 #
-# 1. Direct3D 10 and 11 through DXVK-Sarek: WineD3D offers them only at feature level 9_3 (shader model 4 needs GLSL
-# 1.50, Panfrost has 1.40), while Sarek's Direct3D 9 is slower than WineD3D's. Proton picks one layer per prefix, so
-# Proton restarts from a symlink copy of its folder whose DXVK folder holds Sarek's d3d11, d3d10core and dxgi, and d3d9
-# is switched back to Wine's. Only when PROTON_USE_WINED3D=1, the session default; tools that pick a layer win.
+# 1. Defaults, which any launch option or profile overrides: DuoDeck's Proton keeps Direct3D 8 and 9 on WineD3D (faster
+# than Sarek's) while its DXVK folder, which holds DXVK-Sarek's d3d11, d3d10core and dxgi, runs the rest; every other
+# build gets WineD3D for all, as DXVK finds no usable GPU here (docs/games.md).
 # 2. The game's profile, applied through duodeck-components' proton_profile_hook.
 # 3. Skips Steam's `proton run iscriptevaluator.exe` (15-30 s per launch) when every step is a "run process" step whose
 # "has run" value is already in the prefix's system.reg. duodeck-steam also runs this file as a script with Proton's
 # arguments before the container is set up: exit status 0 means skip.
-# 4. Leaves Proton's start-up copy of ~115 MB of DLLs into the prefix alone when size and mtime match: the SD card
-# write stalls the game's file writes for 1.5-14 s. New copies get the source's mtime.
-# 5. GE-Proton copies prefix links to builtin DLLs outside its own folder; from the symlink copy in 1 that is every
-# link, about 700 MB per prefix. The original folder counts as its own.
-# 6. Wine saves the registry every 30 s through pfx/savereg.tmp (O_EXCL). A killed save leaves it behind and every
+# 4. Wine saves the registry every 30 s through pfx/savereg.tmp (O_EXCL). A killed save leaves it behind and every
 # later save in that prefix fails. Such a file older than 5 minutes is removed.
 import glob
 import os
-import stat
 import sys
 import time
 
-user_settings = {}
+_OWN = os.path.basename(os.path.dirname(os.path.abspath(sys.argv[0]))).startswith("duodeck-proton")
+user_settings = {"PROTON_USE_WINED3D9": "1"} if _OWN else {"PROTON_USE_WINED3D": "1"}
 
 
 def _tokens(text):
@@ -161,111 +156,6 @@ if __name__ == "__main__":
     sys.exit(1)
 
 
-_SAREK = ("/usr/share/duodeck/dxvk-sarek", "/run/host/usr/share/duodeck/dxvk-sarek")
-# Sarek's folder -> Proton's DXVK folder of the same architecture
-_ARCHES = {"arm64ec": "aarch64-windows", "x32": "i386-windows", "x64": "x86_64-windows"}
-_SPLIT = "d3d11-split"
-_NOTE = "explorer wait 60 s, exit grace 4 s"
-# win32u waits 10 s for explorer.exe (get_desktop_window: mov w1, #10000), then runs without a display driver.
-# Explorer took up to 37 s with the disk busy, so the copy waits up to 60 s.
-_EXPLORER_WAIT = (bytes.fromhex("01e28452e2031f2a"), bytes.fromhex("014c9d52e2031f2a"))
-# wineserver SIGKILLs a terminated process 0.5 s later (process_sigkill: sigkill_delay > 4999999). With the disk busy
-# steam.exe's exit took longer and Proton exited 247 after a normal quit; the copy allows 4 s (39999999).
-_SIGKILL_GRACE = (bytes.fromhex("f5678952" "9509a072" "14f97fd3"), bytes.fromhex("f5478b52" "554ca072" "14f97fd3"))
-# Wine finds its libraries next to the resolved executable, so the patched win32u.so needs real copies of these.
-_LOADER = ("files/bin-arm64/wine", "files/lib/wine/aarch64-unix/wine", "files/lib/wine/aarch64-unix/wine-preloader",
-           "files/lib/wine/aarch64-unix/ntdll.so")
-_WIN32U = "files/lib/wine/aarch64-unix/win32u.so"
-_WINESERVER = "files/bin-arm64/wineserver"
-
-
-def _farms():
-    """duodeck_proton_farm, from the host's /usr (/run/host/usr in Steam's container)."""
-    for d in ("/usr/lib/duodeck/python", "/run/host/usr/lib/duodeck/python"):
-        if os.path.isfile(os.path.join(d, "duodeck_proton_farm.py")):
-            if d not in sys.path:
-                sys.path.insert(0, d)
-            break
-    import duodeck_proton_farm
-    return duodeck_proton_farm
-
-
-def _patch(path, change):
-    """(contents with the change applied, its offset), or (None, -1) when the old bytes are not there exactly once."""
-    try:
-        with open(path, "rb") as f:
-            lib = f.read()
-    except OSError:
-        return None, -1
-    old, new = change
-    at = lib.find(old)
-    if at < 0 or at % 4 or lib.find(old, at + 1) >= 0:
-        return None, -1
-    return lib[:at] + new + lib[at + len(old):], at
-
-
-def _patched(real):
-    """{relative path: source path or contents} of the changed files; a change with no place here is skipped."""
-    files = {}
-    lib, at = _patch(os.path.join(real, _WIN32U), _EXPLORER_WAIT)
-    # the patched instruction must be followed by a bl
-    if lib and lib[at + 11] & 0xFC == 0x94 and all(os.path.isfile(os.path.join(real, p)) for p in _LOADER):
-        files.update({p: os.path.join(real, p) for p in _LOADER})
-        files[_WIN32U] = lib
-    server = _patch(os.path.join(real, _WINESERVER), _SIGKILL_GRACE)[0]
-    if server:
-        files[_WINESERVER] = server
-    return files
-
-
-def _split_farm(real):
-    sarek = next((d for d in _SAREK if os.path.isfile(os.path.join(d, "arm64ec", "dxgi.dll"))), None)
-    if not sarek:
-        return None
-    wine = os.path.join(real, "files", "lib", "wine")
-    files = {}
-    for src, arch in _ARCHES.items():
-        if not os.path.isdir(os.path.join(wine, "dxvk", arch)):
-            continue
-        for name in ("d3d11", "d3d10core", "dxgi"):
-            path = os.path.join(sarek, src, name + ".dll")
-            # builds without d3d10core leave Proton's own in place
-            if name != "d3d10core" or os.path.isfile(path):
-                files["files/lib/wine/dxvk/" + arch + "/" + name + ".dll"] = path
-    if "files/lib/wine/dxvk/aarch64-windows/dxgi.dll" not in files:
-        return None
-    root = os.path.join(os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"], "duodeck-sarek")
-    farm = os.path.join(root, os.path.basename(real) + ".d3d11")
-    inputs = list(files.values()) + [os.path.join(real, p) for p in (_WIN32U, _WINESERVER) + _LOADER]
-
-    def overlays():
-        files.update(_patched(real))
-        return files
-
-    return _farms().build(_SPLIT, real, farm, overlays, inputs, _NOTE)
-
-
-def _d3d9_builtin():
-    # Proton's native-only override on DXVK DLLs makes Wine refuse its own d3d9; set it builtin after the prefix setup
-    main = sys.modules["__main__"]
-    compat, session = main.g_compatdata, main.g_session
-    setup = compat.setup_prefix
-
-    def setup_prefix(*args, **kwargs):
-        result = setup(*args, **kwargs)
-        session.dlloverrides["d3d9"] = "b"
-        return result
-
-    compat.setup_prefix = setup_prefix
-
-
-def _proton_fits(real):
-    # the names _d3d9_builtin relies on
-    with open(os.path.join(real, "proton")) as f:
-        text = f.read()
-    return all(k in text for k in ("g_compatdata = ", "g_session = ", "def setup_prefix(", "dlloverrides[f] = \"n\""))
-
-
 def _profile():
     """The game's profile, from duodeck-components (a host file, seen under /run/host in Steam's container)."""
     argv = sys.argv
@@ -302,35 +192,6 @@ def _profile():
     argv[1:] = list(new)
 
 
-def _d3d11_split():
-    argv = sys.argv
-    real = os.path.dirname(os.path.abspath(argv[0]))
-    if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun"):
-        return
-    if os.path.exists(os.path.join(real, ".duodeck-farm")) and _farms().kind(real) == _SPLIT:
-        _d3d9_builtin()
-        return
-    if not _proton_fits(real):
-        return
-    if os.environ.get("DUODECK_D3D11", "sarek") != "sarek" or os.environ.get("PROTON_USE_WINED3D") != "1":
-        return
-    farm = _split_farm(real)
-    if not farm:
-        return
-    os.environ["PROTON_USE_WINED3D"] = "0"
-    # PROTON_LOG=1 would turn it on, and a game crashed in Sarek's dxgi with it
-    os.environ.setdefault("DXVK_LOG_LEVEL", "none")
-    sys.stderr.write("duodeck: Direct3D 10 and 11 through DXVK-Sarek, 8 and 9 through WineD3D (%s)\n" % farm)
-    sys.stdout.flush()
-    sys.stderr.flush()
-    server = os.path.join(farm, _WINESERVER)
-    # Wine starts the wineserver this names instead of looking for one
-    if "WINESERVER" not in os.environ and not os.path.islink(server) and os.path.isfile(server):
-        os.environ["WINESERVER"] = server
-    target = os.path.join(farm, "proton")
-    os.execv(target, [target] + argv[1:])
-
-
 def _stale_registry_temp():
     argv = sys.argv
     if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun"):
@@ -347,83 +208,12 @@ def _stale_registry_temp():
         pass
 
 
-def _keep_same_copies():
-    main = sys.modules["__main__"]
-    copy = getattr(main, "try_copy", None)
-    if not callable(copy) or getattr(copy, "duodeck_keeps_same", False):
-        return
-
-    # any signature: Proton builds differ in try_copy's parameters
-    def try_copy(src, dst, *args, **kwargs):
-        prefix = kwargs.get("prefix", args[0] if args else None)
-        follow_symlinks = kwargs.get("follow_symlinks", True)
-        path = os.path.join(prefix, dst) if prefix is not None else dst
-        if os.path.isdir(path):
-            path = os.path.join(path, os.path.basename(src))
-        try:
-            source = os.stat(src) if follow_symlinks or not os.path.islink(src) else None
-        except OSError:
-            source = None
-        try:
-            copied = os.lstat(path)
-        except OSError:
-            copied = None
-        if source and copied and stat.S_ISREG(copied.st_mode) and (copied.st_size, copied.st_mtime_ns) == (
-                source.st_size, source.st_mtime_ns):
-            return
-        copy(src, dst, *args, **kwargs)
-        if source and os.path.isfile(path) and not os.path.islink(path):
-            try:
-                os.utime(path, ns=(source.st_atime_ns, source.st_mtime_ns))
-            except OSError:
-                pass
-
-    try_copy.duodeck_keeps_same = True
-    main.try_copy = try_copy
-
-
-def _farm_builtins_own():
-    main = sys.modules["__main__"]
-    proton, compat = getattr(main, "g_proton", None), getattr(main, "g_compatdata", None)
-    replace = getattr(compat, "replace_foreign_builtin_links", None)
-    lib = getattr(proton, "lib_dir", None)
-    if not callable(replace) or not lib:
-        return
-    source = os.path.dirname(os.path.dirname(os.path.realpath(os.path.join(lib, "wine", "aarch64-windows"))))
-    if source == os.path.realpath(lib):
-        return
-
-    def replace_foreign_builtin_links(*args, **kwargs):
-        proton.lib_dir = source + "/"
-        try:
-            return replace(*args, **kwargs)
-        finally:
-            proton.lib_dir = lib
-
-    compat.replace_foreign_builtin_links = replace_foreign_builtin_links
-
-
 try:
     _stale_registry_temp()
 except Exception as e:
     sys.stderr.write("duodeck: registry saves may fail in this prefix: %r\n" % (e,))
 
 try:
-    _keep_same_copies()
-except Exception as e:
-    sys.stderr.write("duodeck: Proton copies its files into the prefix at every start: %r\n" % (e,))
-
-try:
-    _farm_builtins_own()
-except Exception as e:
-    sys.stderr.write("duodeck: GE-Proton may copy its builtin DLLs into the prefix: %r\n" % (e,))
-
-try:
     _profile()
 except Exception as e:
     sys.stderr.write("duodeck: the game's profile was not applied: %r\n" % (e,))
-
-try:
-    _d3d11_split()
-except Exception as e:
-    sys.stderr.write("duodeck: Direct3D 10 and 11 stay on WineD3D: %r\n" % (e,))

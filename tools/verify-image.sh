@@ -101,6 +101,10 @@ check "polkit: steam may set the time zone" grep -q timedate1.set-timezone $r/et
 check "first-start screen" test -f $r/usr/share/duodeck/setup/main.lua
 check "LÖVE" test -x $r/usr/bin/love
 check "Steam installer" test -x $r/usr/local/bin/duodeck-steam-install
+tool=$r/usr/share/steam/compatibilitytools.d/duodeck-proton
+check "DuoDeck's Proton is a Steam tool" grep -q '"duodeck-proton"' $tool/compatibilitytool.vdf
+check "DuoDeck's Proton loads the image's user_settings.py" cmp $tool/user_settings.py $r/usr/lib/duodeck/proton/user_settings.py
+check "DuoDeck's Proton has Sarek's dxgi" cmp $tool/files/lib/wine/dxvk/aarch64-windows/dxgi.dll $r/usr/share/duodeck/dxvk-sarek/arm64ec/dxgi.dll
 
 echo "== licences"
 [ -e $r/home/steam/.local/share/Steam ] && fail "Steam client files in the image" || ok "no Steam client files"

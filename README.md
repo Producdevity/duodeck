@@ -17,7 +17,7 @@ On a development RG DS:
 
 - Steam starts at boot under gamescope and was logged on 50 s after power-on.
 - The buttons and sticks show up in Steam as a Steam Deck controller.
-- Windows games run with Proton 11.0 (ARM64): Direct3D 8 and 9 on WineD3D, Direct3D 10 and 11 on DXVK-Sarek. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
+- Windows games run with DuoDeck's Proton (Valve's 11.0-3 for ARM64, [patched](packages/duodeck-proton/README.md)): Direct3D 8 and 9 on WineD3D, Direct3D 10 and 11 on DXVK-Sarek. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
 - x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
 - PortMaster ports and emulators show up in the Steam library.
 - Steam's performance overlay and brightness slider work. Sleep and closing the lid suspend with `s2idle`, which is not

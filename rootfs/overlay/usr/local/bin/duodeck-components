@@ -43,6 +43,9 @@ ROOT = os.environ.get("DUODECK_COMPONENTS_DIR", os.path.join(HOME, ".local/share
 STEAM = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(HOME, ".local/share/Steam")
 TOOLS_DIR = os.path.join(STEAM, "compatibilitytools.d")
 TOOL_PREFIX = "duodeck"
+# DuoDeck's own Proton (packages/duodeck-proton) is the tool of installed Windows-only games nobody picked a tool for
+WINDOWS_TOOL = "duodeck-proton"
+SYSTEM_TOOLS_DIR = os.environ.get("DUODECK_SYSTEM_TOOLS_DIR", "/usr/share/steam/compatibilitytools.d")
 PROTON_HOOK = "/usr/lib/duodeck/proton/user_settings.py"
 # Free space kept on the home file system after an install
 RESERVE = 512 << 20
@@ -1015,6 +1018,52 @@ def mapped_tools():
         if isinstance(entry, dict) and entry.get("name"):
             out.setdefault(entry["name"], []).append(app)
     return out
+
+
+def mapped_app_ids():
+    """Apps with an entry in Steam's CompatToolMapping, whatever the entry says."""
+    try:
+        with open(os.path.join(STEAM, "config", "config.vdf"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return set()
+    i = text.find('"CompatToolMapping"')
+    return set((vdf_parse(text[i:]).get("CompatToolMapping") or {}) if i >= 0 else {})
+
+
+def installed_app_ids():
+    """Apps Steam has fully installed (StateFlags 4), from the appmanifests of every library folder."""
+    found = set()
+    for apps in library_folders():
+        try:
+            names = os.listdir(apps)
+        except OSError:
+            continue
+        for name in names:
+            m = re.fullmatch(r"appmanifest_(\d+)\.acf", name)
+            if not m:
+                continue
+            try:
+                with open(os.path.join(apps, name), encoding="utf-8", errors="replace") as f:
+                    flags = re.search(r'"StateFlags"\s+"(\d+)"', f.read())
+            except OSError:
+                continue
+            if flags and int(flags.group(1)) & 4:
+                found.add(m.group(1))
+    return found
+
+
+def windows_only_games(skip=()):
+    """Installed games whose appinfo lists no Linux build and that have no compatibility tool entry: the ones that
+    run on Proton whatever the user did. Tools, runtimes and anything with a Linux build are never listed."""
+    if not os.path.isfile(os.path.join(SYSTEM_TOOLS_DIR, WINDOWS_TOOL, "compatibilitytool.vdf")):
+        return []
+    ids = installed_app_ids() - mapped_app_ids() - {str(a) for a in skip}
+    if not ids:
+        return []
+    info = _module("duodeck_steam_appinfo").common(os.path.join(STEAM, "appcache", "appinfo.vdf"), ids) or {}
+    return sorted((a for a, c in info.items() if c["type"].lower() == "game" and c["oslist"]
+                   and "linux" not in c["oslist"].lower().replace(" ", "").split(",")), key=int)
 
 
 def tool_for_app(appid):
@@ -2103,15 +2152,20 @@ def profile_apply(targets):
 
 
 def profile_pending():
-    """Applies the queue to Steam's files while Steam is stopped. An entry that cannot be applied for good (no file,
-    no InstallConfigStore) is reported and dropped; one that failed on a write error stays queued."""
+    """Applies the queue to Steam's files while Steam is stopped, after adding the Windows-only games. An entry that
+    cannot be applied for good (no file, no InstallConfigStore) is reported and dropped; one that failed on a write
+    error stays queued."""
     P = profiles()
 
     def apply_queue(queue, restore):
+        if steam_started() is not None:
+            if queue:
+                raise Failure("steam_running", "Steam is running; its files change only while it is stopped")
+            return {"done": []}
+        for appid in windows_only_games(skip=queue.get("compat_tool") or {}):
+            queue.setdefault("compat_tool", {})[appid] = WINDOWS_TOOL
         if not queue:
             return {"done": []}
-        if steam_started() is not None:
-            raise Failure("steam_running", "Steam is running; its files change only while it is stopped")
         done = []
         tools = queue.get("compat_tool") or {}
         if tools:

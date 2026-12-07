@@ -28,11 +28,11 @@
    "format": "dll-set",
    "dlls": ["d3d8", "d3d9", "d3d10core", "d3d11", "dxgi"],
    "proton_dir": "files/lib/wine/dxvk",
-   "force_env": {"PROTON_USE_WINED3D": "0"},
+   "force_env": {"PROTON_USE_WINED3D": "0", "PROTON_USE_WINED3D9": "0"},
    "force_env_x86_32": {"DXVK_LOG_LEVEL": "none"},
    "stock": {
-    "name": "DuoDeck's default (WineD3D and Sarek)",
-    "notes": "Direct3D 8 and 9 run on WineD3D (OpenGL), Direct3D 10 and 11 on the DXVK-Sarek build in the image."
+    "name": "The Proton build's own (WineD3D)",
+    "notes": "Direct3D 8 to 11 run on WineD3D (OpenGL), which stops at feature level 9_3, so Direct3D 10 and 11 games need DXVK-Sarek. DuoDeck's Proton has it built in."
    },
    "builtin": [
     {

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Runs a Windows game under Proton with DXVK-Sarek instead of WineD3D. Steam launch option:  duodeck-sarek %command%
+# Runs a Windows game under Proton with DXVK-Sarek for every Direct3D version, Direct3D 8 and 9 included. Steam launch
+# option:  duodeck-sarek %command%   (DuoDeck's Proton runs Direct3D 10 and 11 on Sarek without it.)
 # Proton copies its DXVK files into the prefix from a fixed place in its own folder, so this starts the game through a
 # copy of Proton's folder (duodeck_proton_farm) with Sarek's d3d8, d3d9, d3d10core, d3d11 and dxgi there.
 sarek=${DUODECK_SAREK_DIR:-/usr/share/duodeck/dxvk-sarek}
@@ -32,6 +33,7 @@ farm=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 -I /usr/lib/duodeck
 
 args[idx]=$farm/proton
 export PROTON_USE_WINED3D=0
+export PROTON_USE_WINED3D9=${PROTON_USE_WINED3D9:-0}
 # PROTON_LOG=1 would turn DXVK logging on, and a game crashed in Sarek's dxgi with it
 export DXVK_LOG_LEVEL=${DXVK_LOG_LEVEL:-none}
 export STEAM_COMPAT_TOOL_PATHS=${STEAM_COMPAT_TOOL_PATHS:+$STEAM_COMPAT_TOOL_PATHS:}$farm

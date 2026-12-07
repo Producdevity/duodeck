@@ -12,7 +12,8 @@ pacman -Syu --noconfirm --needed base-devel git sudo
 useradd -m builder
 echo "builder ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/builder
 install -d -o builder /home/builder/pkg
-find /recipe -maxdepth 1 -type f ! -name build.sh ! -name README.md -exec install -o builder -m 644 {} /home/builder/pkg/ \;
+find /recipe $( [ -d /sources ] && echo /sources ) -maxdepth 1 -type f ! -name build.sh ! -name README.md \
+  -exec install -o builder -m 644 {} /home/builder/pkg/ \;
 makepkg_env=${MAKEPKG_ENV-MAKEFLAGS=-j$(nproc)}
 su builder -c "cd ~/pkg && $makepkg_env makepkg --syncdeps --noconfirm ${MAKEPKG_FLAGS:-}"
 cd /home/builder/pkg

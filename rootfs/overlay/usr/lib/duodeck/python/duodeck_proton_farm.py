@@ -11,7 +11,7 @@ import shutil
 import sys
 import time
 
-LAYOUT = 2
+LAYOUT = 3
 MARK = ".duodeck-farm"
 
 
@@ -23,10 +23,10 @@ def _exists(path):
     return os.path.exists("/run/host" + path)
 
 
-def stamp(kind, real, inputs=(), note=""):
+def stamp(kind, real, inputs=()):
     """What a farm was built from: its kind, the Proton folder, and size and mtime of Proton's version and proton files
-    and of each input. The farm is built again when this changes."""
-    lines = ["%s %d" % (kind, LAYOUT), real, note]
+    and of each input file. The farm is built again when this changes."""
+    lines = ["%s %d" % (kind, LAYOUT), real]
     for path in [os.path.join(real, "version"), os.path.join(real, "proton")] + sorted(set(inputs)):
         try:
             st = os.stat(path)
@@ -52,11 +52,6 @@ def kind(folder):
 
 
 def _place(src, dst):
-    if isinstance(src, bytes):
-        with open(dst, "wb") as f:
-            f.write(src)
-        os.chmod(dst, 0o755)
-        return
     # a real file: Steam's container does not see the host's /usr
     try:
         os.link(src, dst)
@@ -76,16 +71,12 @@ def _populate(real, farm, tree):
             _place(node, dest)
 
 
-def build(kind_, real, farm, overlays, inputs=(), note=""):
+def build(kind_, real, farm, overlays):
     """Builds the farm unless its stamp is current, then prunes its folder; returns its path. overlays: {path in the
-    folder: source file or contents}, or a function returning that, called only for a build; inputs: the files that
-    function reads."""
-    sources = [] if callable(overlays) else [v for v in overlays.values() if isinstance(v, str)]
-    text = stamp(kind_, real, list(inputs) + sources, note)
+    folder: source file}."""
+    text = stamp(kind_, real, overlays.values())
     if _read_mark(farm) == text:
         return farm
-    if callable(overlays):
-        overlays = overlays()
     tree = {}
     for rel, src in overlays.items():
         node = tree
@@ -136,8 +127,8 @@ def prune(root, keep=()):
         if text is None and not os.path.lexists(os.path.join(path, "proton")):
             continue
         lines = (text or "").splitlines()
-        files = [line.split(" ", 2) for line in lines[3:]]
-        gone = kind(path) is None or len(lines) < 3 or not os.path.isdir(lines[1]) or \
+        files = [line.split(" ", 2) for line in lines[2:]]
+        gone = kind(path) is None or len(lines) < 2 or not os.path.isdir(lines[1]) or \
             any(len(f) == 3 and f[0] != "-" and not _exists(f[2]) for f in files)
         if gone:
             shutil.rmtree(path, ignore_errors=True)

@@ -40,6 +40,7 @@ The programs DuoDeck builds itself (`packages/`) are built from the upstream rel
 | MangoHud | MIT | [flightlessmango/MangoHud](https://github.com/flightlessmango/MangoHud) |
 | sdl2-compat (patched) | Zlib | [libsdl-org/sdl2-compat](https://github.com/libsdl-org/sdl2-compat) |
 | FEX (patched, `duodeck-fex-emu`) | MIT; bundled libraries BSD-2-Clause, BSD-3-Clause, BSL-1.0, 0BSD (its `PKGBUILD`); DuoDeck's patches MIT | [FEX-Emu/FEX](https://github.com/FEX-Emu/FEX) |
+| Proton 11.0-3 (patched, `duodeck-proton`) | BSD-3-Clause (Proton), LGPL-2.1-or-later (Wine, vkd3d-proton), MIT (FEX), zlib (DXVK-Sarek), more per component (the licence files in the package); DuoDeck's patches follow the file they change | [ValveSoftware/Proton](https://github.com/ValveSoftware/Proton) `proton-11.0-3` with its submodules, pinned in `packages/duodeck-proton/build.sh` |
 | GTK 2 | LGPL-2.1-or-later | [gtk.org](https://www.gtk.org) |
 | Azahar | GPL-2.0-or-later | [azahar-emu.org](https://azahar-emu.org) |
 | DraStic by Exophase (closed-source freeware) | freeware | the copy [ROCKNIX](https://github.com/ROCKNIX/packages) packages, pinned in `packages/drastic` |
@@ -63,7 +64,7 @@ These are downloaded on the handheld, from their publishers, when you first use 
 
 - Valve's Steam client, from Steam's servers, on first start. Steam's fonts (Motiva Sans) are used by the bottom
   screen only from that download; DuoDeck ships Liberation Sans instead.
-- Proton and Steam's FEX tool, by Steam.
+- Valve's Proton builds and Steam's FEX tool, by Steam.
 - PortMaster, from its GitHub releases.
 - Emulators installed with `duodeck-emulators`, from their projects' releases.
 - Eden (GPL-3.0-or-later), when you install it: [eden-emu.dev](https://eden-emu.dev), release from
