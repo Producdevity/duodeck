@@ -142,6 +142,30 @@ os.replace(tmp, path)
 PY
     done
 }
+# Replaces FEX in Steam's FEX tool with packages/duodeck-fex-emu, only over Valve's build of the same commit: the
+# tool's FEXServer and other binaries stay Valve's.
+fex_tool_binary() {
+  local pkg=/usr/lib/duodeck/fex-emu saved=$HOME/.local/share/duodeck/fex-emu commit valve ours lib tool bin sum
+  [ -f "$pkg/base" ] || return 0
+  commit=$(sed -n 's/^commit //p' "$pkg/base")
+  valve=$(sed -n 's/^valve_sha256 //p' "$pkg/base")
+  ours=$(sha256sum "$pkg/FEX" | cut -d' ' -f1)
+  libraries | while IFS= read -r lib; do
+      tool=$lib/steamapps/common/FEX-Emu
+      bin=$tool/usr/bin/FEX
+      [ -f "$bin" ] && grep -qx "FEX bash"$'\t'"$commit" "$tool/VERSIONS.txt" 2>/dev/null || continue
+      sum=$(sha256sum "$bin" | cut -d' ' -f1)
+      if [ "$DUODECK_FEX" = valve ]; then
+        [ "$sum" = "$ours" ] && [ "$(sha256sum <"$saved/$commit/FEX" 2>/dev/null | cut -d' ' -f1)" = "$valve" ] || continue
+        cp "$saved/$commit/FEX" "$bin.duodeck"
+      else
+        [ "$sum" = "$valve" ] || continue
+        [ -f "$saved/$commit/FEX" ] || { mkdir -p "$saved/$commit" && cp "$bin" "$saved/$commit/FEX"; } || continue
+        cp "$pkg/FEX" "$bin.duodeck"
+      fi
+      chmod 755 "$bin.duodeck" && mv -f "$bin.duodeck" "$bin"
+    done
+}
 # Before each start of a Windows game with install scripts, Steam sets up a container of its runtime for the evaluator,
 # which user_settings.py then skips: 6-13 s of the start here. These lines in the runtime's entry point run the same
 # check before the container. Steam rewrites the script when it updates the runtime; this puts them back.
@@ -245,6 +269,7 @@ while :; do
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile pending >>"$log" 2>&1
   env -u LD_LIBRARY_PATH /usr/local/bin/duodeck-components profile render >>"$log" 2>&1
   fex_tool_defaults
+  fex_tool_binary
   runtime_installscript_skip
   echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words

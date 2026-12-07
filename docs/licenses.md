@@ -39,6 +39,7 @@ The programs DuoDeck builds itself (`packages/`) are built from the upstream rel
 | Mesa | MIT, BSD-3-Clause, SGI-B-2.0 | [mesa3d.org](https://www.mesa3d.org) |
 | MangoHud | MIT | [flightlessmango/MangoHud](https://github.com/flightlessmango/MangoHud) |
 | sdl2-compat (patched) | Zlib | [libsdl-org/sdl2-compat](https://github.com/libsdl-org/sdl2-compat) |
+| FEX (patched, `duodeck-fex-emu`) | MIT; bundled libraries BSD-2-Clause, BSD-3-Clause, BSL-1.0, 0BSD (its `PKGBUILD`); DuoDeck's patches MIT | [FEX-Emu/FEX](https://github.com/FEX-Emu/FEX) |
 | GTK 2 | LGPL-2.1-or-later | [gtk.org](https://www.gtk.org) |
 | Azahar | GPL-2.0-or-later | [azahar-emu.org](https://azahar-emu.org) |
 | DraStic by Exophase (closed-source freeware) | freeware | the copy [ROCKNIX](https://github.com/ROCKNIX/packages) packages, pinned in `packages/drastic` |

@@ -1,0 +1,798 @@
+Subject: [PATCH] JIT: inline cache for indirect jumps and calls
+
+An indirect jmp or call site compares the guest target with a constant and
+branches straight to the cached block. Erase (SMC, unmapping) unlinks the site
+through AddBlockLink; a site seeing a second target falls back to the L1 lookup.
+Off with IndirectBranchCache=0, code caching, block debugging and arm64ec.
+
+License: MIT, as FEX.
+---
+  FEXCore/Source/Interface/Config/Config.json.in     |   9 ++
+  .../Interface/Core/Dispatcher/Dispatcher.cpp       |  27 ++++
+  .../Source/Interface/Core/Dispatcher/Dispatcher.h  |   1 +
+  FEXCore/Source/Interface/Core/JIT/BranchOps.cpp    | 131 +++++++++++++++++++
+  FEXCore/Source/Interface/Core/JIT/JIT.cpp          | 141 +++++++++++++++++++++
+  FEXCore/Source/Interface/Core/JIT/JITClass.h       |  45 +++++++
+  FEXCore/include/FEXCore/Core/CoreState.h           |   2 +
+  .../32Bit_ASM/IndirectBranchCache/JumpCall.asm     |  58 +++++++++
+  unittests/ASM/IndirectBranchCache/Call.asm         |  60 +++++++++
+  unittests/ASM/IndirectBranchCache/Jump.asm         |  51 ++++++++
+  .../ASM/SelfModifyingCode/IndirectBranchCache.asm  |  96 ++++++++++++++
+  11 files changed, 621 insertions(+)
+
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index 6bd89a1..4992ae9 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -343,6 +343,15 @@
+           "Can potentially introduce more stutters."
+         ]
+       },
++      "IndirectBranchCache": {
++        "Type": "bool",
++        "Default": "true",
++        "AffectsCodeGen": "true",
++        "Desc": [
++          "Caches the last target of each indirect jump and call in the JIT code.",
++          "A hit branches straight to the target block instead of searching the L1 cache."
++        ]
++      },
+       "DynamicL1Cache": {
+         "Type": "bool",
+         "Default": "true",
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+index 1fb812a..129849f 100644
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -314,6 +314,32 @@ void Dispatcher::EmitDispatcher() {
+     br(TMP1);
+   }
+ 
++  {
++    // Same as the exit function linker; the guest target is already stored in State.rip.
++    IndirectBranchCacheLinkerAddress = GetCursorAddress<uint64_t>();
++    EmitSignalGuardedRegion([&]() {
++      SpillStaticRegs(TMP1);
++
++      mov(ARMEmitter::XReg::x0, STATE);
++      mov(ARMEmitter::XReg::x1, ARMEmitter::XReg::lr);
++
++      ldr(ARMEmitter::XReg::x2, STATE_PTR(CpuStateFrame, Pointers.IndirectBranchCacheLink));
++      if (!CTX->Config.DisableVixlIndirectCalls) [[unlikely]] {
++        GenerateIndirectRuntimeCall<uintptr_t, void*, void*>(ARMEmitter::Reg::r2);
++      } else {
++        blr(ARMEmitter::Reg::r2);
++      }
++
++      if (!TMP_ABIARGS) {
++        mov(TMP1, ARMEmitter::XReg::x0);
++      }
++
++      FillStaticRegs();
++    });
++
++    br(TMP1);
++  }
++
+   // Need to create the block
+   {
+     (void)Bind(&NoBlock);
+@@ -2736,6 +2762,7 @@ void Dispatcher::InitThreadPointers(FEXCore::Core::InternalThreadState* Thread)
+     Ptrs.DispatcherLoopTopEnterEC = AbsoluteLoopTopAddressEnterEC;
+     Ptrs.DispatcherLoopTopEnterECFillSRA = AbsoluteLoopTopAddressEnterECFillSRA;
+     Ptrs.ExitFunctionLinker = ExitFunctionLinkerAddress;
++    Ptrs.IndirectBranchCacheLinker = IndirectBranchCacheLinkerAddress;
+     Ptrs.ThreadStopHandlerSpillSRA = ThreadStopHandlerAddressSpillSRA;
+     Ptrs.ThreadPauseHandlerSpillSRA = ThreadPauseHandlerAddressSpillSRA;
+     Ptrs.ThreadDispatchSyscallHandler = ThreadDispatchSyscallHandler;
+diff --git a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
+index 649d5f7..e9831cf 100644
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.h
+@@ -85,6 +85,7 @@ private:
+   uint64_t ThreadDispatchCPUIDHandler {};
+   uint64_t ThreadDispatchRemoveCodeEntry {};
+   uint64_t ExitFunctionLinkerAddress {};
++  uint64_t IndirectBranchCacheLinkerAddress {};
+   uint64_t SignalHandlerReturnAddress {};
+   uint64_t SignalHandlerReturnAddressRT {};
+   uint64_t GuestSignal_SynchronousFault {};
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index ae3ed51..47b12e8 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -191,6 +191,8 @@ DEF_OP(ExitFunction) {
+ #ifdef ARCHITECTURE_arm64ec
+     }
+ #endif
++  } else if (UseIndirectBranchCache && Op->Hint != IR::BranchHint::Return) {
++    EmitIndirectBranchCacheSite(Op, GetReg(Op->NewRIP));
+   } else {
+     ARMEmitter::ForwardLabel SkipFullLookup;
+     auto RipReg = GetReg(Op->NewRIP);
+@@ -239,6 +241,135 @@ DEF_OP(ExitFunction) {
+   }
+ }
+ 
++// Hot path, jump:                       call:
++//    movz/movk TMP1, <cached guest RIP>     movz/movk TMP1, <cached guest RIP>
++//    sub TMP1, TMP1, Rip                    sub TMP1, TMP1, Rip
++//    cbnz TMP1, MissEntry                   cbnz TMP1, MissEntry
++//    b <cached block>                       adr TMP1, CallReturn; stp RetAddr, TMP1, [CALLRET_SP, -0x10]!
++//                                           bl <cached block>
++//                                         CallReturn:
++// Unlinked, the site branch goes to MissEntry (jump) or PostPush (call); see EmitIndirectBranchCacheThunks.
++void Arm64JITCore::EmitIndirectBranchCacheSite(const IR::IROp_ExitFunction* Op, ARMEmitter::Register RipReg) {
++  const bool Call = Op->Hint == IR::BranchHint::Call;
++  auto& IC = PendingIndirectBranchCaches.emplace_back();
++  IC.RipReg = RipReg;
++  IC.Call = Call;
++
++  IC.CompareAddress = GetCursorAddress<uint64_t>();
++  movz(ARMEmitter::Size::i64Bit, TMP1, 0, 0);
++  movk(ARMEmitter::Size::i64Bit, TMP1, 0, 16);
++  if (CTX->Config.Is64BitMode) {
++    movk(ARMEmitter::Size::i64Bit, TMP1, 0, 32);
++  }
++  // sub+cbnz preserves NZCV.
++  sub(ARMEmitter::Size::i64Bit, TMP1, TMP1, RipReg);
++  cbnz_OrRestart(ARMEmitter::Size::i64Bit, TMP1, &IC.MissEntry);
++
++  if (!Call) {
++    IC.BranchAddress = GetCursorAddress<uint64_t>();
++    b_OrRestart(&IC.MissEntry);
++    return;
++  }
++
++  ARMEmitter::ForwardLabel l_CallReturn;
++  if (!Op->CallReturnBlock.IsInvalid()) {
++    IC.HasReturnAddress = true;
++    IC.ReturnAddressReg = GetReg(Op->CallReturnAddress);
++    PendingCallReturnTargetLabel = &CallReturnTargets.try_emplace(Op->CallReturnBlock.ID()).first->second;
++    (void)adr(TMP1, &l_CallReturn);
++    stp<ARMEmitter::IndexType::PRE>(IC.ReturnAddressReg.X(), TMP1, REG_CALLRET_SP, -0x10);
++  } else {
++    stp<ARMEmitter::IndexType::PRE>(ARMEmitter::XReg::zr, ARMEmitter::XReg::zr, REG_CALLRET_SP, -0x10);
++  }
++  IC.BranchAddress = GetCursorAddress<uint64_t>();
++  bl_OrRestart(&IC.PostPush);
++  (void)Bind(&l_CallReturn);
++  IC.CallReturnAddress = GetCursorAddress<uint64_t>();
++}
++
++// Cold path, emitted after the multiblock:
++//  MissEntry:   b LinkStub                            (nop while linked)
++//               L1 lookup of Rip -> TMP2, or the dispatcher with State.rip = Rip
++//               br TMP2                               | push (ThunkReturn); blr TMP2
++//  ThunkReturn:                                       | b CallReturn
++//  LinkStub:                                          | push (ThunkReturn)
++//  PostPush:    str Rip, State.rip
++//               ldr TMP1, IndirectBranchCacheLinker; blr TMP1
++//  Record:      IndirectBranchCacheRecord
++void Arm64JITCore::EmitIndirectBranchCacheThunks() {
++  for (auto& IC : PendingIndirectBranchCaches) {
++    ARMEmitter::ForwardLabel l_LinkStub;
++    ARMEmitter::ForwardLabel l_L1Hit;
++    ARMEmitter::ForwardLabel l_ThunkReturnForward;
++    ARMEmitter::BackwardLabel l_ThunkReturn;
++
++    auto Push = [&](auto* ThunkReturn) {
++      if (IC.HasReturnAddress) {
++        (void)adr(TMP1, ThunkReturn);
++        stp<ARMEmitter::IndexType::PRE>(IC.ReturnAddressReg.X(), TMP1, REG_CALLRET_SP, -0x10);
++      } else {
++        stp<ARMEmitter::IndexType::PRE>(ARMEmitter::XReg::zr, ARMEmitter::XReg::zr, REG_CALLRET_SP, -0x10);
++      }
++    };
++
++    BindOrRestart(&IC.MissEntry);
++    const auto MissEntryAddress = GetCursorAddress<uint64_t>();
++    b_OrRestart(&l_LinkStub);
++
++    ldp<ARMEmitter::IndexType::OFFSET>(TMP1, TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, State.L1Pointer));
++    and_(ARMEmitter::Size::i64Bit, TMP2, TMP2, IC.RipReg, ARMEmitter::ShiftType::LSL,
++         FEXCore::ilog2(sizeof(LookupCache::LookupCacheEntry)));
++    add(TMP1, TMP1, TMP2);
++    ldp<ARMEmitter::IndexType::OFFSET>(TMP2, TMP1, TMP1, 0);
++    sub(TMP1, TMP1, IC.RipReg.X());
++    (void)cbz(ARMEmitter::Size::i64Bit, TMP1, &l_L1Hit);
++    ldr(TMP2, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.DispatcherLoopTop));
++    str(IC.RipReg.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, State.rip));
++    (void)Bind(&l_L1Hit);
++
++    if (IC.Call) {
++      Push(&l_ThunkReturnForward);
++      blr(TMP2);
++      (void)Bind(&l_ThunkReturnForward);
++      (void)Bind(&l_ThunkReturn);
++      ARMEmitter::BackwardLabel l_CallReturn {reinterpret_cast<uint8_t*>(IC.CallReturnAddress)};
++      (void)b(&l_CallReturn);
++    } else {
++      br(TMP2);
++    }
++
++    BindOrRestart(&l_LinkStub);
++    const auto LinkStubAddress = GetCursorAddress<uint64_t>();
++    if (IC.Call) {
++      Push(&l_ThunkReturn);
++    }
++    BindOrRestart(&IC.PostPush);
++    const auto PostPushAddress = GetCursorAddress<uint64_t>();
++    str(IC.RipReg.X(), STATE, offsetof(FEXCore::Core::CpuStateFrame, State.rip));
++    ldr(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.IndirectBranchCacheLinker));
++    blr(TMP1);
++
++    const auto RecordAddress = GetCursorAddress<uint64_t>();
++    auto Rel = [RecordAddress](uint64_t Address) {
++      return static_cast<int32_t>(static_cast<int64_t>(Address - RecordAddress));
++    };
++    const IndirectBranchCacheRecord Record {
++      .CompareOffset = Rel(IC.CompareAddress),
++      .BranchOffset = Rel(IC.BranchAddress),
++      .MissEntryOffset = Rel(MissEntryAddress),
++      .LinkStubOffset = Rel(LinkStubAddress),
++      .UnlinkedTargetOffset = Rel(IC.Call ? PostPushAddress : MissEntryAddress),
++      .Flags = (IC.Call ? IndirectBranchCacheRecord::FLAG_CALL : 0u) |
++               (CTX->Config.Is64BitMode ? IndirectBranchCacheRecord::FLAG_RIP64 : 0u),
++      .GuestRIP = 0,
++      .State = IndirectBranchCacheRecord::UNLINKED,
++      .Pad = 0,
++    };
++    memcpy(GetCursorAddress<void*>(), &Record, sizeof(Record));
++    CursorIncrement(sizeof(Record));
++  }
++}
++
+ DEF_OP(Jump) {
+   const auto Op = IROp->C<IR::IROp_Jump>();
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index fa9c8c8..72e7eda 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -620,6 +620,138 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+   return HostCode;
+ }
+ 
++namespace {
++  using ICRecord = IndirectBranchCacheRecord;
++
++  void PatchInstruction(uintptr_t Address, uint32_t Inst) {
++    std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(Address)).store(Inst, std::memory_order::relaxed);
++    ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(Address), 4);
++  }
++
++  uint32_t EncodeBranch(uintptr_t From, uintptr_t To, bool Link) {
++    uint32_t Inst = 0;
++    ARMEmitter::Emitter Emit(reinterpret_cast<uint8_t*>(&Inst), 4);
++    const auto Offset = To / 4 - From / 4;
++    if (Link) {
++      Emit.bl(Offset);
++    } else {
++      Emit.b(Offset);
++    }
++    return Inst;
++  }
++
++  uintptr_t ICAddress(ICRecord* Record, int32_t Offset) {
++    return reinterpret_cast<uintptr_t>(Record) + Offset;
++  }
++
++  // Only changed while the site branch is unlinked, so a torn compare can only reach the slow paths.
++  void PatchICCompare(ICRecord* Record, uint64_t GuestRIP) {
++    const auto Address = ICAddress(Record, Record->CompareOffset);
++    const size_t Count = (Record->Flags & ICRecord::FLAG_RIP64) ? 3 : 2;
++    uint32_t Insts[3] {};
++    ARMEmitter::Emitter Emit(reinterpret_cast<uint8_t*>(Insts), sizeof(Insts));
++    Emit.movz(ARMEmitter::Size::i64Bit, TMP1, GuestRIP & 0xFFFF, 0);
++    Emit.movk(ARMEmitter::Size::i64Bit, TMP1, (GuestRIP >> 16) & 0xFFFF, 16);
++    Emit.movk(ARMEmitter::Size::i64Bit, TMP1, (GuestRIP >> 32) & 0xFFFF, 32);
++    for (size_t i = 0; i < Count; ++i) {
++      std::atomic_ref<uint32_t>(reinterpret_cast<uint32_t*>(Address)[i]).store(Insts[i], std::memory_order::relaxed);
++    }
++    ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(Address), Count * 4);
++  }
++
++  void SetICMissEntry(ICRecord* Record, bool CallLinker) {
++    const auto Address = ICAddress(Record, Record->MissEntryOffset);
++    if (CallLinker) {
++      PatchInstruction(Address, EncodeBranch(Address, ICAddress(Record, Record->LinkStubOffset), false));
++    } else {
++      uint32_t Inst = 0;
++      ARMEmitter::Emitter Emit(reinterpret_cast<uint8_t*>(&Inst), 4);
++      Emit.nop();
++      PatchInstruction(Address, Inst);
++    }
++  }
++
++  void IndirectBranchCacheDelinker(FEXCore::Context::ExitFunctionLinkData* Link) {
++    auto Record = reinterpret_cast<ICRecord*>(Link);
++    const auto Branch = ICAddress(Record, Record->BranchOffset);
++    PatchInstruction(Branch, EncodeBranch(Branch, ICAddress(Record, Record->UnlinkedTargetOffset), Record->Flags & ICRecord::FLAG_CALL));
++    SetICMissEntry(Record, true);
++    Record->State = ICRecord::DELINKED;
++  }
++} // namespace
++
++uint64_t Arm64JITCore::IndirectBranchCacheLink(FEXCore::Core::CpuStateFrame* Frame, IndirectBranchCacheRecord* Record) {
++  auto Thread = Frame->Thread;
++  auto CTX = static_cast<Context::ContextImpl*>(Thread->CTX);
++  const uint64_t GuestRip = Frame->State.rip;
++
++  if (Frame->State.flags[X86State::RFLAG_TF_RAW_LOC]) {
++    return Frame->Pointers.DispatcherLoopTop;
++  }
++
++  uintptr_t HostCode {};
++  {
++    auto lk_inval = GuardSignalDeferringSection<std::shared_lock>(CTX->CodeInvalidationMutex, Thread);
++    HostCode = Thread->LookupCache->FindBlock(Thread, GuestRip);
++  }
++  if (!HostCode) {
++    // Hold a reference to the code buffer, to avoid linking unmapped code if compilation triggers a recreation.
++    auto CodeBuffer = static_cast<Arm64JITCore*>(Thread->CPUBackend.get())->CurrentCodeBuffer;
++    HostCode = CTX->CompileBlock(Frame, GuestRip, 0);
++    if (Thread->LookupCache->Shared != CodeBuffer->LookupCache.get()) {
++      return HostCode;
++    }
++  }
++
++  auto lk_inval = GuardSignalDeferringSection<std::shared_lock>(CTX->CodeInvalidationMutex, Thread);
++  auto lk = Thread->LookupCache->AcquireWriteLock();
++
++  // The block may have been invalidated since it was looked up.
++  auto Shared = Thread->LookupCache->Shared;
++  auto Entry = Shared->BlockList.find(GuestRip);
++  if (Entry == Shared->BlockList.end() || Entry->second.HostCode != HostCode) {
++    return Frame->Pointers.DispatcherLoopTop;
++  }
++
++  const bool Call = Record->Flags & IndirectBranchCacheRecord::FLAG_CALL;
++  const auto Branch = ICAddress(Record, Record->BranchOffset);
++  const bool InRange = ARMEmitter::Emitter::IsInt26(HostCode / 4 - Branch / 4);
++  const bool Fits = (GuestRip >> ((Record->Flags & IndirectBranchCacheRecord::FLAG_RIP64) ? 48 : 32)) == 0;
++
++  auto Link = [&]() {
++    PatchInstruction(Branch, EncodeBranch(Branch, HostCode, Call));
++    Record->State = IndirectBranchCacheRecord::LINKED;
++    Thread->LookupCache->AddBlockLink(GuestRip, reinterpret_cast<FEXCore::Context::ExitFunctionLinkData*>(Record),
++                                      IndirectBranchCacheDelinker, lk);
++  };
++
++  switch (Record->State) {
++  case IndirectBranchCacheRecord::UNLINKED:
++    if (InRange && Fits) {
++      PatchICCompare(Record, GuestRip);
++      Record->GuestRIP = GuestRip;
++      Link();
++    } else {
++      Record->State = IndirectBranchCacheRecord::OFF;
++    }
++    SetICMissEntry(Record, false);
++    break;
++  case IndirectBranchCacheRecord::DELINKED:
++    // Only relink to the same guest target: a stale site branch on another core then still means the same guest code.
++    if (InRange && GuestRip == Record->GuestRIP) {
++      Link();
++    } else {
++      PatchICCompare(Record, 0);
++      Record->State = IndirectBranchCacheRecord::OFF;
++    }
++    SetICMissEntry(Record, false);
++    break;
++  default: break;
++  }
++
++  return HostCode;
++}
++
+ void Arm64JITCore::Op_NoOp(const IR::IROp_Header* IROp, IR::Ref Node) {}
+ 
+ Arm64JITCore::Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread)
+@@ -671,11 +803,17 @@ Arm64JITCore::Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::In
+       Ptrs.SyscallHandlerFunc = PMF.GetVTableEntry(CTX->SyscallHandler);
+     }
+     Ptrs.ExitFunctionLink = reinterpret_cast<uintptr_t>(&Arm64JITCore::ExitFunctionLink);
++    Ptrs.IndirectBranchCacheLink = reinterpret_cast<uintptr_t>(&Arm64JITCore::IndirectBranchCacheLink);
+     Ptrs.RDRANDFallback = reinterpret_cast<uint64_t>(RDRANDFallback);
+   }
+ 
+   CurrentCodeBuffer = SharedCodeBuffers.GetLatest();
+   ThreadState->LookupCache->Shared = CurrentCodeBuffer->LookupCache.get();
++
++#ifndef ARCHITECTURE_arm64ec
++  // Patched sites can't be serialized to the code cache.
++  UseIndirectBranchCache = IndirectBranchCache() && !EnableCodeCaching() && !Context::BLOCK_DEBUGGING;
++#endif
+ }
+ 
+ void Arm64JITCore::ClearCache() {
+@@ -883,6 +1021,7 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   JumpTargets.clear();
+   CallReturnTargets.clear();
+   PendingJumpThunks.clear();
++  PendingIndirectBranchCaches.clear();
+   JumpTargets.resize(IR->GetHeader()->BlockCount, {});
+   Relocations.resize(PrevNumAllocations, FEXCore::CPU::Relocation::Default()); // Discard any relocations generated from a previous attempt
+ 
+@@ -1045,6 +1184,8 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   BindOrRestart(&l_ExitLink);
+   PlaceNamedSymbolLiteral(InsertNamedSymbolLiteral(RelocNamedSymbolLiteral::NamedSymbol::SYMBOL_LITERAL_EXITFUNCTION_LINKER));
+ 
++  EmitIndirectBranchCacheThunks();
++
+   // CodeSize not including the header or tail data.
+   const uint64_t CodeOnlySize = GetCursorAddress<uint8_t*>() - CodeBegin;
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index 5528685..8c8d8bd 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -45,6 +45,31 @@ class RegisterAllocationPass;
+ }
+ 
+ namespace FEXCore::CPU {
++// Inline cache of an indirect jump or call site: the site compares the guest target against a constant held in
++// movz/movk and branches straight to the cached block. The record follows the site's link stub in the thunk area;
++// offsets are relative to the record. Patched only under the lookup cache write lock.
++struct FEX_PACKED IndirectBranchCacheRecord {
++  enum : uint32_t {
++    UNLINKED, // compare holds 0, site branch and miss entry go to the slow paths, miss entry calls the linker
++    LINKED,   // compare holds GuestRIP, site branch goes to its block, miss entry falls through to the L1 lookup
++    DELINKED, // block was removed: as LINKED but site branch unlinked and miss entry calls the linker again
++    OFF,      // never linked again
++  };
++  enum : uint32_t {
++    FLAG_CALL = 1,
++    FLAG_RIP64 = 2,
++  };
++  int32_t CompareOffset;
++  int32_t BranchOffset;
++  int32_t MissEntryOffset;
++  int32_t LinkStubOffset;
++  int32_t UnlinkedTargetOffset;
++  uint32_t Flags;
++  uint64_t GuestRIP;
++  uint32_t State;
++  uint32_t Pad;
++};
++
+ class Arm64JITCore final : public CPUBackend, public Arm64Emitter {
+ public:
+   explicit Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread);
+@@ -114,6 +139,26 @@ private:
+   };
+   fextl::vector<PendingJumpThunk> PendingJumpThunks;
+ 
++  struct PendingIndirectBranchCache {
++    ARMEmitter::Register RipReg {ARMEmitter::Reg::r0};
++    ARMEmitter::Register ReturnAddressReg {ARMEmitter::Reg::zr};
++    bool Call {};
++    bool HasReturnAddress {};
++    uint64_t CompareAddress {};
++    uint64_t BranchAddress {};
++    uint64_t CallReturnAddress {};
++    ARMEmitter::ForwardLabel MissEntry;
++    ARMEmitter::ForwardLabel PostPush;
++  };
++  fextl::vector<PendingIndirectBranchCache> PendingIndirectBranchCaches;
++  bool UseIndirectBranchCache {};
++
++  void EmitIndirectBranchCacheSite(const IR::IROp_ExitFunction* Op, ARMEmitter::Register RipReg);
++  void EmitIndirectBranchCacheThunks();
++  static uint64_t IndirectBranchCacheLink(FEXCore::Core::CpuStateFrame* Frame, IndirectBranchCacheRecord* Record);
++  FEX_CONFIG_OPT(IndirectBranchCache, INDIRECTBRANCHCACHE);
++  FEX_CONFIG_OPT(EnableCodeCaching, ENABLECODECACHINGWIP);
++
+   Utils::PoolBufferWithTimedRetirement<uint8_t*, 5000, 500> TempCodeBufferAllocator;
+ 
+   static uint64_t ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEXCore::Context::ExitFunctionLinkData* Record);
+diff --git a/FEXCore/include/FEXCore/Core/CoreState.h b/FEXCore/include/FEXCore/Core/CoreState.h
+index 7c02605..44a8b59 100644
+--- a/FEXCore/include/FEXCore/Core/CoreState.h
++++ b/FEXCore/include/FEXCore/Core/CoreState.h
+@@ -385,6 +385,7 @@ struct JITPointers {
+   uint64_t SyscallHandlerObj {};
+   uint64_t SyscallHandlerFunc {};
+   uint64_t ExitFunctionLink {};
++  uint64_t IndirectBranchCacheLink {};
+   uint64_t MonoBackpatcherWrite {};
+   uint64_t RDRANDFallback {};
+   uint64_t ThunkCallbackRet {};
+@@ -411,6 +412,7 @@ struct JITPointers {
+   uint64_t DispatcherLoopTopEnterEC {};
+   uint64_t DispatcherLoopTopEnterECFillSRA {};
+   uint64_t ExitFunctionLinker {};
++  uint64_t IndirectBranchCacheLinker {};
+   uint64_t ThreadStopHandlerSpillSRA {};
+   uint64_t ThreadPauseHandlerSpillSRA {};
+   uint64_t ThreadDispatchSyscallHandler {};
+diff --git a/unittests/32Bit_ASM/IndirectBranchCache/JumpCall.asm b/unittests/32Bit_ASM/IndirectBranchCache/JumpCall.asm
+new file mode 100644
+index 0000000..3c1ae23
+--- /dev/null
++++ b/unittests/32Bit_ASM/IndirectBranchCache/JumpCall.asm
+@@ -0,0 +1,58 @@
++%ifdef CONFIG
++{
++  "RegData": {
++    "RAX": "0xc8",
++    "RBX": "0x64",
++    "RSI": "0x32",
++    "RDI": "0x64"
++  },
++  "Mode": "32BIT"
++}
++%endif
++
++mov esp, 0xe0001000
++
++; 32-bit guest: indirect jumps and calls with one and two targets.
++xor eax, eax
++xor ebx, ebx
++xor esi, esi
++xor edi, edi
++mov ecx, 100
++
++loop_top:
++lea edx, [mono_target]
++jmp edx
++
++mono_target:
++inc edi
++lea edx, [func_a]
++call edx
++
++lea edx, [func_a]
++lea ebp, [func_b]
++test ecx, 1
++cmovnz edx, ebp
++call edx
++
++lea edx, [poly_a]
++lea ebp, [poly_b]
++test ecx, 1
++cmovnz edx, ebp
++jmp edx
++poly_a:
++inc eax
++jmp next
++poly_b:
++inc esi
++next:
++dec ecx
++jnz loop_top
++hlt
++
++func_a:
++inc eax
++ret
++
++func_b:
++add ebx, 2
++ret
+diff --git a/unittests/ASM/IndirectBranchCache/Call.asm b/unittests/ASM/IndirectBranchCache/Call.asm
+new file mode 100644
+index 0000000..45c158b
+--- /dev/null
++++ b/unittests/ASM/IndirectBranchCache/Call.asm
+@@ -0,0 +1,60 @@
++%ifdef CONFIG
++{
++  "RegData": {
++    "RAX": "0xfa",
++    "RBX": "0x64",
++    "RSI": "0x64",
++    "RDI": "0x64"
++  }
++}
++%endif
++
++mov rsp, 0xe000_1000
++
++; Indirect calls through a register and through memory, with one and two targets, and nested indirect calls.
++xor eax, eax
++xor ebx, ebx
++xor esi, esi
++xor edi, edi
++lea r8, [rel func_a]
++lea r9, [rel func_b]
++lea r12, [rel func_nested]
++mov [rel func_ptr], r8
++mov rcx, 100
++
++loop_top:
++call r8
++call [rel func_ptr]
++
++mov rdx, r8
++test rcx, 1
++cmovnz rdx, r9
++call rdx
++
++call r12
++
++dec rcx
++jnz loop_top
++hlt
++
++func_a:
++inc rax
++ret
++
++func_b:
++add rbx, 2
++ret
++
++func_nested:
++inc rdi
++lea r13, [rel func_c]
++call r13
++ret
++
++func_c:
++inc rsi
++ret
++
++align 8
++func_ptr:
++dq 0
+diff --git a/unittests/ASM/IndirectBranchCache/Jump.asm b/unittests/ASM/IndirectBranchCache/Jump.asm
+new file mode 100644
+index 0000000..73993ce
+--- /dev/null
++++ b/unittests/ASM/IndirectBranchCache/Jump.asm
+@@ -0,0 +1,51 @@
++%ifdef CONFIG
++{
++  "RegData": {
++    "RAX": "0x64",
++    "RBX": "0x32",
++    "RSI": "0x32",
++    "R10": "0x64",
++    "R11": "0xc8"
++  }
++}
++%endif
++
++; One indirect jump site with a single target, one with two alternating targets.
++; The carry set before each jump must survive the inline cache compare.
++xor eax, eax
++xor ebx, ebx
++xor esi, esi
++xor r10d, r10d
++xor r11d, r11d
++lea r8, [rel mono_target]
++lea r9, [rel poly_a]
++lea r12, [rel poly_b]
++mov rcx, 100
++
++loop_top:
++stc
++jmp r8
++
++mono_target:
++inc rax
++adc r10, 0
++
++mov rdx, r9
++test rcx, 1
++cmovnz rdx, r12
++stc
++jmp rdx
++
++poly_a:
++inc rbx
++adc r11, 1
++jmp loop_next
++
++poly_b:
++inc rsi
++adc r11, 1
++
++loop_next:
++dec rcx
++jnz loop_top
++hlt
+diff --git a/unittests/ASM/SelfModifyingCode/IndirectBranchCache.asm b/unittests/ASM/SelfModifyingCode/IndirectBranchCache.asm
+new file mode 100644
+index 0000000..08c11fe
+--- /dev/null
++++ b/unittests/ASM/SelfModifyingCode/IndirectBranchCache.asm
+@@ -0,0 +1,96 @@
++%ifdef CONFIG
++{
++  "RegData": {
++    "RAX": "0x5",
++    "RBX": "0xa",
++    "RSI": "0x1e",
++    "RDI": "0x32",
++    "RBP": "0x46",
++    "R14": "0x50",
++    "R15": "0x3c"
++  }
++}
++%endif
++
++mov rsp, 0xe000_1000
++
++; The targets live on another page than the call and jump sites, so rewriting them removes only the target blocks
++; and the sites' cached links have to be undone and redone.
++xor ebx, ebx
++xor esi, esi
++xor edi, edi
++xor ebp, ebp
++xor r14d, r14d
++xor r15d, r15d
++lea r8, [rel target_page]
++lea r9, [rel target_page + 0x100]
++
++; Link the call site to func (returns 1) and the jump site to jfunc (adds 2).
++mov rcx, 10
++phase1:
++call do_call
++add rbx, rax
++call do_jump
++dec rcx
++jnz phase1
++
++; Rewrite func to return 3 and jfunc to add 4: same guest targets, new blocks.
++mov byte [rel target_page + 1], 3
++mov byte [rel target_page + 0x100 + 3], 4
++mov rcx, 10
++phase2:
++call do_call
++add rsi, rax
++call do_jump
++dec rcx
++jnz phase2
++
++; Rewrite again, then call a different target from the same sites first.
++mov byte [rel target_page + 1], 7
++mov byte [rel target_page + 0x100 + 3], 2
++lea r8, [rel target_page + 0x80]
++mov rcx, 10
++phase3:
++call do_call
++add rdi, rax
++dec rcx
++jnz phase3
++
++lea r8, [rel target_page]
++mov rcx, 10
++phase4:
++call do_call
++add rbp, rax
++call do_jump
++dec rcx
++jnz phase4
++
++mov rax, 5
++hlt
++
++do_call:
++call r8
++ret
++
++do_jump:
++lea r10, [rel jump_back]
++jmp r9
++jump_back:
++ret
++
++align 4096, db 0xcc
++target_page:
++; func: mov eax, imm32; ret
++db 0xb8, 0x01, 0x00, 0x00, 0x00
++ret
++
++times 0x80 - ($ - target_page) db 0xcc
++; func2: returns 5
++mov eax, 5
++ret
++
++times 0x100 - ($ - target_page) db 0xcc
++; jfunc: add r14, imm8 (49 83 c6 ib); add r15, 2; jmp r10
++db 0x49, 0x83, 0xc6, 0x02
++add r15, 2
++jmp r10

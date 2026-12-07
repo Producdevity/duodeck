@@ -9,7 +9,7 @@ base=duodeck-alarm:$(shasum -a 256 "$tarball" | cut -c1-12)
 docker image inspect "$base" >/dev/null 2>&1 || docker import --platform linux/arm64 "$tarball" "$base"
 packages=$(mktemp -d)
 for name in gamescope gtk2 mangohud mesa duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar melonds drastic duodeck-armhf \
-    libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx sdl2-compat; do
+    libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx sdl2-compat duodeck-fex-emu; do
   epoch=$(sed -n 's/^epoch=//p' "packages/$name/PKGBUILD")
   version=${epoch:+$epoch:}$(sed -n 's/^pkgver=//p' "packages/$name/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "packages/$name/PKGBUILD")
   file=out/packages/$name-$version-aarch64.pkg.tar.xz

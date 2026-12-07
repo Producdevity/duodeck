@@ -1,0 +1,70 @@
+# Same tag and build options as the FEX in Valve's Steam tool FEX-Emu (app 3127680), which duodeck-steam replaces.
+pkgname=duodeck-fex-emu
+pkgver=2612
+pkgrel=1
+_tag=FEX-$pkgver
+_commit=76adaa0f69d5534cd4d6978983d3a165ae39242c
+# sha256 of usr/bin/FEX in Valve's FEX-Emu tool at this tag
+_valve_sha256=8052a89ee2789fb5efd29ebfb32f46c2909ae083b9ca7b44be26ab574bc3be77
+pkgdesc="FEX x86 emulator for Steam's FEX-Emu tool, with DuoDeck's JIT changes"
+arch=(aarch64)
+url='https://github.com/FEX-Emu/FEX'
+license=(MIT BSD-2-Clause BSD-3-Clause BSL-1.0 0BSD)
+depends=(glibc gcc-libs)
+makedepends=(git cmake ninja clang lld llvm python)
+options=(!lto !debug)
+source=("FEX::git+https://github.com/FEX-Emu/FEX.git#tag=$_tag"
+        "cpp-optparse::git+https://github.com/Sonicadvance1/cpp-optparse#commit=9f94388a339fcbb0bc95c17768eb786c85988f6e"
+        "fmt::git+https://github.com/fmtlib/fmt.git#commit=c07e2aa4b130b4fd359a1c6455a5201b17af01fa"
+        "xxhash::git+https://github.com/Cyan4973/xxHash.git#commit=e626a72bc2321cd320e953a0ccf1584cad60f363"
+        "jemalloc_glibc::git+https://github.com/FEX-Emu/jemalloc.git#commit=8436195ad5e1bc347d9b39743af3d29abee59f06"
+        "range-v3::git+https://github.com/ericniebler/range-v3.git#commit=ca1388fb9da8e69314dda222dc7b139ca84e092f"
+        "unordered_dense::git+https://github.com/martinus/unordered_dense.git#commit=3234af2c03549bc85656bfd3a86993bf1cd8aef1"
+        "rpmalloc::git+https://github.com/FEX-Emu/rpmalloc.git#commit=ed227446afce6ff505b312bae1e10a3daaeeea39"
+        "drm-headers::git+https://github.com/FEX-Emu/drm-headers.git#commit=3e49836995c1dcb3df709440ad2f270b569c6a5f"
+        0001-jit-inline-cache-for-indirect-jumps-and-calls.patch
+        0002-jit-find-the-block-header-from-the-host-pc.patch)
+sha256sums=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP
+            2311b4e3baa65d9232db713214e272a9d15fb7cb869a389069ecf9349ed46572
+            59fd29d38670b8ed1785c3319636f197c8fc8ac69079f748ea7b4d04b0ea481f)
+_submodules=(Source/Common/cpp-optparse External/fmt External/xxhash External/jemalloc_glibc External/range-v3
+             External/unordered_dense External/rpmalloc External/drm-headers)
+
+prepare() {
+  cd FEX
+  [ "$(git rev-parse HEAD)" = "$_commit" ]
+  local path
+  for path in "${_submodules[@]}"; do
+    git submodule init "$path"
+    git config "submodule.$path.url" "$srcdir/${path##*/}"
+    git -c protocol.file.allow=always submodule update "$path"
+  done
+  local p
+  for p in ../0*.patch; do
+    patch -Np1 -i "$p"
+  done
+}
+
+build() {
+  # Valve's build uses FEX's own compiler flags
+  unset CFLAGS CXXFLAGS LDFLAGS
+  cmake -S FEX -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DUSE_LINKER=lld -DENABLE_LTO=True \
+    -DENABLE_ASSERTIONS=False -DBUILD_TESTING=False -DBUILD_THUNKS=False -DBUILD_FEXCONFIG=False \
+    -DBUILD_STEAM_SUPPORT=True -DENABLE_CCACHE=False -DTUNE_CPU=none -DTUNE_ARCH=armv8.2-a \
+    -DOVERRIDE_VERSION=$_tag -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DFMT_MODULE=OFF
+  cmake --build build --target FEX
+}
+
+package() {
+  local d=/usr/lib/duodeck/fex-emu
+  install -Dm755 build/Bin/FEX "$pkgdir$d/FEX"
+  printf 'commit %s\nvalve_sha256 %s\n' "$_commit" "$_valve_sha256" >base
+  install -Dm644 base "$pkgdir$d/base"
+  install -Dm644 FEX/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  local f
+  for f in FEX/Source/Common/cpp-optparse/LICENSE FEX/External/{fmt,xxhash,rpmalloc,unordered_dense,tiny-json,cephes}/LICENSE \
+      FEX/External/jemalloc_glibc/COPYING FEX/External/range-v3/LICENSE.txt; do
+    install -Dm644 "$f" "$pkgdir/usr/share/licenses/$pkgname/$(basename "$(dirname "$f")").${f##*/}"
+  done
+}
