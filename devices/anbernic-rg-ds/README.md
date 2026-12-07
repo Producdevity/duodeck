@@ -82,10 +82,10 @@ trackpads through a uinput device and a patched InputPlumber; see [docs/bottom-s
   hang point is unknown).
   - Before sleeping, InputPlumber unplugs its virtual Deck pad (`inputplumber-suspend.service`), because `vhci_hcd`
     refuses to suspend with a device attached (`-EBUSY`).
-  - The sleep hook (`/usr/lib/systemd/system-sleep/duodeck`) unbinds the SDIO Wi-Fi chip before sleep and binds it after
-    (`duodeck-sleep-wifi`, retried), and after a sleep Steam started tells Steam's UI the system resumed (`steam-ui-resume`,
-    `SuspendResumeStore.InitiateResume()` over steam-effects' DevTools relay); otherwise Steam stays on its "going to
-    sleep" video with the game frozen.
+  - After a sleep Steam started, the sleep hook (`/usr/lib/systemd/system-sleep/duodeck`) tells Steam's UI the system resumed
+    (`steam-ui-resume`, `SuspendResumeStore.InitiateResume()` over steam-effects' DevTools relay); otherwise Steam stays on
+    its "going to sleep" video with the game frozen.
+  - rtw88 resumes the Wi-Fi chip by itself. Unbinding it around a sleep makes iwd create a new interface (`wlan1`, ...).
   - systemd's service watchdogs use `CLOCK_MONOTONIC`, which stops during s2idle, so they stay on. The SoC watchdog
     (`RuntimeWatchdogSec=40s`, `dw_wdt`) gates its clocks in suspend.
   - `duodeck-sleep status` lists the wake sources; `duodeck-sleep test [secs]` sleeps with an RTC alarm as fallback and
