@@ -2,7 +2,8 @@
 Description=Write the boot log to /boot once the system has settled
 
 [Timer]
-OnBootSec=60s
+# At 60 s it ran during Steam's start-up movie (docs/steam-startup.md); the home screen shows about 80 s after boot.
+OnBootSec=3min
 
 [Install]
 WantedBy=timers.target

@@ -67,5 +67,23 @@ The movie plays in a Steam window, on the renderer thread that all of Steam's wi
   and 7-37 with the query change alone. Home screen at 55.0-55.5 s. Moving through the home screen with the D-pad, 2
   alternating fresh sessions each: 39.3 frames on screen per s with the limit, 37.8-40.1 without.
 
+- At boot the movie plays about 60-65 s after power-on, and `duodeck-bootlog.timer` wrote the boot log (the whole
+  journal, then `sync`) at 60 s, during the movie. It now runs at 3 min. One measured boot each: before, a 1.4 s still
+  frame at the movie's start and the home screen 81.6 s after power-on; after, no frame over 92 ms and 79.0 s. The
+  still frame began before the boot log did, so one boot each does not credit the timer with all of that.
+
 The CPU stays saturated while the movie plays, since Steam is loading at the same time, so a few frames still come
-late (50-130 ms instead of 33 ms).
+late (50-130 ms instead of 33 ms). DuoDeck's own processes use little of it: during the movie the bottom-screen app,
+`steam-effects`, mangoapp and DuoDeck's services together take under 5 % of one core (InputPlumber and the
+kernel's polling of the analog buttons another 6-7 %). What else was measured:
+
+- In 6 of 17 measured starts the movie's first frame stayed for 0.4-1.4 s. The video is ready, but playback starts
+  only once the renderer thread takes the "ready" message, and at that moment it is busy with Steam's own work:
+  styling each new Steam window (130-260 ms each, for windows of 6-44 elements) and Steam's scripts. Without the
+  `steam-effects` options that change Steam's style sheets (`roothas`, `phfocus`) that styling took as long
+  (2.5-2.8 s per start either way).
+- The Performance profile (1992 MHz CPU, 800 MHz GPU) against Balanced (1608/600), two starts each after a session
+  restart: 2-4 frames over 50 ms, slowest 65-73 ms, 5-14 dropped, home screen at 50.6-52.6 s; Balanced in three
+  starts 2-8, 86-1144 ms (the still first frame), 10-23 and 53.7-55.0 s.
+- gamescope asks for `CAP_SYS_NICE` to run its threads (and Xwayland) at nice -20. Given it, three starts showed no
+  gain (2-7 frames over 50 ms, 9-16 dropped, home at 53.8-54.7 s), so DuoDeck does not set it.

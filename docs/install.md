@@ -163,7 +163,7 @@ online. Later versions will update in place.
 
 ## Help and logs
 
-- About a minute after every start, DuoDeck writes `bootlog.txt` to the card's DUODECK drive: the system log of
+- About three minutes after every start, DuoDeck writes `bootlog.txt` to the card's DUODECK drive: the system log of
   that start. Put the card in your computer to read it; it shows why the network or Steam did not come up.
 - Report problems on the [issue tracker](https://github.com/Producdevity/duodeck/issues). Say which release you
   flashed, what you did and what you saw, and attach `bootlog.txt`. It contains your Wi-Fi network's name and your

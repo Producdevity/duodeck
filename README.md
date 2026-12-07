@@ -52,7 +52,7 @@ tools/flash.sh <disk> <size-in-bytes>
 passwords. `flash.sh` takes your card's disk name and byte size from `diskutil info`, refuses anything that is
 not in a Secure Digital reader or lacks a volume labelled `RGDS` or `DUODECK`, and asks for your Wi-Fi network.
 The device then answers as `duodeck.local`. If it does not, `bootlog.txt` on the card's `DUODECK` volume,
-written a minute after boot, shows why.
+written three minutes after boot, shows why.
 
 ## Layout
 
