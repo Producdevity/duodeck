@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # DuoDeck's Proton: Valve's Proton for ARM64 at the commit below with patches/proton and patches/wine, and
-# DXVK-Sarek's d3d11, d3d10core and dxgi in its DXVK folder. Needs an arm64 Linux host with Docker and about 32 GB free.
+# DXVK-Sarek's d3d11, d3d10core and dxgi in its DXVK folder. Needs Docker and about 32 GB free. On
+# macOS the full build runs in an arm64 Linux container (JOBS sets make's parallelism, default 6).
 #   build.sh          full build (needs tools/build-d3dtests.sh first): out/duodeck-proton/duodeck-proton-<tag>.tar.xz
 #   build.sh check    apply the patches only
 #   build.sh parts    build only wineserver and win32u.so: out/duodeck-proton/parts/
@@ -16,6 +17,17 @@ src=$root/cache/duodeck-proton/src
 build=$root/cache/duodeck-proton/build
 out=$root/out/duodeck-proton
 
+if [ "$(uname -s)" != Linux ] && [ -z "${1:-}" ]; then
+  # Proton's makefile passes its paths to docker run, so they must mean the same in the Docker VM
+  docker build -q --platform linux/arm64 -t duodeck-proton-runner - >/dev/null <<'EOF'
+FROM docker:cli
+RUN apk add --no-cache bash make git tar xz coreutils
+EOF
+  exec docker run --rm --platform linux/arm64 -v /var/run/docker.sock:/var/run/docker.sock -v "$root:$root" \
+    -w "$root" -e JOBS="${JOBS:-6}" \
+    -e CARGO_HOME="$root/cache/duodeck-proton/cargo" duodeck-proton-runner bash "$here/build.sh"
+fi
+
 if [ ! -d "$src/.git" ]; then
   mkdir -p "${src%/*}"
   git clone --branch "$PROTON_TAG" https://github.com/ValveSoftware/Proton "$src"
@@ -25,6 +37,8 @@ if [ "${1:-}" = check ] || [ "${1:-}" = parts ]; then
   git -C "$src" submodule update --init --depth 1 wine
 else
   git -C "$src" submodule update --init --recursive --depth 1
+  # the makefile runs git describe in FEX
+  git -C "$src/FEX" describe >/dev/null 2>&1 || git -C "$src/FEX" fetch -q --unshallow origin 'refs/tags/*:refs/tags/*'
 fi
 [ "$(git -C "$src/wine" rev-parse HEAD)" = "$WINE_COMMIT" ] || { echo "$src/wine is not $WINE_COMMIT"; exit 1; }
 git -C "$src" checkout -- proton
@@ -59,7 +73,7 @@ for a in arm64ec x32 x64; do
 done
 mkdir -p "$build" "$out"
 (cd "$build" && "$src/configure.sh" --target-arch=arm64 --container-engine=docker --build-name="$name" &&
-  make -j"$(nproc)" redist)
+  make -j"${JOBS:-$(nproc)}" redist)
 dist=$build/redist
 declare -A arch=([arm64ec]=aarch64-windows [x32]=i386-windows [x64]=x86_64-windows)
 for a in "${!arch[@]}"; do
