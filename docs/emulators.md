@@ -187,10 +187,10 @@ duodeck-emulators pack <emulator> <version> <folder>   # an installed build as a
   nightlies from `git.eden-emu.dev/eden-ci/nightly` install by version (`install eden nightly-ef22d01ad2`), checked
   against the SHA-1 and length in the `.zsync` file beside each: that catches a damaged download, not who built it.
 - Azahar, melonDS and Dolphin are built from source on the device (Azahar and Dolphin have no Linux arm64 releases;
-  melonDS carries DuoDeck patches). A patch a newer melonDS no longer needs or fits is left out; `build.json` in the
-  build lists which went in (the Azahar wide-mode patch goes into every Azahar build). Azahar uses the release's source
-  archive, checked against GitHub's sha256; melonDS and Dolphin a release tag whose commit matches the catalogue's pin (or
-  GitHub's report for a newer tag).
+  melonDS and Dolphin carry DuoDeck patches). A patch a newer release no longer needs or fits is left out; `build.json`
+  in the build lists which went in (the Azahar wide-mode patch goes into every Azahar build). Azahar uses the release's
+  source archive, checked against GitHub's sha256; melonDS and Dolphin a release tag whose commit matches the
+  catalogue's pin (or GitHub's report for a newer tag).
 - Source builds need compilers that are not in the image: as root, `duodeck-emulators build-tools azahar` (or `melonds`,
   `dolphin`). They run at the lowest CPU and disk priority, one compile job unless `config build_jobs N`, are the first
   process the kernel kills when memory runs out, and resume when the same install is run again. The built binary runs
@@ -219,8 +219,11 @@ Dolphin 2609b, GameCube games, emulated vblanks per s (60 is full speed):
   `/usr/share/drirc.d/10-duodeck-panvk.conf` (vertex/tiler slot 98 % to 17 % busy).
 - `CPUCull = True` in `GFX.ini` alone: 29.7 to 36.5, same picture. Settings are copied on first start only, so an existing
   setup gets it from Reset settings.
-- An action-adventure's title screen (fragment bound) 29.5 to 30.6; a racing intro (CPU thread bound) stays at 19.2, the
-  thread spending 43 % of its cycles waiting for instructions (the JIT's code exceeds the 32 KB I-cache and 512 KB L3).
+- An action-adventure's title screen (fragment bound) 29.5 to 30.6.
+- A racing intro (CPU thread bound) went from 19.2 to 24.1 with DuoDeck's JIT patches (16.7 to 20.7 in the Balanced
+  profile); the CPU thread's share of cycles spent waiting for instructions fell from 43 % to 29 %. Blocks now end where
+  another block starts, instead of each branch target copying the rest of its function, and quantized paired-single
+  loads and stores share their dispatch code. The two title screens above change by under 2 %.
 - `SyncOnSkipIdle = False` brings both GPU-bound scenes to full speed and the racing intro from 30 % to 76 %, but games then
   draw every other vblank (27-33 fps shown) and Dolphin rates it risky, so it stays on. To turn it off for one game, add
   it under `[Core]` in the game's Properties > Game Config > Editor; for all, edit `~/.config/dolphin-emu/Dolphin.ini`.

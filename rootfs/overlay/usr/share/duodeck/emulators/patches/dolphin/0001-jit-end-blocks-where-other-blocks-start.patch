@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Tue, 8 Dec 2026 02:55:50 +0100
+Subject: [PATCH 1/3] JitArm64: End blocks where other blocks start
+
+With conditional continue, every branch target inside a long function
+starts a block that runs to the end of the function, so the same guest
+code is compiled several times over and the copies overflow the
+instruction cache on small cores. Stop a block before an address that
+is the target of one of its own conditional branches or already starts
+a block.
+---
+ Source/Core/Core/PowerPC/JitArm64/Jit.cpp | 34 ++++++++++++++++++++++-
+ Source/Core/Core/PowerPC/PPCAnalyst.cpp   |  6 +++-
+ Source/Core/Core/PowerPC/PPCAnalyst.h     |  5 +++-
+ 3 files changed, 42 insertions(+), 3 deletions(-)
+
+diff --git a/Source/Core/Core/PowerPC/JitArm64/Jit.cpp b/Source/Core/Core/PowerPC/JitArm64/Jit.cpp
+index aba9733..b896cb9 100644
+--- a/Source/Core/Core/PowerPC/JitArm64/Jit.cpp
++++ b/Source/Core/Core/PowerPC/JitArm64/Jit.cpp
+@@ -3,11 +3,13 @@
+ 
+ #include "Core/PowerPC/JitArm64/Jit.h"
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <optional>
+ #include <span>
+ #include <sstream>
+ #include <utility>
++#include <vector>
+ 
+ #include <fmt/format.h>
+ #include <fmt/ostream.h>
+@@ -1013,7 +1015,37 @@ void JitArm64::Jit(u32 em_address, bool clear_cache_and_retry_on_failure)
+   // Analyze the block, collect all instructions it is made of (including inlining,
+   // if that is enabled), reorder instructions for optimal performance, and join joinable
+   // instructions.
+-  const u32 nextPC = analyzer.Analyze(em_address, &code_block, &m_code_buffer, block_size);
++  u32 nextPC = analyzer.Analyze(em_address, &code_block, &m_code_buffer, block_size);
++
++  // Conditional continue makes each branch target inside a function the start of a block that
++  // copies the rest of the function, and the copies overflow the instruction cache. End the block
++  // where another block starts or will start instead.
++  if (block_size > 1 && !code_block.m_memory_exception)
++  {
++    std::vector<u32> targets;
++    for (u32 i = 0; i < code_block.m_num_instructions; i++)
++    {
++      const PPCAnalyst::CodeOp& op = m_code_buffer[i];
++      if (op.inst.OPCD == 16 && op.branchTo != em_address)
++        targets.push_back(op.branchTo);
++    }
++    std::ranges::sort(targets);
++    const CPUEmuFeatureFlags feature_flags = m_ppc_state.feature_flags;
++    const auto starts_block = [&](u32 address) {
++      return std::ranges::binary_search(targets, address) ||
++             blocks.GetBlockFromStartAddress(address, feature_flags);
++    };
++    for (u32 i = 0; i < code_block.m_num_instructions; i++)
++    {
++      const u32 address = m_code_buffer[i].address;
++      if (address != em_address && starts_block(address))
++      {
++        nextPC =
++            analyzer.Analyze(em_address, &code_block, &m_code_buffer, block_size, starts_block);
++        break;
++      }
++    }
++  }
+ 
+   if (code_block.m_memory_exception)
+   {
+diff --git a/Source/Core/Core/PowerPC/PPCAnalyst.cpp b/Source/Core/Core/PowerPC/PPCAnalyst.cpp
+index 386e349..5b9c28a 100644
+--- a/Source/Core/Core/PowerPC/PPCAnalyst.cpp
++++ b/Source/Core/Core/PowerPC/PPCAnalyst.cpp
+@@ -804,7 +804,8 @@ static bool CanCauseGatherPipeInterruptCheck(const CodeOp& op)
+ }
+ 
+ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeBuffer* buffer,
+-                         std::size_t block_size) const
++                         std::size_t block_size,
++                         const std::function<bool(u32)>& stop_before) const
+ {
+   // Clear block stats
+   *block->m_stats = {};
+@@ -837,6 +838,9 @@ u32 PPCAnalyzer::Analyze(u32 address, CodeBlock* block, CodeBuffer* buffer,
+   auto& mmu = system.GetMMU();
+   for (std::size_t i = 0; i < block_size; ++i)
+   {
++    if (i != 0 && stop_before && stop_before(address))
++      break;
++
+     auto result = mmu.TryReadInstruction(address);
+     if (!result.valid)
+     {
+diff --git a/Source/Core/Core/PowerPC/PPCAnalyst.h b/Source/Core/Core/PowerPC/PPCAnalyst.h
+index f9081ba..3ec8756 100644
+--- a/Source/Core/Core/PowerPC/PPCAnalyst.h
++++ b/Source/Core/Core/PowerPC/PPCAnalyst.h
+@@ -5,6 +5,7 @@
+ 
+ #include <algorithm>
+ #include <cstddef>
++#include <functional>
+ #include <vector>
+ 
+ #include "Common/BitSet.h"
+@@ -184,7 +185,9 @@ public:
+   void SetBranchFollowingEnabled(bool enabled) { m_enable_branch_following = enabled; }
+   void SetFloatExceptionsEnabled(bool enabled) { m_enable_float_exceptions = enabled; }
+   void SetDivByZeroExceptionsEnabled(bool enabled) { m_enable_div_by_zero_exceptions = enabled; }
+-  u32 Analyze(u32 address, CodeBlock* block, CodeBuffer* buffer, std::size_t block_size) const;
++  // stop_before: the block ends before any later instruction whose address it accepts.
++  u32 Analyze(u32 address, CodeBlock* block, CodeBuffer* buffer, std::size_t block_size,
++              const std::function<bool(u32)>& stop_before = {}) const;
+ 
+ private:
+   enum class ReorderType

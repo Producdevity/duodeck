@@ -173,7 +173,7 @@
    "optional": true,
    "smoke": {"libraries": ["bin/dolphin-emu"], "args": ["--version"]},
    "build": {
-    "packages": ["qt6-base", "qt6-svg", "libevdev", "libxi", "libxrandr", "alsa-lib", "libpulse", "python"],
+    "packages": ["qt6-base", "qt6-svg", "libevdev", "libxi", "libxrandr", "alsa-lib", "libpulse", "python", "patch"],
     "skip_submodules": [
      "Externals/Qt",
      "Externals/FFmpeg-bin",
@@ -194,6 +194,7 @@
      "-DENABLE_LTO=OFF",
      "-DDISTRIBUTOR=DuoDeck"
     ],
+    "patches": "/usr/share/duodeck/emulators/patches/dolphin",
     "mem_per_job_mb": 1100,
     "disk_mb": 5120
    },

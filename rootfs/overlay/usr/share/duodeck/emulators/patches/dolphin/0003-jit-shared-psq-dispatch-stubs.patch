@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Tue, 8 Dec 2026 02:56:45 +0100
+Subject: [PATCH 3/3] JitArm64: Share the quantized psq dispatch between blocks
+
+Each quantized psq_l/psq_st loaded its GQR, split it into type and
+scale and looked up the routine inline. Generate one stub per GQR and
+routine table that does this and jumps to the routine, so a block only
+emits a BL. This saves five instructions per quantized access.
+---
+ Source/Core/Core/PowerPC/JitArm64/Jit.h       |  8 +++++
+ .../JitArm64/JitArm64_LoadStorePaired.cpp     | 28 +++------------
+ Source/Core/Core/PowerPC/JitArm64/JitAsm.cpp  | 35 +++++++++++++++++++
+ 3 files changed, 47 insertions(+), 24 deletions(-)
+
+diff --git a/Source/Core/Core/PowerPC/JitArm64/Jit.h b/Source/Core/Core/PowerPC/JitArm64/Jit.h
+index 9c23112..eb07397 100644
+--- a/Source/Core/Core/PowerPC/JitArm64/Jit.h
++++ b/Source/Core/Core/PowerPC/JitArm64/Jit.h
+@@ -3,6 +3,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <cstddef>
+ #include <map>
+ #include <optional>
+@@ -191,6 +192,12 @@ public:
+   void rlwinmx_internal(UGeckoInstruction inst, u32 sh);
+ 
+ protected:
++  // Per GQR: load the GQR, split it into type and scale, and jump to the routine in the table.
++  std::array<const u8*, 8> m_paired_load_stubs{};
++  std::array<const u8*, 8> m_single_load_stubs{};
++  std::array<const u8*, 8> m_paired_store_stubs{};
++  std::array<const u8*, 8> m_single_store_stubs{};
++
+   struct FastmemArea
+   {
+     const u8* fast_access_code;
+@@ -325,6 +332,7 @@ protected:
+   void GeneratePsMaddEft();
+   void GenerateQuantizedLoads();
+   void GenerateQuantizedStores();
++  void GenerateQuantizedStubs(const u8* const* table, bool store, std::array<const u8*, 8>& stubs);
+ 
+   void EmitUpdateMembase();
+   void MSRUpdated(u32 msr);
+diff --git a/Source/Core/Core/PowerPC/JitArm64/JitArm64_LoadStorePaired.cpp b/Source/Core/Core/PowerPC/JitArm64/JitArm64_LoadStorePaired.cpp
+index ed75f79..3976eff 100644
+--- a/Source/Core/Core/PowerPC/JitArm64/JitArm64_LoadStorePaired.cpp
++++ b/Source/Core/Core/PowerPC/JitArm64/JitArm64_LoadStorePaired.cpp
+@@ -50,9 +50,7 @@ void JitArm64::psq_lXX(UGeckoInstruction inst)
+     gpr.Lock(ARM64Reg::W0);
+   }
+ 
+-  constexpr ARM64Reg type_reg = ARM64Reg::W0;
+   constexpr ARM64Reg addr_reg = ARM64Reg::W1;
+-  constexpr ARM64Reg scale_reg = ARM64Reg::W2;
+   ARM64Reg VS = fpr.RW(inst.RS, RegType::Single, false);
+ 
+   if (inst.RA || update)  // Always uses the register on update
+@@ -100,16 +98,8 @@ void JitArm64::psq_lXX(UGeckoInstruction inst)
+   }
+   else
+   {
+-    LDR(IndexType::Unsigned, scale_reg, PPC_REG, PPCSTATE_OFF_SPR(SPR_GQR0 + i));
+-
+     FlushPPCStateBeforeSlowAccess(ARM64Reg::W30, ARM64Reg::Q1);
+-
+-    UBFM(type_reg, scale_reg, 16, 18);   // Type
+-    UBFM(scale_reg, scale_reg, 24, 29);  // Scale
+-
+-    MOVP2R(ARM64Reg::X30, w ? single_load_quantized : paired_load_quantized);
+-    LDR(EncodeRegTo64(type_reg), ARM64Reg::X30, ArithOption(EncodeRegTo64(type_reg), true));
+-    BLR(EncodeRegTo64(type_reg));
++    BL(w ? m_single_load_stubs[i] : m_paired_load_stubs[i]);
+ 
+     if (jo.memcheck)
+       WriteConditionalExceptionExit(EXCEPTION_DSI, ARM64Reg::W30, ARM64Reg::Q1);
+@@ -207,11 +197,9 @@ void JitArm64::psq_stXX(UGeckoInstruction inst)
+   gpr.Lock(ARM64Reg::W1, ARM64Reg::W2, ARM64Reg::W30);
+   if (!js.assumeNoPairedQuantize || !jo.fastmem)
+     gpr.Lock(ARM64Reg::W0);
+-  if (!js.assumeNoPairedQuantize && !jo.fastmem)
++  if (!js.assumeNoPairedQuantize)
+     gpr.Lock(ARM64Reg::W3);
+ 
+-  constexpr ARM64Reg type_reg = ARM64Reg::W0;
+-  constexpr ARM64Reg scale_reg = ARM64Reg::W1;
+   constexpr ARM64Reg addr_reg = ARM64Reg::W2;
+ 
+   if (inst.RA || update)  // Always uses the register on update
+@@ -257,16 +245,8 @@ void JitArm64::psq_stXX(UGeckoInstruction inst)
+   }
+   else
+   {
+-    LDR(IndexType::Unsigned, scale_reg, PPC_REG, PPCSTATE_OFF_SPR(SPR_GQR0 + i));
+-
+     FlushPPCStateBeforeSlowAccess(ARM64Reg::W30, ARM64Reg::Q1);
+-
+-    UBFM(type_reg, scale_reg, 0, 2);    // Type
+-    UBFM(scale_reg, scale_reg, 8, 13);  // Scale
+-
+-    MOVP2R(ARM64Reg::X30, w ? single_store_quantized : paired_store_quantized);
+-    LDR(EncodeRegTo64(type_reg), ARM64Reg::X30, ArithOption(EncodeRegTo64(type_reg), true));
+-    BLR(EncodeRegTo64(type_reg));
++    BL(w ? m_single_store_stubs[i] : m_paired_store_stubs[i]);
+ 
+     if (jo.memcheck)
+       WriteConditionalExceptionExit(EXCEPTION_DSI, ARM64Reg::W30, ARM64Reg::Q1);
+@@ -282,7 +262,7 @@ void JitArm64::psq_stXX(UGeckoInstruction inst)
+   fpr.Unlock(ARM64Reg::Q0);
+   if (!js.assumeNoPairedQuantize || !jo.fastmem)
+     gpr.Unlock(ARM64Reg::W0);
+-  if (!js.assumeNoPairedQuantize && !jo.fastmem)
++  if (!js.assumeNoPairedQuantize)
+     gpr.Unlock(ARM64Reg::W3);
+   if (!js.assumeNoPairedQuantize)
+     fpr.Unlock(ARM64Reg::Q1);
+diff --git a/Source/Core/Core/PowerPC/JitArm64/JitAsm.cpp b/Source/Core/Core/PowerPC/JitArm64/JitAsm.cpp
+index a65fd33..549e400 100644
+--- a/Source/Core/Core/PowerPC/JitArm64/JitAsm.cpp
++++ b/Source/Core/Core/PowerPC/JitArm64/JitAsm.cpp
+@@ -815,6 +815,9 @@ void JitArm64::GenerateQuantizedLoads()
+   single_load_quantized[5] = loadPairedU16One;
+   single_load_quantized[6] = loadPairedS8One;
+   single_load_quantized[7] = loadPairedS16One;
++
++  GenerateQuantizedStubs(paired_load_quantized, false, m_paired_load_stubs);
++  GenerateQuantizedStubs(single_load_quantized, false, m_single_load_stubs);
+ }
+ 
+ void JitArm64::GenerateQuantizedStores()
+@@ -1035,4 +1038,36 @@ void JitArm64::GenerateQuantizedStores()
+   single_store_quantized[5] = storeSingleU16;
+   single_store_quantized[6] = storeSingleS8;
+   single_store_quantized[7] = storeSingleS16;
++
++  GenerateQuantizedStubs(paired_store_quantized, true, m_paired_store_stubs);
++  GenerateQuantizedStubs(single_store_quantized, true, m_single_store_stubs);
++}
++
++// Clobbers W0, W1 (stores) or W2 (loads), and X3, before the routine runs and returns to the caller.
++void JitArm64::GenerateQuantizedStubs(const u8* const* table, bool store,
++                                      std::array<const u8*, 8>& stubs)
++{
++  const ARM64Reg type_reg = ARM64Reg::W0;
++  const ARM64Reg scale_reg = store ? ARM64Reg::W1 : ARM64Reg::W2;
++  const u8* start = GetCodePtr();
++  for (int i = 0; i < 8; i++)
++  {
++    stubs[i] = GetCodePtr();
++    LDR(IndexType::Unsigned, scale_reg, PPC_REG, PPCSTATE_OFF_SPR(SPR_GQR0 + i));
++    if (store)
++    {
++      UBFM(type_reg, scale_reg, 0, 2);    // Type
++      UBFM(scale_reg, scale_reg, 8, 13);  // Scale
++    }
++    else
++    {
++      UBFM(type_reg, scale_reg, 16, 18);   // Type
++      UBFM(scale_reg, scale_reg, 24, 29);  // Scale
++    }
++    MOVP2R(ARM64Reg::X3, table);
++    LDR(EncodeRegTo64(type_reg), ARM64Reg::X3, ArithOption(EncodeRegTo64(type_reg), true));
++    BR(EncodeRegTo64(type_reg));
++  }
++  Common::JitRegister::Register(start, GetCodePtr(), "JIT_Quantized{}Stubs",
++                                store ? "Store" : "Load");
+ }
