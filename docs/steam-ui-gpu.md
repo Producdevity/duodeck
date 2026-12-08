@@ -40,9 +40,9 @@ menu. It costs about 2 of 16 frames per s on the home screen. `-steampal` alone 
 
 With linear client buffers (`GAMESCOPE_LINEAR_CLIENT_BUFFERS=1`, gamescope patch 0012) gamescope does not composite: the
 game (`Smart1`), the menu (`Esmart1`) and mangoapp's layer (`Esmart0`) each get a display plane. Balatro at its main menu
-on the Balanced profile (GPU at 600 MHz) runs at about 31 fps with the menu closed, 29.5 with it open and still, and 24 while moving through it (the web helper
-and Xwayland then share the GPU core with the game). With composition forced (`composite_force 1`) it runs at 23 with the
-menu still and 21 moving.
+runs at 35 fps with the menu closed and the same with it open and still. Moving through it drops the game to 26 fps: the
+web helper and Xwayland then share the CPU (all four cores about 93 % busy) and the GPU core with the game. With
+composition forced (`composite_force 1`) it runs at 23 with the menu still and 22 moving.
 
 Every flip is a vblank-synced, non-blocking atomic commit: no `PAGE_FLIP_ASYNC` in about 11700 commits, the kernel
 reports no async flip support on this display, and tearing is not enabled. Buffers are reused at least 37 ms after the
