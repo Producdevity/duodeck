@@ -41,6 +41,15 @@ after a reboot. Of the warm start, about 3 s are Steam's launch tasks, 6-10 s pr
 Proton, Wine's services and the prefix, and 7-8 s the game to its first frame. Reading the last start's files back into
 memory after a reboot did not shorten the first start.
 
+pressure-vessel makes a hard-link copy of its runtime for each start and, before the game starts, deletes the copies
+older starts left. duodeck-steam turns that deletion off in each runtime's `run` script and `/usr/lib/duodeck/game-launch`
+deletes unused copies once no game runs: cold Balatro starts went from 38.0 to 35.9 s (medians of 6). On Play,
+game-launch also asks the kernel at idle I/O priority for the file pages the game's last start read, so the card reads
+them in large requests ahead of the start (`LAUNCH_PREFETCH` in `/etc/duodeck/session.conf`): cold Balatro starts
+went from 35.3 to 31.2 s (means of 4). It notes what a game read on its first start, and again after one of its
+program files changed, once the first frame is up; a game's first start therefore gains nothing. Of root-owned files,
+such as a compatibility tool in `/usr`, it can only note the pages the game's processes map, not those they read.
+
 - **Xalia** lets a gamepad drive the windows of Windows launchers (Hotline Miami's, for example), so it stays on. A game
   without a launcher window starts about 3 s sooner with `PROTON_USE_XALIA=0 %command%` (8 pairs, faster in 7).
 

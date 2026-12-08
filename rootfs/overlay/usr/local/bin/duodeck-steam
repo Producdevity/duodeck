@@ -207,6 +207,20 @@ PY
     done
   done
 }
+# pressure-vessel deletes the runtime's older per-start copies before the game starts: about 2 s of SD card metadata
+# work at a cold start. /usr/lib/duodeck/game-launch deletes them once no game runs instead. Steam rewrites the run
+# script when it updates the runtime; this puts the line back.
+runtime_copy_collection_off() {
+  local lib run
+  libraries | while IFS= read -r lib; do
+    for run in "$lib"/steamapps/common/*/run; do
+      grep -qx 'export PRESSURE_VESSEL_COPY_RUNTIME=1' "$run" 2>/dev/null || continue
+      grep -qx 'export PRESSURE_VESSEL_GC_RUNTIMES=0' "$run" && continue
+      sed '/^export PRESSURE_VESSEL_COPY_RUNTIME=1$/a export PRESSURE_VESSEL_GC_RUNTIMES=0' "$run" >"$run.duodeck" &&
+        chmod --reference="$run" "$run.duodeck" && mv -f "$run.duodeck" "$run"
+    done
+  done
+}
 # On the RG DS gamescope's colour pass took Quick Access over a game from 29 to 20 fps, so it stays off. gamescope then
 # draws Night mode with the display's gamma table (packages/gamescope 0013).
 xprop -root -f GAMESCOPE_COLOR_MANAGEMENT_DISABLE 32c -set GAMESCOPE_COLOR_MANAGEMENT_DISABLE 1
@@ -214,6 +228,8 @@ xprop -root -f GAMESCOPE_COLOR_MANAGEMENT_DISABLE 32c -set GAMESCOPE_COLOR_MANAG
 if [ "$BOTTOM_SCREEN" = 1 ] && [ -n "$DUODECK_SECOND_OUTPUT" ] && [ -x /usr/bin/love ]; then
   /usr/local/bin/duodeck-bottom-screen >>"$log" 2>&1 &
 fi
+# Reads ahead what a game's last start read (LAUNCH_PREFETCH in session.conf) and deletes the runtime's old copies
+env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/lib/duodeck/game-launch >>"$log" 2>&1 &
 # duodeck-steam-restart leaves this file and asks Steam to quit
 restart=/run/user/$(id -u)/duodeck-steam-restart
 # Steam leaves two 25 MB segments in /dev/shm at each quit and dies with SIGBUS once /dev/shm (half the RAM) is full.
@@ -267,6 +283,7 @@ while :; do
   fex_tool_defaults
   fex_tool_binary
   runtime_installscript_skip
+  runtime_copy_collection_off
   echo "== $(date -u +%FT%TZ) starting steam ${ui[*]} ${cef[*]} ${verify[*]} $STEAM_EXTRA_ARGS" >>"$log"
   # STEAM_EXTRA_ARGS is a list of words
   # shellcheck disable=SC2086

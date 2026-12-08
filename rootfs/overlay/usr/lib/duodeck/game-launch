@@ -1,0 +1,440 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Started by duodeck-steam as the steam user; works at idle I/O priority and nice 10 (docs/games.md).
+
+When Steam starts a game, asks the kernel to read the parts of files that game's last start read, so they arrive in
+large reads while Steam and the container are still busy. A game's first start, and a start after one of its program
+files changed, notes what it read once its first frame is up. Lists are kept in ~/.cache/duodeck-launch, one per game.
+LAUNCH_PREFETCH=0 in /etc/duodeck/session.conf turns this off.
+
+pressure-vessel copies its runtime (hard links) for every start and deletes the older copies first, on the start's
+critical path; duodeck-steam turns that off in each runtime's run script, and this deletes them once no game runs."""
+import ctypes
+import fcntl
+import mmap
+import os
+import re
+import shutil
+import struct
+import sys
+import threading
+import time
+
+LIBRARY = os.path.expanduser("~/.local/share/Steam")
+CONSOLE = os.path.join(LIBRARY, "logs/console_log.txt")
+CACHE = os.path.expanduser("~/.cache/duodeck-launch")
+RING = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()), "gamescope-frames")
+PAGE = os.sysconf("SC_PAGE_SIZE")
+# Steam's first task line for a start, about 4 s before the container starts.
+LAUNCH = re.compile(rb"GameAction \[AppID (\d+), ActionID (\d+)\] : LaunchApp changed task to ")
+
+libc = ctypes.CDLL(None, use_errno=True)
+libc.mmap.restype = ctypes.c_void_p
+libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
+libc.syscall.argtypes = [ctypes.c_long, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+SYS_IOPRIO_SET = 30  # arm64
+
+
+def log(msg):
+    sys.stderr.write("duodeck-game-launch: %s\n" % msg)
+    sys.stderr.flush()
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def libraries():
+    libs = {LIBRARY}
+    try:
+        text = read(os.path.join(LIBRARY, "steamapps/libraryfolders.vdf")).decode("utf-8", "replace")
+        libs.update(re.findall(r'^\s*"path"\s*"(.*)"\s*$', text, re.M))
+    except OSError:
+        pass
+    return [os.path.realpath(p) for p in libs]
+
+
+def processes():
+    """pid -> (ppid, argv) for every process of this user."""
+    out = {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            if os.stat("/proc/" + d).st_uid != os.getuid():
+                continue
+            stat = read("/proc/%s/stat" % d).decode()
+            argv = read("/proc/%s/cmdline" % d).split(b"\0")
+            out[int(d)] = (int(stat[stat.rindex(")") + 2:].split()[1]), [a.decode("utf-8", "replace") for a in argv])
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def reaper(procs, appid):
+    """Pid of the game's process tree root, not of its install-script run."""
+    for pid, (_, argv) in procs.items():
+        if (argv and argv[0].endswith("/reaper") and "SteamLaunch" in argv and "Install=1" not in argv and
+                "AppId=%d" % appid in argv):
+            return pid
+    return None
+
+
+def first_frame(appid, timeout):
+    """Waits for gamescope's first frame of the app (frame ring of packages/gamescope patch 0019)."""
+    end = time.monotonic() + timeout
+    try:
+        fd = os.open(RING, os.O_RDONLY)
+        ring = mmap.mmap(fd, 16 + 256 * 16, prot=mmap.PROT_READ)
+        os.close(fd)
+    except (OSError, ValueError):
+        return False
+    seen = struct.unpack_from("<Q", ring, 8)[0]
+    while time.monotonic() < end:
+        count = struct.unpack_from("<Q", ring, 8)[0]
+        for i in range(max(seen, count - 256), count):
+            if struct.unpack_from("<I", ring, 16 + (i % 256) * 16 + 12)[0] == appid:
+                return True
+        seen = count
+        time.sleep(1)
+    return False
+
+
+def page_runs(pages):
+    """[(first page, pages)] of a set of page numbers."""
+    out = []
+    for p in sorted(pages):
+        if out and out[-1][0] + out[-1][1] == p:
+            out[-1][1] += 1
+        else:
+            out.append([p, 1])
+    return [tuple(r) for r in out]
+
+
+def resident(path):
+    """Page numbers of a file in the page cache and its size; None instead of the pages for a file this user may not
+    write, for which mincore(2) reports every page as resident."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.getuid() and not os.access(path, os.W_OK):
+            return None, st.st_size
+        if not st.st_size:
+            return set(), 0
+        addr = libc.mmap(None, st.st_size, mmap.PROT_READ, mmap.MAP_SHARED, fd, 0)
+        if addr in (None, ctypes.c_void_p(-1).value):
+            return set(), st.st_size
+        vec = (ctypes.c_ubyte * ((st.st_size + PAGE - 1) // PAGE))()
+        libc.mincore(addr, st.st_size, vec)
+        libc.munmap(addr, st.st_size)
+    finally:
+        os.close(fd)
+    return {i for i, v in enumerate(bytes(vec)) if v & 1}, st.st_size
+
+
+def mapped(pid, disks, pages, valid):
+    """Adds the file pages pid has in memory (pagemap(5)) to pages[path]; returns the paths it maps."""
+    paths = []
+    try:
+        maps = read("/proc/%d/maps" % pid).decode("utf-8", "replace").split("\n")
+        pagemap = open("/proc/%d/pagemap" % pid, "rb")
+    except OSError:
+        return paths
+    with pagemap:
+        for line in maps:
+            f = line.split(None, 5)
+            if len(f) != 6 or not f[5].startswith("/") or f[4] == "0":
+                continue
+            # Host files appear under /run/host in the container.
+            path = f[5][len("/run/host"):] if f[5].startswith("/run/host/") else f[5]
+            paths.append(path)
+            key = (path, int(f[4]))
+            if key not in valid:
+                try:
+                    st = os.stat(path)
+                    valid[key] = st.st_ino == key[1] and st.st_dev in disks
+                except OSError:
+                    valid[key] = False
+            if not valid[key]:
+                continue
+            start, end = (int(x, 16) for x in f[0].split("-"))
+            first = int(f[2], 16) // PAGE
+            try:
+                pagemap.seek(start // PAGE * 8)
+                flags = pagemap.read((end - start) // PAGE * 8)[7::8]
+            except OSError:
+                continue
+            got = pages.setdefault(path, set())
+            got.update(first + i for i, b in enumerate(flags) if b & 0x80)
+    return paths
+
+
+def skipped(path):
+    # The runtime's per-start copy (hard links to its own files), and the game's saves.
+    return "/var/tmp-" in path or path.endswith("/drive_c/users")
+
+
+def walk(top):
+    stack = [top]
+    while stack:
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            if skipped(e.path):
+                continue
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                elif e.is_file(follow_symlinks=False):
+                    yield e.path
+            except OSError:
+                pass
+
+
+def look_up(tops, threads=4):
+    """Reads the folders and inodes below tops, a few folders at a time."""
+    todo, lock, busy = list(tops), threading.Lock(), [0]
+
+    def work():
+        while True:
+            with lock:
+                if not todo:
+                    if not busy[0]:
+                        return
+                    d = None
+                else:
+                    d = todo.pop()
+                    busy[0] += 1
+            if d is None:
+                time.sleep(0.01)
+                continue
+            try:
+                for e in os.scandir(d):
+                    if skipped(e.path):
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        with lock:
+                            todo.append(e.path)
+                    else:
+                        e.stat(follow_symlinks=False)
+            except OSError:
+                pass
+            with lock:
+                busy[0] -= 1
+
+    workers = [threading.Thread(target=work) for _ in range(threads)]
+    for t in workers:
+        t.start()
+    for t in workers:
+        t.join()
+
+
+def record(appid, root, procs):
+    """The cached pages of the host files the game's processes map and of the files in the folders they come from: the
+    game, its compatibility tool, the container runtime, its prefix and shader cache. Of a file the steam user may not
+    write (a compatibility tool in /usr), only the pages these processes have mapped."""
+    tree, todo, children = set(), [root], {}
+    for pid, (ppid, _) in procs.items():
+        children.setdefault(ppid, []).append(pid)
+    while todo:
+        pid = todo.pop()
+        tree.add(pid)
+        todo.extend(children.get(pid, []))
+    libs = libraries()
+    disks = {os.stat(p).st_dev for p in ["/"] + libs if os.path.exists(p)}
+    roots, runtimes, pages, valid = set(), set(), {}, {}
+    for lib in libs:
+        for sub in ("compatdata", "shadercache"):
+            if os.path.isdir(os.path.join(lib, "steamapps", sub, str(appid))):
+                roots.add(os.path.join(lib, "steamapps", sub, str(appid)))
+    tops = [os.path.join(lib, "steamapps/common/") for lib in libs]
+    tops += [os.path.join(lib, "compatibilitytools.d/") for lib in libs + ["/usr/share/steam"]]
+    for pid in tree:
+        for p in procs.get(pid, (0, []))[1] + mapped(pid, disks, pages, valid):
+            for t in tops:
+                if p.startswith(t):
+                    top = t + p[len(t):].split("/", 1)[0]
+                    roots.add(top)
+                    if os.path.isfile(os.path.join(top, "toolmanifest.vdf")) and os.path.isdir(os.path.join(top, "var")):
+                        runtimes.add(top)
+    found, total = [], 0
+    for path in sorted(set(pages).union(*(walk(r) for r in roots))):
+        try:
+            got, size = resident(path)
+        except OSError:
+            continue
+        if got is None:
+            got = pages.get(path)
+        if got:
+            found.append((path, size, page_runs(got)))
+            total += len(got) * PAGE
+    os.makedirs(CACHE, exist_ok=True)
+    tmp = os.path.join(CACHE, ".%d.tmp" % appid)
+    with open(tmp, "w") as f:
+        for r in sorted(runtimes):
+            f.write("D\t%s\n" % r)
+        for path, size, ranges in found:
+            f.write("F\t%s\t%d\t%s\n" % (path, size, ",".join("%d:%d" % r for r in ranges)))
+    os.replace(tmp, os.path.join(CACHE, "%d.list" % appid))
+    log("app %d: noted %d files, %d MB" % (appid, len(found), total >> 20))
+
+
+def prefetch(appid):
+    """Returns whether the list is current: it exists, and its program files (not the prefix's or the shader cache's)
+    are all there with the size they had."""
+    try:
+        lines = open(os.path.join(CACHE, "%d.list" % appid)).read().split("\n")
+    except OSError:
+        return False
+    start, dirs, items, current = time.monotonic(), [], [], True
+    for line in lines:
+        f = line.split("\t")
+        if f[0] == "D" and len(f) == 2:
+            dirs.append(f[1])
+        elif f[0] == "F" and len(f) == 4:
+            items.append((f[1], int(f[2]), f[3]))
+    # The container start looks up every file of the runtime, one at a time.
+    look_up(dirs)
+    order = []
+    for path, size, ranges in items:
+        program = "/compatdata/" not in path and "/shadercache/" not in path
+        try:
+            st = os.stat(path)
+        except OSError:
+            current = current and not program
+            continue
+        if program:
+            current = current and st.st_size == size
+        rank = (0 if any(path.startswith(d + "/") for d in dirs) else
+                1 if "/compatibilitytools.d/" in path or "/common/Proton" in path else
+                2 if "/compatdata/" in path else 3)
+        order.append((rank, st.st_ino, path, ranges))
+    # Pages read ahead that the start does not use yet must not push out what it does.
+    budget = int(re.search(rb"MemAvailable:\s+(\d+)", read("/proc/meminfo")).group(1)) << 9
+    asked = 0
+    for _, _, path, ranges in sorted(order):
+        if asked >= budget:
+            break
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            for r in ranges.split(","):
+                first, count = (int(x) for x in r.split(":"))
+                os.posix_fadvise(fd, first * PAGE, count * PAGE, os.POSIX_FADV_WILLNEED)
+                asked += count * PAGE
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    log("app %d: asked for %d MB of %d files in %.1f s" % (appid, asked >> 20, len(order), time.monotonic() - start))
+    return current
+
+
+def launches(tick=5):
+    """Yields the app id of each game start Steam logs from now on, and None every tick seconds."""
+    f, ino, last, quiet = None, None, None, time.monotonic()
+    while True:
+        if time.monotonic() - quiet >= tick:
+            quiet = time.monotonic()
+            yield None
+        try:
+            st = os.stat(CONSOLE)
+            if f is None or st.st_ino != ino or st.st_size < f.tell():
+                if f:
+                    f.close()
+                f, ino = open(CONSOLE, "rb"), st.st_ino
+                if last is None:
+                    f.seek(0, os.SEEK_END)
+                last = ()
+            for line in f.readlines():
+                m = LAUNCH.search(line)
+                if m and m.groups() != last:
+                    last = m.groups()
+                    yield int(last[0])
+        except OSError:
+            pass
+        time.sleep(0.25)
+
+
+def game_running(procs):
+    return any(argv and argv[0].endswith("/reaper") and "SteamLaunch" in argv for _, argv in procs.values())
+
+
+def lock(path):
+    """An exclusive lock on path if nobody holds one (pressure-vessel's locks are fcntl locks), else None."""
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def collect_runtime_copies():
+    """Deletes the runtime copies no container uses, as pressure-vessel's own collection does."""
+    for lib in libraries():
+        common = os.path.join(lib, "steamapps/common")
+        try:
+            tools = [e.path for e in os.scandir(common) if e.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+        for tool in tools:
+            var = os.path.join(tool, "var")
+            try:
+                copies = [e.path for e in os.scandir(var) if e.name.startswith("tmp-") and e.is_dir(follow_symlinks=False)]
+            except OSError:
+                continue
+            if not copies:
+                continue
+            top = lock(os.path.join(var, ".ref"))
+            if top is None:
+                continue
+            try:
+                for copy in copies:
+                    fd = lock(os.path.join(copy, ".ref"))
+                    if fd is not None:
+                        try:
+                            shutil.rmtree(copy, ignore_errors=True)
+                        finally:
+                            os.close(fd)
+            finally:
+                os.close(top)
+
+
+def main():
+    libc.syscall(SYS_IOPRIO_SET, 1, 0, 3 << 13)  # IOPRIO_WHO_PROCESS, this process, IOPRIO_CLASS_IDLE
+    os.nice(10)
+    on = os.environ.get("LAUNCH_PREFETCH", "1") != "0"
+    collect = True
+    for appid in launches():
+        if appid is None:
+            if collect and not game_running(processes()):
+                collect_runtime_copies()
+                collect = False
+            continue
+        collect = True
+        if not on or prefetch(appid):
+            continue
+        if first_frame(appid, 300):
+            # Settles what the first frames still read; a game no longer drawing may be shutting down.
+            time.sleep(10)
+            procs = processes()
+            root = reaper(procs, appid)
+            if root and first_frame(appid, 5):
+                record(appid, root, procs)
+
+
+if __name__ == "__main__":
+    main()
