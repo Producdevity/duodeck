@@ -153,11 +153,13 @@ fex_tool_binary() {
       bin=$tool/usr/bin/FEX
       [ -f "$bin" ] && grep -qx "FEX bash"$'\t'"$commit" "$tool/VERSIONS.txt" 2>/dev/null || continue
       sum=$(sha256sum "$bin" | cut -d' ' -f1)
+      # With Valve's binary saved, any other binary of this commit is an earlier DuoDeck build
+      [ "$sum" = "$valve" ] || [ "$(sha256sum 2>/dev/null <"$saved/$commit/FEX" | cut -d' ' -f1)" = "$valve" ] || continue
       if [ "$DUODECK_FEX" = valve ]; then
-        [ "$sum" = "$ours" ] && [ "$(sha256sum <"$saved/$commit/FEX" 2>/dev/null | cut -d' ' -f1)" = "$valve" ] || continue
+        [ "$sum" != "$valve" ] || continue
         cp "$saved/$commit/FEX" "$bin.duodeck"
       else
-        [ "$sum" = "$valve" ] || continue
+        [ "$sum" != "$ours" ] || continue
         [ -f "$saved/$commit/FEX" ] || { mkdir -p "$saved/$commit" && cp "$bin" "$saved/$commit/FEX"; } || continue
         cp "$pkg/FEX" "$bin.duodeck"
       fi

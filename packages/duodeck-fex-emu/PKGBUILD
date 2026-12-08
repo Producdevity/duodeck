@@ -1,7 +1,7 @@
 # Same tag and build options as the FEX in Valve's Steam tool FEX-Emu (app 3127680), which duodeck-steam replaces.
 pkgname=duodeck-fex-emu
 pkgver=2612
-pkgrel=1
+pkgrel=2
 _tag=FEX-$pkgver
 _commit=76adaa0f69d5534cd4d6978983d3a165ae39242c
 # sha256 of usr/bin/FEX in Valve's FEX-Emu tool at this tag
@@ -26,7 +26,7 @@ source=("FEX::git+https://github.com/FEX-Emu/FEX.git#tag=$_tag"
         0002-jit-find-the-block-header-from-the-host-pc.patch)
 sha256sums=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP
             2311b4e3baa65d9232db713214e272a9d15fb7cb869a389069ecf9349ed46572
-            59fd29d38670b8ed1785c3319636f197c8fc8ac69079f748ea7b4d04b0ea481f)
+            492dfa773ee0846e9e1a052ad547a8b7e55b68d26dd8b87cbc79e28a384b96ab)
 _submodules=(Source/Common/cpp-optparse External/fmt External/xxhash External/jemalloc_glibc External/range-v3
              External/unordered_dense External/rpmalloc External/drm-headers)
 
