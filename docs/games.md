@@ -405,6 +405,9 @@ At the game's own settings (the first table), then with the lower settings of th
 | `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 |
 | **shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread** | **16.4 / 6.2, 6.2** |
 
+Mesa's `0012` ([packages/mesa](../packages/mesa/README.md)) stops sRGB switches from splitting Panfrost's MSAA batches.
+Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps before, 28.4 / 12.4 after.
+
 | Lower settings (opt-in), with | fps, cell closed / portals open |
 |---|---|
 | `FEX_TSOENABLED=0` | 27.7 / 7.3, 7.3 |

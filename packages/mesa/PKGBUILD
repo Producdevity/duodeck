@@ -34,7 +34,7 @@ pkgname=(
 )
 pkgver=26.3.1
 _pkgver=${pkgver/[a-z]/-&}
-pkgrel=3.8
+pkgrel=3.9
 epoch=1
 pkgdesc="Open-source OpenGL drivers"
 url="https://www.mesa3d.org/"
@@ -123,6 +123,7 @@ source=(
   0009-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch
   0010-panvk-run-JM-vertex-tiler-work-beside-the-previous-fragment-job.patch
   0011-panvk-read-the-vertex-range-of-indexed-draws-on-the-CPU-for-DXVK.patch
+  0012-panfrost-share-batches-between-sRGB-and-linear-views.patch
 )
 validpgpkeys=(
   946D09B5E4C9845E63075FF1D961C596A7203456 # Andres Gomez <tanty@igalia.com>
@@ -196,6 +197,7 @@ b2sums=('4b8fa26777cefa159696ebd4522c6faed0ec663326fbf2f8e5e79a5d4de481e15b7d51c
         '7eb3144681df75bdeb5da50cd280d0ea365699941f89e551a7b9036089a4363092a8f145e2ec63e3b49f8b47bea9fa8655d20c6451dea294ce3ec9e541186a90'
         'a9ebf4e743f585366c8534de0fefdf04d76f238933d38abd1027bb117c660d7fc80e6d71a0c5405ee80adc24b6d3527fc7fb24802439eccc453f32054fbbbeaf'
         '308a530eda33d7b5013dcff12fa11611a6ec5877a83ae61422fc213b2d50146b2334070a2642f3b6ade3de98d5a370f79b731135d7a2256882c62df2d14b9fc0'
+        '602cefc70050042bf02785df8c9159eb2f9378b242c4c409c7c366db8c67557ccef373f08df3bbdafe0bb6cb735480f90bb9d1f9a6ec69b9406d131549591fe0'
         '5fed0ea98fea7b72e9d015bddbc5337d936eb3a07f358e29421d081e76bf927bc270be5ef98e38b969b0a59a362c5b330554b446f81627821f52b2fbea0bb12c'
         '431439d31632d177aeb15f910b4f546efa76d54fc74fc8e140399dc5e54eca33fd606f11dbfb48fa83067c8474ee512e62751895d5948367b65ab08b984284e5'
         'a6d47c903be6094423d89b8ec3ca899d0a84df6dbd6e76632bb6c9b9f40ad9c216f8fa400310753d392f85072756b43ac3892e0a2c4d55f87ab6463002554823'
@@ -242,6 +244,7 @@ sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
             '58ade495bd22667f7f5f6d62da0265862213fc9166432551518c613d62d95103'
             'cb4302d1773d26f884a16ffdd399a9113f8be2ed26aab92589e01c6ba5b6d01e'
             'b1b02894bb918de7c92e5ddba29fafc7ca925f330241c7b9d55f873bcbbce101'
+            'd2bb3ae8da6ba6326c8778ddd2d7e406fb96527b91aa0f8c3b3ff7342cd95541'
             'b8aa498d22c9bbaf482329839bc5620c46be275a19a812e9a22a2b07529a642a'
             '67914ab451f3bfd2e69e5e9d2ef3858484e7074d63f204fd166ec391b54de21d'
             'ed646292ffc8188ef8ea4d1e0e0150fb15a5c2e12ad9b8fc191ae7a8a7f3c4b9'
