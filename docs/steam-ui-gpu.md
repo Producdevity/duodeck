@@ -68,6 +68,9 @@ patches in `packages/mangohud`:
   the app, as MangoHud's master does.
 - `0003`: while the UI has focus the HUD is empty, yet each UI frame still sent a cleared frame through Xwayland and
   gamescope. It now sends one and waits until the HUD has something to show.
+- `0004`: mangoapp redrew for every frame of the app. It now redraws when the sampling period updates the values, and at
+  most every 80 ms while the level draws graphs. Over a 60 fps game, level 1 costs about 100 ms/s of CPU in mangoapp,
+  Xwayland and gamescope instead of about 360 (Mindustry, Brotato).
 
 Overlay at level 1, home screen with D-pad left and right: 35.9 frames per s after against 30.4 before; idle CPU 12-13 %
 against 17-21 %. Over a game the gain is within the spread.

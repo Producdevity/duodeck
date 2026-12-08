@@ -3,7 +3,7 @@
 _pkgname=MangoHud
 pkgname=mangohud
 pkgver=0.8.4
-pkgrel=1.3
+pkgrel=1.4
 pkgdesc='Vulkan and OpenGL overlay for FPS, CPU and GPU load, and mangoapp for gamescope'
 arch=(aarch64)
 url='https://github.com/flightlessmango/MangoHud'
@@ -13,17 +13,20 @@ depends=(dbus fmt glfw libglvnd libx11 libxkbcommon vulkan-icd-loader wayland)
 source=("$pkgname-$pkgver.tar.xz::https://github.com/flightlessmango/MangoHud/releases/download/v$pkgver/$_pkgname-v$pkgver-Source.tar.xz"
         0001-mangoapp-read-x-events.patch
         0002-mangoapp-render-once-per-frame.patch
-        0003-mangoapp-no-frames-while-the-HUD-is-empty.patch)
+        0003-mangoapp-no-frames-while-the-HUD-is-empty.patch
+        0004-mangoapp-redraw-only-when-the-HUD-changes.patch)
 b2sums=('06bdfcd26e14ff544e4dea4e39b8f7da6119d87fc7e14f381cf8c47bba69508a4768b8584600424adb8ca2a2f6f4c2d84d63683addeb83bd0dd9a1e055febdb8'
         '5ec86728b3f579e6f6147c355ca2173c9e0695969f8729c431d36de24b6d5efaab38421af40935353293851014ef68a99621418ca0b0602f2713d01dfcb8ccf9'
         '733c4b4ca6e5ea89d90d29d460e1cdad224a1b545242ebe27c708f17ed2e62680a1ebbd9dd30442f4ca21391c1435c3afdae573a87fd389dd1677c87e1a26fd3'
-        '5b3628ed56298cb0ce4be1b0bc640fddb92d6dc716fadb4626ad578d0289497a1d5421a7a01139b2e59ccb376c589df83bae87f0911c928f4ff844d82c1695c0')
+        '5b3628ed56298cb0ce4be1b0bc640fddb92d6dc716fadb4626ad578d0289497a1d5421a7a01139b2e59ccb376c589df83bae87f0911c928f4ff844d82c1695c0'
+        'd81772ebcfcfc54b23dab069bf536d85ec308f7658811eca63d2c35380197319b887cf0a0772377b3415f373f1caf2270fcf13d8aea5401a7394eae82359fe5c')
 
 prepare() {
   cd "$_pkgname-v$pkgver"
   patch -Np1 -i ../0001-mangoapp-read-x-events.patch
   patch -Np1 -i ../0002-mangoapp-render-once-per-frame.patch
   patch -Np1 -i ../0003-mangoapp-no-frames-while-the-HUD-is-empty.patch
+  patch -Np1 -i ../0004-mangoapp-redraw-only-when-the-HUD-changes.patch
   sed -i "s/  cmocka = subproject('cmocka')//g" meson.build
   sed -i "s/cmocka_dep = cmocka.get_variable('cmocka_dep')/cmocka_dep = dependency('cmocka')/g" meson.build
 }

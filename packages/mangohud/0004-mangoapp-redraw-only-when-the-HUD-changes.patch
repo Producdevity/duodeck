@@ -1,0 +1,165 @@
+Subject: [PATCH] mangoapp: redraw only when the HUD changes
+
+mangoapp drew and swapped for every frame of the app, though the HUD text only changes
+when the sampling period updates it. Each redraw costs mangoapp, Xwayland and gamescope
+about 5 ms of CPU. It now draws when the sampling period has updated the values (and
+once more 150 ms later for the hardware values that arrive from another thread), when
+the config, the window or the focus changes, and at most every 80 ms while the HUD
+draws graphs. The focus property is read at most every 50 ms.
+---
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -44,9 +44,12 @@ static notify_thread notifier;
+ static int msgid;
+ static bool mangoapp_paused = false;
+ static bool hud_cleared = false;
++bool new_frame = false;
+ std::mutex mangoapp_m;
+ std::condition_variable mangoapp_cv;
+ static uint8_t raw_msg[1024] = {0};
++static std::chrono::steady_clock::time_point settle_at;
++static bool settle_pending = false;
+ static uint32_t screenWidth, screenHeight;
+ static std::atomic_bool g_x_dead{false};
+ 
+@@ -96,6 +99,20 @@ static unsigned int get_prop(const char* propName){
+     return -1;
+ }
+ 
++static void request_redraw(){
++    {
++        std::lock_guard<std::mutex> lk(mangoapp_m);
++        new_frame = true;
++    }
++    mangoapp_cv.notify_one();
++}
++
++static bool hud_draws_graphs(const overlay_params* p){
++    return p->enabled[OVERLAY_PARAM_ENABLED_frame_timing] || p->enabled[OVERLAY_PARAM_ENABLED_histogram]
++        || p->enabled[OVERLAY_PARAM_ENABLED_graphs] || p->enabled[OVERLAY_PARAM_ENABLED_debug]
++        || p->enabled[OVERLAY_PARAM_ENABLED_throttling_status_graph];
++}
++
+ static void ctrl_thread(){
+     while (1){
+         const struct mangoapp_ctrl_msgid1_v1 *mangoapp_ctrl_v1 = (const struct mangoapp_ctrl_msgid1_v1*) raw_msg;
+@@ -122,11 +139,13 @@ static void ctrl_thread(){
+                 break;
+             case 1:
+                 parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), false);
++                request_redraw();
+                 break;
+             case 2:
+                 break;
+             case 3:
+                 parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), false);
++                request_redraw();
+                 break;
+         }
+         {
+@@ -151,8 +170,6 @@ static void ctrl_thread(){
+     }
+ }
+ 
+-bool new_frame = false;
+-
+ static void gamescope_frametime(uint64_t app_frametime_ns, uint64_t latency_ns){
+     if (app_frametime_ns != uint64_t(-1))
+     {
+@@ -182,6 +199,10 @@ static void msg_read_thread(){
+     const struct mangoapp_msg_v1 *mangoapp_v1 = (const struct mangoapp_msg_v1*) raw_msg;
+ 
+     uint32_t previous_game_pid = 0;
++    using clk = std::chrono::steady_clock;
++    uint64_t last_update = ~0ull;
++    clk::time_point last_wake, last_focus_check;
++    bool last_focused = false;
+ 
+     while (1){
+         // make sure that the message recieved is compatible
+@@ -214,25 +235,46 @@ static void msg_read_thread(){
+                         else
+                         HUDElements.g_fsrSharpness = real_params->fsr_steam_sharpness - mangoapp_v1->fsrSharpness;
+                     }
++                    bool redraw = false;
++                    auto now = clk::now();
+                     if (!real_params->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam]){
+-                        steam_focused = get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
++                        // Steam's UI taking focus is still seen within 50 ms; the property read is a round trip to X.
++                        if (now - last_focus_check >= std::chrono::milliseconds(50)) {
++                            last_focus_check = now;
++                            steam_focused = get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
++                        }
+                     } else {
+                         steam_focused = false;
+                     }
++                    if (steam_focused != last_focused) {
++                        last_focused = steam_focused;
++                        redraw = true;
++                    }
+ 
+                     if (msg_size > offsetof(mangoapp_msg_v1, latency_ns))
+                         gamescope_frametime(mangoapp_v1->app_frametime_ns, mangoapp_v1->latency_ns);
+ 
+                     if (should_new_frame)
+                     {
+-                        {
+-                            std::unique_lock<std::mutex> lk(mangoapp_m);
+-                            new_frame = true;
++                        // The HUD text only changes when the sampling period updates it. The hardware values
++                        // arrive from another thread shortly after, so draw once more then.
++                        if (sw_stats.last_fps_update != last_update) {
++                            last_update = sw_stats.last_fps_update;
++                            redraw = true;
++                            std::lock_guard<std::mutex> lk(mangoapp_m);
++                            settle_at = now + std::chrono::milliseconds(150);
++                            settle_pending = true;
+                         }
+-                        mangoapp_cv.notify_one();
++                        // Graphs move with every frame: draw them at 12 Hz at most.
++                        if (hud_draws_graphs(real_params.get()) && now - last_wake >= std::chrono::milliseconds(80))
++                            redraw = true;
+                         screenWidth = mangoapp_v1->outputWidth;
+                         screenHeight = mangoapp_v1->outputHeight;
+                     }
++                    if (redraw) {
++                        last_wake = now;
++                        request_redraw();
++                    }
+                 }
+             } else {
+                 printf("Unsupported mangoapp struct version: %i\n", hdr->version);
+@@ -343,6 +385,9 @@ int main(int, char**)
+     Window x11_window = glfwGetX11Window(window);
+     Atom overlay_atom = XInternAtom (x11_display, GamescopeOverlayProperty, False);
+ 
++    glfwSetWindowSizeCallback(window, [](GLFWwindow*, int, int){ request_redraw(); });
++    glfwSetWindowRefreshCallback(window, [](GLFWwindow*){ request_redraw(); });
++
+     // Setup Platform/Renderer backends
+     int control_client = -1;
+     parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), false);
+@@ -407,12 +452,21 @@ int main(int, char**)
+             // One render per frame of the app: otherwise mangoapp draws at the display rate.
+             {
+                 std::unique_lock<std::mutex> lk(mangoapp_m);
+-                mangoapp_cv.wait_for(lk, std::chrono::milliseconds(100), [&] {
++                auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
++                if (settle_pending && settle_at < until)
++                    until = settle_at;
++                mangoapp_cv.wait_until(lk, until, [&] {
+                     return new_frame || get_params()->no_display;
+                 });
+-                if (get_params()->no_display || !new_frame)
++                if (get_params()->no_display)
++                    continue;
++                if (!new_frame && settle_pending && std::chrono::steady_clock::now() >= settle_at)
++                    new_frame = true;
++                if (!new_frame)
+                     continue;
+                 new_frame = false;
++                if (std::chrono::steady_clock::now() >= settle_at)
++                    settle_pending = false;
+             }
+ 
+             // While Steam's UI has focus the HUD draws nothing: one cleared frame is enough.
