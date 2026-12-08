@@ -1,0 +1,87 @@
+Subject: [PATCH] DiskCache: keep forked children from deadlocking
+
+The disk cache writer thread takes IndexLock and MemoryLRULock outside
+CodeInvalidationMutex, so a guest fork could copy them locked and the
+child hung at its first cache lookup (Steam's pressure-vessel under the
+FEX-Emu tool, once Valve turned the disk cache on). Both are now held
+across fork. The child has no writer thread and shares the cache files
+with the parent, so it stops writing and prunes its memory cache inline.
+
+License: MIT, as FEX.
+---
+  FEXCore/Source/Interface/Core/Core.cpp      |  2 ++
+  FEXCore/Source/Interface/Core/DiskCache.cpp | 22 +++++++++++++++++++++-
+  FEXCore/Source/Interface/Core/DiskCache.h   |  3 +++
+  3 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -462,6 +462,7 @@ void ContextImpl::DestroyThread(FEXCore::Core::InternalThreadState* Thread) {
+ #ifndef _WIN32
+ void ContextImpl::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThread, bool Child) {
+   Allocator::UnlockAfterFork(LiveThread, Child);
++  DiskCache.UnlockAfterFork(Child);
+ 
+   Profiler::PostForkAction(Child);
+   if (Child) {
+@@ -483,6 +484,7 @@ void ContextImpl::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThread
+ 
+ void ContextImpl::LockBeforeFork(FEXCore::Core::InternalThreadState* Thread) {
+   CodeInvalidationMutex.lock();
++  DiskCache.LockBeforeFork();
+   Allocator::LockBeforeFork(Thread);
+   if (Config.StrictInProcessSplitLocks) {
+     FEXCore::Utils::SpinWaitLock::lock(&StrictSplitLockMutex);
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.cpp b/FEXCore/Source/Interface/Core/DiskCache.cpp
+--- a/FEXCore/Source/Interface/Core/DiskCache.cpp
++++ b/FEXCore/Source/Interface/Core/DiskCache.cpp
+@@ -484,6 +484,22 @@ namespace DiskCache {
+     }
+   }
+ 
++  // The writer thread can hold these while a guest thread forks.
++  void DiskCache::LockBeforeFork() {
++    IndexLock.lock();
++    MemoryLRULock.lock();
++  }
++
++  void DiskCache::UnlockAfterFork(bool Child) {
++    if (Child && Writer) {
++      // The child has no writer thread and shares the cache files' locks and offsets with the parent, so it only reads.
++      (void)Writer.release();
++      WritingDiskCache = false;
++    }
++    MemoryLRULock.unlock();
++    IndexLock.unlock();
++  }
++
+   uint64_t DiskCache::MakeLookupKey(Core::InternalThreadState* Thread, const uint64_t CodeKey, bool Writable, bool MonoBackpatcher) {
+     struct __attribute__((packed)) {
+       uint64_t CodeKey;
+@@ -832,7 +848,11 @@ namespace DiskCache {
+     }
+ 
+     if (StoreInMemory && MemoryLRUCurrentSize > MemoryLRUMaxSize + MemoryLRUEvictThreshold) {
+-      Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
++      if (Writer) {
++        Writer->QueueWork(fextl::make_unique<PruneMemoryLRUWorkItem>(this));
++      } else {
++        PruneMemoryLRUWorkItem(this).Run();
++      }
+     }
+ 
+     HitData.HostCode = {HitData.Blob.data() + BlobOffset, Header.HostSize};
+diff --git a/FEXCore/Source/Interface/Core/DiskCache.h b/FEXCore/Source/Interface/Core/DiskCache.h
+--- a/FEXCore/Source/Interface/Core/DiskCache.h
++++ b/FEXCore/Source/Interface/Core/DiskCache.h
+@@ -199,6 +199,9 @@ namespace DiskCache {
+                std::span<const uint8_t> GuestCode, const CPU::CPUBackend::CompiledCode& CompiledCode,
+                std::span<const FEXCore::CPU::Relocation> Relocations, const Frontend::Decoder::DecodedBlockInformation* DecodedBlockInfo);
+ 
++    void LockBeforeFork();
++    void UnlockAfterFork(bool Child);
++
+     bool IsWritingDiskCache() const {
+       return WritingDiskCache;
+     }

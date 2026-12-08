@@ -192,8 +192,9 @@ A warm cache cuts FEX's translation time to Balatro's first frame from 3.4-4.6 s
 frame does not change, because most of it passes before the game's process starts (Steam, the container, Wine), and the
 menu frame rate (35-36 fps) does not change either.
 
-Linux games run under Steam's FEX tool, an older FEX without this disk cache. Its experimental code cache
-(`FEX_ENABLECODECACHINGWIP=1`) made no measurable difference to the start; DuoDeck leaves it off. FEX's x86 memory
+Steam's FEX tool, which runs Linux games, has turned the same disk cache on since Valve's update of 2026-12-05, with
+the same folders. FEX's experimental code cache (`FEX_ENABLECODECACHINGWIP=1`) is a different feature; it made no
+measurable difference to the start and DuoDeck leaves it off. FEX's x86 memory
 ordering (`FEX_TSOENABLED=0` turns it off) keeps multithreaded x86 code correct; without it a game can crash or
 misbehave, so DuoDeck leaves it on and it stays a per-game choice. It saved Balatro 4-6 % CPU in the menu with no gain in
 frame rate.
@@ -201,11 +202,16 @@ frame rate.
 ## DuoDeck's FEX build
 
 x86 Linux games run on DuoDeck's build of the FEX version in Steam's FEX tool (`packages/duodeck-fex-emu`). Three
-changes: an indirect x86 jump or call branches straight to the code of the target it saw first instead of looking it
-up each time; translated blocks no longer store their header on entry (signal handling finds it from the code
+speed changes: an indirect x86 jump or call branches straight to the code of the target it saw first instead of looking
+it up each time; translated blocks no longer store their header on entry (signal handling finds it from the code
 address); and a 32-bit call to a `get_pc_thunk` (how 32-bit libraries read their own address) becomes a plain move.
 Portal on the RG DS (Balanced), where the portals are open: 12.0 -> 13.0 fps from the first, +3-4 % more from the
 second; on Performance the third takes the view through a portal from 13.5 to 14.3 fps.
+
+Since the tool turned the disk cache on, two fixes keep Linux games starting. Blocks loaded from the cache are indexed
+like new ones; before 2612-4 a game with a warm cache crashed at start. A process that forks no longer hangs when FEX's
+cache writer holds a lock at that moment: Steam's runtime container forks at every start, and Half-Life, Blue Shift,
+Portal and VVVVVV hung before their first window. Upstream FEX 2612 has the same code.
 
 `duodeck-steam` swaps in the binary at each session start while the tool holds Valve's build of the same FEX commit or
 an older DuoDeck build of it; a Steam update of the tool brings Valve's binary back until the package follows.
