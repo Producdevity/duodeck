@@ -34,7 +34,7 @@ pkgname=(
 )
 pkgver=26.3.1
 _pkgver=${pkgver/[a-z]/-&}
-pkgrel=3.7
+pkgrel=3.8
 epoch=1
 pkgdesc="Open-source OpenGL drivers"
 url="https://www.mesa3d.org/"
@@ -296,7 +296,7 @@ prepare() {
 build() {
   # shellcheck disable=SC2054
   local meson_options=(
-    --optimization 2
+    --optimization 3
     -D amdgpu-virtio=true
     -D android-libbacktrace=disabled
     -D b_ndebug=true
@@ -323,6 +323,13 @@ build() {
 
   # Inject subproject packages
   export MESON_PACKAGE_CACHE_DIR="$srcdir"
+
+  # Less CPU per draw in Panfrost on the Cortex-A55, see README.md
+  local f
+  for f in -fno-plt -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer; do
+    CFLAGS=${CFLAGS//$f/} CXXFLAGS=${CXXFLAGS//$f/}
+  done
+  CFLAGS=${CFLAGS/-O2/-O3} CXXFLAGS=${CXXFLAGS/-O2/-O3}
 
   arch-meson mesa-$_pkgver build "${meson_options[@]}"
   meson compile -C build
