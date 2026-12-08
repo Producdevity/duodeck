@@ -189,11 +189,12 @@ def _profile():
     module = module_from_spec(spec_from_loader("duodeck_components", loader))
     loader.exec_module(module)
     real = os.path.dirname(os.path.abspath(argv[0]))
+    before = dict(os.environ, DUODECK_PROFILE_APPLIED="")
     done = module.proton_profile_hook(real, argv[1:])
-    if not done:
-        return
-    target, new = done
-    if target and os.path.abspath(target) != os.path.abspath(argv[0]):
+    target, new = done or (None, argv[1:])
+    target = target or argv[0]
+    # Proton copied the environment before it imported this file: a changed one needs a fresh start
+    if os.path.abspath(target) != os.path.abspath(argv[0]) or dict(os.environ, DUODECK_PROFILE_APPLIED="") != before:
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(target, [target] + list(new))

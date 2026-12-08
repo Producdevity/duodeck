@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -502,6 +503,24 @@ rec = json.load(open(os.path.join(home, "c/launches/500.json")))
 check(rec["route"] == "proton" and rec["hook"] == "user_settings" and any("gl_thunks" in w for w in rec["warnings"]),
       "proton hook: launch record names the hook and the ignored key")
 for k in ("SteamAppId", "STEAM_COMPAT_DATA_PATH", "FEX_TSOENABLED", "DUODECK_TEST_VAR", "DUODECK_PROFILE_APPLIED"):
+    os.environ.pop(k, None)
+
+mesa_dir = os.path.join(home, "c/store/mesa/mesa-1.0")
+os.makedirs(mesa_dir)
+write(os.path.join(mesa_dir, "component.json"), {"kind": "mesa", "version": "mesa-1.0", "source": "mesa", "name": "m"})
+dcmod.set_game_component("501", "mesa", "mesa-1.0")
+os.environ.update(SteamAppId="501", STEAM_COMPAT_DATA_PATH=os.path.join(tmp, "compat501"), LD_LIBRARY_PATH="/old")
+dcmod.CATALOG = os.path.join(OVERLAY, "usr/share/duodeck/components/catalog.json")
+done = dcmod.proton_profile_hook("/nonexistent", ["waitforexitandrun", "g.exe"])
+check(done is None and os.environ.get("LD_LIBRARY_PATH") == mesa_dir + "/lib:/old" and
+      os.environ.get("LIBGL_DRIVERS_PATH") == mesa_dir + "/lib/dri",
+      "proton hook: a driver choice alone sets its environment and keeps the Proton folder")
+rec = json.load(open(os.path.join(home, "c/launches/501.json")))
+check(rec.get("applied") == {"mesa": "mesa-1.0"}, "proton hook: launch record names the driver")
+os.unlink(os.path.join(user, "501.json"))
+shutil.rmtree(os.path.join(home, "c/store/mesa"))
+for k in ("SteamAppId", "STEAM_COMPAT_DATA_PATH", "LD_LIBRARY_PATH", "DUODECK_PROFILE_APPLIED", "LIBGL_DRIVERS_PATH",
+          "GBM_BACKENDS_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "__EGL_VENDOR_LIBRARY_FILENAMES"):
     os.environ.pop(k, None)
 
 os.environ.update(DUODECK_DEVICE="fake-device", DUODECK_SOC="fake-soc")

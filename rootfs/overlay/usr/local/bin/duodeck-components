@@ -1308,8 +1308,9 @@ def proton_profile_hook(real, argv):
         try:
             info = {"proton": real, "preset": {}}
             lp = launch_plan(info, appid, use_global=False)  # the global choice applies only through DuoDeck's tools
-            if lp["overlays"]:
-                target = os.path.join(build_farm(lp["proton"], lp["overlays"]), "proton")
+            if lp["applied"]:
+                if lp["overlays"]:
+                    target = os.path.join(build_farm(lp["proton"], lp["overlays"]), "proton")
                 for k, v in lp["env"].items():
                     os.environ.setdefault(k, v)
                 os.environ.update(lp["force_env"])
