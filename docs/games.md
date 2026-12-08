@@ -62,8 +62,8 @@ has 1.40, so it stops at feature level 9_3 and `CreateVertexShader` fails ([panv
 `dxgi`, and `PROTON_USE_WINED3D9=1`, which the tool defaults to through `user_settings.py`, keeps `d3d8` and `d3d9` on
 Wine's own, so Wine's `d3d10.dll` calls Sarek's `d3d10core`.
 
-- `PROTON_USE_WINED3D9=0 %command%` puts Direct3D 8 and 9 on Sarek too; `PROTON_USE_WINED3D=1 %command%` puts everything
-  on WineD3D.
+- `PROTON_USE_WINED3D=1 %command%` puts everything on WineD3D. `PROTON_USE_WINED3D9=0` does not put Direct3D 8 and 9 on
+  Sarek: the DXVK folder holds Valve's `d3d8` and `d3d9`, which find no GPU here. `duodeck-sarek %command%` does (below).
 - Any other Proton build (Valve's, GE-Proton) gets `PROTON_USE_WINED3D=1` from the same file, because its DXVK finds no
   usable GPU here: Direct3D 10 and 11 games need DuoDeck's Proton.
 - DREDGE crashed in Sarek's `dxgi.dll` while creating its device with `DXVK_LOG_LEVEL=info`, `DXVK_LOG_PATH` and the HUD
@@ -85,9 +85,13 @@ x64 39.8 fps, D3D9 32-bit 53.0 fps on WineD3D. DREDGE (Unity, Direct3D 11, 64-bi
 title menu within 5 minutes of the start, including the prefix update, at feature level 11.1, saves unchanged. BALLxPIT
 (Unity, Direct3D 11) does the same: 12.8 fps in the menu, the fragment unit 86 % busy.
 
-`duodeck-sarek %command%` still puts the whole prefix on Sarek, Direct3D 9 included. Sarek's `d3d9` was 15-23 % slower than
-WineD3D in the test programs (x64 43.6 against 37.1 fps, 32-bit 54.0 against 41.6), so use it only for a Direct3D 9 game
-that WineD3D runs badly.
+`duodeck-sarek %command%` (or `profile set APPID components.dxvk sarek-1.14.1`) puts the whole prefix on Sarek, Direct3D 8
+and 9 included; Direct3D 8 also needs `PROTON_DXVK_D3D8=1`. Sarek's `d3d9` was 15-23 % slower than WineD3D in the test
+programs (x64 43.6 against 37.1 fps, 32-bit 54.0 against 41.6), so WineD3D stays the default, but a 32-bit game can be
+far slower on WineD3D: Hotline Miami's original engine (`HotlineMiami_Original.exe`, Direct3D 8, 32-bit, at its first
+prompt) runs at 0.81 fps on WineD3D and 59.1 fps (60 Hz cap) on Sarek. There Wine's 32-bit OpenGL layer
+(`wow64_map_buffer`) copies each mapped 512 KB vertex buffer in and out, 6934 times per frame, and `memcpy` is 26 % of
+all samples. Run a 32-bit Direct3D 8 or 9 game that is slow this way on Sarek.
 
 Limits: the test programs use no geometry shaders, stream output or tessellation, which PanVK lacks on this GPU
 ([compatibility-parity.md](compatibility-parity.md)). A game that needs them fails or draws wrongly under Sarek too.

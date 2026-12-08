@@ -6,7 +6,7 @@ Valve's Proton 11.0-3 for ARM64 (`proton-11.0-3`, commit in `build.sh`) with fou
 | Patch | Why |
 | --- | --- |
 | `proton/0001` leaves unchanged copies in the prefix alone | Stock Proton copies about 115 MB of DLLs into the prefix at every start, which the SD card takes 15-25 s to write back. A copy whose size and modification time match is kept. |
-| `proton/0002` adds `PROTON_USE_WINED3D9=1` | Keeps `d3d8` and `d3d9` on Wine's own while DXVK runs the rest. WineD3D cannot do Direct3D 10 and 11 on this GPU and Sarek's `d3d9` is 15-23 % slower than WineD3D's ([games.md](../../docs/games.md#direct3d-10-and-11-games-dxvk-sarek)). |
+| `proton/0002` adds `PROTON_USE_WINED3D9=1` | Keeps `d3d8` and `d3d9` on Wine's own while DXVK runs the rest. WineD3D cannot do Direct3D 10 and 11 on this GPU and Sarek's `d3d9` is 15-23 % slower than WineD3D's in the test programs, though some 32-bit games are far faster on Sarek via `duodeck-sarek` ([games.md](../../docs/games.md#direct3d-10-and-11-games-dxvk-sarek)). The folder's `d3d8` and `d3d9` are Valve's, so `PROTON_USE_WINED3D9=0` alone finds no GPU. |
 | `wine/0001` waits up to 60 s for `explorer.exe` | Explorer took up to 37 s on a busy card; after the 10 s wait a process has no display driver. |
 | `wine/0002` gives a terminated process 4 s before `SIGKILL` | With 0.5 s a game that quit normally made Proton exit with 247. |
 

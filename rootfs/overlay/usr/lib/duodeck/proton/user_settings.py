@@ -5,8 +5,9 @@
 # Environment: PROTON_SKIP_DONE_INSTALLSCRIPTS=0 turns off the install-script skip.
 #
 # 1. Defaults, which any launch option or profile overrides: a Proton that knows PROTON_USE_WINED3D9 (DuoDeck's) keeps
-# Direct3D 8 and 9 on WineD3D (faster than Sarek's) while its DXVK folder, which holds DXVK-Sarek's d3d11, d3d10core and
-# dxgi, runs the rest; every other build gets WineD3D for all, as DXVK finds no usable GPU here (docs/games.md).
+# Direct3D 8 and 9 on WineD3D (faster than Sarek's in the test programs) while its DXVK folder, which holds DXVK-Sarek's
+# d3d11, d3d10core and dxgi, runs the rest; every other build gets WineD3D for all, as DXVK finds no usable GPU here
+# (docs/games.md).
 # 2. The game's profile, applied through duodeck-components' proton_profile_hook.
 # 3. Skips Steam's `proton run iscriptevaluator.exe` (15-30 s per launch) when every step is a "run process" step whose
 # "has run" value is already in the prefix's system.reg. duodeck-steam also runs this file as a script with Proton's
