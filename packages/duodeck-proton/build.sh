@@ -7,7 +7,7 @@
 #   build.sh tarball  out/duodeck-proton/duodeck-proton-<tag>.tar.xz only
 #   build.sh package  out/packages/ from an existing tarball
 #   build.sh check    apply the patches only
-#   build.sh parts    build only wineserver and win32u.so: out/duodeck-proton/parts/
+#   build.sh parts    build only wineserver, win32u.so and opengl32.so: out/duodeck-proton/parts/
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -68,7 +68,7 @@ if [ "$mode" = parts ]; then
   sdk=registry.gitlab.steamos.cloud/proton/steamrt4/sdk/arm64-llvm:4.0.20260714.251823-0
   mkdir -p "$out/parts" "$root/cache/duodeck-proton/wine-obj"
   docker run --rm --platform linux/arm64 -v "$src/wine:/src:ro" -v "$root/cache/duodeck-proton/wine-obj:/obj" \
-    -v "$out/parts:/out" "$sdk" bash -euo pipefail -c '
+    -v "$out/parts:/out" -e JOBS "$sdk" bash -euo pipefail -c '
     rm -rf /tmp/wine && cp -a /src /tmp/wine && cd /tmp/wine
     tools/make_requests
     XDG_CACHE_HOME=/obj dlls/winevulkan/make_vulkan -x vk.xml -X video.xml
@@ -78,8 +78,8 @@ if [ "$mode" = parts ]; then
     [ -f Makefile ] || CFLAGS="-O2 -fwrapv -fno-strict-aliasing -ggdb -ffunction-sections -fdata-sections -fno-omit-frame-pointer -march=armv8.2-a -mtune=cortex-x3" \
       /tmp/wine/configure -C --disable-tests --with-mingw --enable-archs=arm64ec,aarch64,i386,x86_64 \
         --host=aarch64-linux-gnu >/obj/configure.log
-    make -j"$(nproc)" server/wineserver dlls/win32u/win32u.so >/obj/make.log
-    cp server/wineserver dlls/win32u/win32u.so /out/'
+    make -j"${JOBS:-$(nproc)}" server/wineserver dlls/win32u/win32u.so dlls/opengl32/opengl32.so >/obj/make.log
+    cp server/wineserver dlls/win32u/win32u.so dlls/opengl32/opengl32.so /out/'
   ls -l "$out/parts"
   exit 0
 fi

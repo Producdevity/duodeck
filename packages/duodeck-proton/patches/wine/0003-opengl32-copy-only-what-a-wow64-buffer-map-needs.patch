@@ -1,0 +1,68 @@
+Subject: [PATCH] opengl32: Copy only what a wow64 buffer mapping needs.
+
+When the driver maps a buffer above 4 GB, a 32-bit process gets a bounce
+buffer. It was filled from the mapping unless an INVALIDATE bit was set
+and copied back whole at unmap whenever MAP_WRITE_BIT was set. WineD3D
+maps 512 KB with WRITE | FLUSH_EXPLICIT | UNSYNCHRONIZED and flushes
+96 bytes, so each draw copied 1 MB.
+
+Fill the bounce buffer only if the mapping can be read, or if a
+non-explicit write mapping without INVALIDATE bits has to keep the
+bytes the application does not write. With MAP_FLUSH_EXPLICIT_BIT copy
+back only the ranges passed to glFlushMappedBufferRange, when they are
+flushed; GL leaves the rest of such a mapping undefined.
+---
+ dlls/opengl32/unix_wgl.c | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/opengl32/unix_wgl.c b/dlls/opengl32/unix_wgl.c
+index 5f6449b..35a7c81 100644
+--- a/dlls/opengl32/unix_wgl.c
++++ b/dlls/opengl32/unix_wgl.c
+@@ -179,7 +179,9 @@ struct buffer
+     size_t size;
+     void *host_ptr;
+     void *map_ptr;
++    size_t map_length;
+     size_t copy_length;
++    BOOL copy_on_flush;
+     void *vm_ptr;
+     SIZE_T vm_size;
+     BOOL pinned;
+@@ -2906,6 +2908,13 @@ static void flush_buffer( TEB *teb, struct buffer *buffer, size_t offset, size_t
+     };
+     VkResult vr;
+
++    if (buffer->copy_on_flush && offset <= buffer->map_length && length <= buffer->map_length - offset)
++    {
++        TRACE( "Copying %#zx at %#zx from wow64 buffer %p to buffer %p\n", length, offset,
++               buffer->map_ptr, buffer->host_ptr );
++        memcpy( (char *)buffer->host_ptr + offset, (char *)buffer->map_ptr + offset, length );
++    }
++
+     if (!buffer->vk_memory) return;
+
+     vr = buffer->vk_device->p_vkFlushMappedMemoryRanges( buffer->vk_device->vk_device, 1, &memory_range );
+@@ -3122,8 +3131,12 @@ static void *wow64_map_buffer( TEB *teb, struct buffer *buffer, GLenum target, G
+
+     if (!buffer_vm_alloc( teb, buffer, length + (offset & 0xf) )) goto unmap;
+     buffer->map_ptr = (char *)buffer->vm_ptr + (offset & 0xf);
+-    buffer->copy_length = (access & GL_MAP_WRITE_BIT) ? length : 0;
+-    if (!(access & (GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT)))
++    buffer->map_length = length;
++    /* GL leaves unflushed ranges of an explicit-flush mapping, and reads without GL_MAP_READ_BIT, undefined */
++    buffer->copy_on_flush = (access & GL_MAP_WRITE_BIT) && (access & GL_MAP_FLUSH_EXPLICIT_BIT);
++    buffer->copy_length = (access & GL_MAP_WRITE_BIT) && !buffer->copy_on_flush ? length : 0;
++    if ((access & GL_MAP_READ_BIT) ||
++        (buffer->copy_length && !(access & (GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT))))
+     {
+         static int once;
+         if (!once++)
+@@ -3373,6 +3386,7 @@ static BOOL wow64_unmap_buffer( TEB *teb, struct buffer *buffer )
+         buffer->copy_length = 0;
+     }
+
++    buffer->copy_on_flush = FALSE;
+     buffer->host_ptr = buffer->map_ptr = NULL;
+     return TRUE;
+ }
