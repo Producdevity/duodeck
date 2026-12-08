@@ -1,0 +1,120 @@
+Subject: [PATCH] Frontend: inline i386 get_pc_thunk calls
+
+i386 PIC code calls "mov r32, [esp]; ret" to read its own address, which
+costs two block exits. A call to such a thunk in non-writable code now just
+sets r32 to the return address, and the thunk page joins the block for
+invalidation. Off with code caching and debug registers.
+
+License: MIT, as FEX.
+---
+ FEXCore/Source/Interface/Core/Frontend.cpp          | 42 ++++++++++++++++++++++++++++++++++++++++
+ FEXCore/Source/Interface/Core/Frontend.h            |  1 +
+ FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp  |  6 ++++++
+ FEXCore/Source/Interface/Core/X86Tables/X86Tables.h |  2 ++
+ 4 files changed, 51 insertions(+)
+
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -1298,6 +1298,10 @@
+     return false;
+   }
+ 
++  if (DecodeInst->Flags & DecodeFlags::FLAG_PC_THUNK_CALL) {
++    return true;
++  }
++
+   if (!(DecodeInst->TableInfo->Flags & (FEXCore::X86Tables::InstFlags::FLAGS_BLOCK_END | FEXCore::X86Tables::InstFlags::FLAGS_SETS_RIP))) {
+     return true;
+   }
+@@ -1323,6 +1327,43 @@
+   }
+ 
+   return false;
++}
++
++// i386 PIC code calls a get_pc_thunk ("mov r32, [esp]; ret") to read its own address. Such a call only sets r32 to the
++// return address, so the block can continue past it. The thunk page joins the block's code pages for invalidation.
++void Decoder::DetectPCThunkCall() {
++  if (DecodeInst->OP != 0xE8 || GetGPROpSize() != IR::OpSize::i32Bit || (DecodeInst->Flags & DecodeFlags::FLAG_OPERAND_SIZE) ||
++      Thread->CurrentFrame->State.Dr7 || CTX->Config.EnableCodeCaching() || CTX->GetCodeCache().IsGeneratingCache ||
++      EnableCodeCacheValidation) {
++    return;
++  }
++
++  const uint64_t Target = (DecodeInst->PC + DecodeInst->InstSize + DecodeInst->Src[0].Literal()) & 0xFFFFFFFFU;
++
++  const auto SavedBase = ExecutableRangeBase;
++  const auto SavedEnd = ExecutableRangeEnd;
++  const auto SavedWritable = ExecutableRangeWritable;
++  const bool Readable = CheckRangeExecutable(Target, 4) == 4 && !ExecutableRangeWritable;
++  ExecutableRangeBase = SavedBase;
++  ExecutableRangeEnd = SavedEnd;
++  ExecutableRangeWritable = SavedWritable;
++  if (!Readable) {
++    return;
++  }
++
++  uint8_t Code[4];
++  memcpy(Code, reinterpret_cast<const void*>(Target), sizeof(Code));
++  const uint8_t Reg = (Code[1] >> 3) & 7;
++  if (Code[0] != 0x8B || (Code[1] & 0xC7) != 0x04 || Code[2] != 0x24 || Code[3] != 0xC3 || Reg == 4) {
++    return;
++  }
++
++  DecodeInst->Flags |= DecodeFlags::FLAG_PC_THUNK_CALL;
++  DecodeInst->Dest.Type = DecodedOperand::OpType::GPR;
++  DecodeInst->Dest.Data.GPR.GPR = FEXCore::X86State::REG_RAX + Reg;
++  DecodeInst->Dest.Data.GPR.HighBits = false;
++  BlockInfo.CodePages.insert(Target & FEXCore::Utils::FEX_PAGE_MASK);
++  BlockInfo.CodePages.insert((Target + 3) & FEXCore::Utils::FEX_PAGE_MASK);
+ }
+ 
+ void Decoder::AddBranchTarget(uint64_t Target) {
+@@ -1716,6 +1757,7 @@
+         break;
+       }
+ 
++      DetectPCThunkCall();
+       if (!InstCanContinue()) {
+         if (DecodeInst->TableInfo->Flags & FEXCore::X86Tables::InstFlags::FLAGS_SETS_RIP) {
+           // If we have multiblock enabled
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -113,6 +113,7 @@
+   void BranchTargetInMultiblockRange();
+   bool IsBranchMonoTailcall(uint64_t NumInstructions) const;
+   bool InstCanContinue() const;
++  void DetectPCThunkCall();
+ 
+   void AddBranchTarget(uint64_t Target);
+ 
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -477,6 +477,12 @@
+ 
+ void OpDispatchBuilder::CALLOp(OpcodeArgs) {
+   const auto GPRSize = GetGPROpSize();
++
++  if (Op->Flags & X86Tables::DecodeFlags::FLAG_PC_THUNK_CALL) {
++    StoreGPRRegister(Op->Dest.Data.GPR.GPR, GetRelocatedPC(Op), GPRSize);
++    NeedsBlockEnd = true;
++    return;
++  }
+ 
+   BlockSetRIP = true;
+ 
+diff --git a/FEXCore/Source/Interface/Core/X86Tables/X86Tables.h b/FEXCore/Source/Interface/Core/X86Tables/X86Tables.h
+--- a/FEXCore/Source/Interface/Core/X86Tables/X86Tables.h
++++ b/FEXCore/Source/Interface/Core/X86Tables/X86Tables.h
+@@ -48,6 +48,8 @@
+   constexpr uint32_t FLAG_DECODED_SIB = (1 << 16);
+   constexpr uint32_t FLAG_REP_PREFIX = (1 << 17);
+   constexpr uint32_t FLAG_REPNE_PREFIX = (1 << 18);
++  // CALL rel32 to "mov r32, [esp]; ret", with r32 in Dest.
++  constexpr uint32_t FLAG_PC_THUNK_CALL = (1u << 29);
+   // Size flags
+   constexpr uint32_t FLAG_SIZE_DST_OFF = 19;
+   constexpr uint32_t FLAG_SIZE_SRC_OFF = FLAG_SIZE_DST_OFF + 3;

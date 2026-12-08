@@ -196,16 +196,17 @@ frame rate.
 
 ## DuoDeck's FEX build
 
-x86 Linux games run on DuoDeck's build of the FEX version in Steam's FEX tool (`packages/duodeck-fex-emu`). Two
+x86 Linux games run on DuoDeck's build of the FEX version in Steam's FEX tool (`packages/duodeck-fex-emu`). Three
 changes: an indirect x86 jump or call branches straight to the code of the target it saw first instead of looking it
-up each time, and translated blocks no longer store their header on entry (signal handling finds it from the code
-address). Portal on the RG DS (Balanced), where the portals are open: 12.0 -> 13.0 fps from the first, +3-4 % more
-from the second.
+up each time; translated blocks no longer store their header on entry (signal handling finds it from the code
+address); and a 32-bit call to a `get_pc_thunk` (how 32-bit libraries read their own address) becomes a plain move.
+Portal on the RG DS (Balanced), where the portals are open: 12.0 -> 13.0 fps from the first, +3-4 % more from the
+second; on Performance the third takes the view through a portal from 13.5 to 14.3 fps.
 
-`duodeck-steam` swaps in the binary at each session start, only while the tool is Valve's build of the same FEX
-commit; a Steam update of the tool brings Valve's binary back until the package follows. `DUODECK_FEX=valve` in
-`session.conf` keeps Valve's binary. For one game, `FEX_INDIRECTBRANCHCACHE=0 %command%` turns the first change off
-and `FEX_BLOCKENTRYHEADERSTORE=1 %command%` the second.
+`duodeck-steam` swaps in the binary at each session start while the tool holds Valve's build of the same FEX commit or
+an older DuoDeck build of it; a Steam update of the tool brings Valve's binary back until the package follows.
+`DUODECK_FEX=valve` in `session.conf` keeps Valve's binary. For one game, `FEX_INDIRECTBRANCHCACHE=0 %command%` turns
+the first change off and `FEX_BLOCKENTRYHEADERSTORE=1 %command%` the second.
 Proton games are not affected (Proton has its own FEX).
 
 ## Java games (Mindustry)
