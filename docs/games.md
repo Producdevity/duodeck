@@ -89,9 +89,10 @@ title menu within 5 minutes of the start, including the prefix update, at featur
 and 9 included; Direct3D 8 also needs `PROTON_DXVK_D3D8=1`. Sarek's `d3d9` was 15-23 % slower than WineD3D in the test
 programs (x64 43.6 against 37.1 fps, 32-bit 54.0 against 41.6), so WineD3D stays the default, but a 32-bit game can be
 far slower on WineD3D: Hotline Miami's original engine (`HotlineMiami_Original.exe`, Direct3D 8, 32-bit, at its first
-prompt) runs at 0.81 fps on WineD3D and 59.1 fps (60 Hz cap) on Sarek. There Wine's 32-bit OpenGL layer
-(`wow64_map_buffer`) copies each mapped 512 KB vertex buffer in and out, 6934 times per frame, and `memcpy` is 26 % of
-all samples. Run a 32-bit Direct3D 8 or 9 game that is slow this way on Sarek.
+prompt) runs at about 20 fps on WineD3D and 59.1 fps (60 Hz cap) on Sarek. Wine's 32-bit OpenGL layer
+(`wow64_map_buffer`) used to copy each mapped 512 KB vertex buffer in and out, 6934 times per frame, which held WineD3D
+to 0.8 fps until `wine/0003`. What is left is CPU time in the game's and WineD3D's x86 code under FEX. Run a 32-bit
+Direct3D 8 or 9 game that is slow this way on Sarek.
 
 Limits: the test programs use no geometry shaders, stream output or tessellation, which PanVK lacks on this GPU
 ([compatibility-parity.md](compatibility-parity.md)). A game that needs them fails or draws wrongly under Sarek too.

@@ -2,7 +2,7 @@
 pkgname=duodeck-proton
 _tag=11.0-3
 pkgver=11.0.3
-pkgrel=1
+pkgrel=2
 pkgdesc="Valve's Proton $_tag for ARM64 with DuoDeck's patches and DXVK-Sarek, as a Steam compatibility tool"
 arch=(aarch64)
 url="https://github.com/ValveSoftware/Proton/tree/proton-$_tag"

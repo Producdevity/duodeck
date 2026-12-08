@@ -20,8 +20,9 @@ the tool), which also skips Steam's install-script run when it has nothing to do
 come from `tools/build-d3dtests.sh`. `build.sh` applies the patches to Valve's source, builds Proton's `redist`, swaps in
 Sarek's DLLs, packs `out/duodeck-proton/duodeck-proton-11.0-3.tar.xz` and builds the pacman package from it
 (`PKGBUILD`, installed in `/usr/share/steam/compatibilitytools.d/duodeck-proton`, 1.9 GiB, 367 MB compressed).
-`build.sh check` only applies the patches; `build.sh parts` builds just `wineserver`, `win32u.so` and
-`opengl32.so`.
+`build.sh check` only applies the patches. To change only those three Wine files without a full rebuild, `build.sh parts` builds `wineserver`, `win32u.so` and
+`opengl32.so` in Valve's SDK image (stripped as the full build does) and `build.sh repack` swaps them into the existing
+tarball and builds the package.
 
 Valve's Proton is BSD-3-Clause, Wine LGPL-2.1-or-later, DXVK-Sarek zlib; the licence files are in the package
 (`/usr/share/licenses/duodeck-proton`).
