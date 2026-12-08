@@ -18,8 +18,8 @@ rm -rf /work/src /work/build /out/mesa
 mkdir -p /work/src /work/tools /out
 tar -C /work/src -xf "$tar"
 cd "/work/src/mesa-$ver"
-# The Panfrost buffer fixes of packages/mesa and the ASTC mipmap fix of packages/duodeck-mesa-nollvm
-for p in /packages/mesa/0001-*.patch /packages/mesa/0002-*.patch /packages/duodeck-mesa-nollvm/0001-*.patch; do
+# The Panfrost buffer fixes and the ASTC mipmap fix of packages/mesa
+for p in /packages/mesa/0001-*.patch /packages/mesa/0002-*.patch /packages/mesa/0008-*.patch; do
   echo "patch $p"; patch -Np1 <"$p"
 done
 echo "$ver-duodeck-armhf" >VERSION

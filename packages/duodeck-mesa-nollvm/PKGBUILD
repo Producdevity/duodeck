@@ -1,12 +1,12 @@
 # Mesa's OpenGL for Panfrost without LLVM, in /usr/lib/duodeck/mesa-nollvm for PortMaster ports: PortMaster's Mono
 # exports its LLVM, which the system Mesa's libLLVM binds to and crashes. Same source as Arch Linux ARM's mesa plus the
-# system Mesa's two ASTC fixes (automatic ASTC mipmaps, which The Swapper asks for). No software rasteriser, so a port
-# that cannot use Panfrost fails at start instead of drawing on the CPU.
+# system Mesa's OpenGL patches (packages/mesa: 0001-0005 and the ASTC fixes 0008-0009 as 0006-0007) and its compiler
+# flags. No software rasteriser, so a port that cannot use Panfrost fails at start instead of drawing on the CPU.
 # Panfrost's internal shaders are OpenCL C compiled at build time, which needs LLVM: the first build makes only those
 # compilers (mesa_clc, vtn_bindgen2, panfrost_compile) with LLVM, the second uses them and links no LLVM.
 pkgname=duodeck-mesa-nollvm
 pkgver=26.3.1
-pkgrel=4
+pkgrel=5
 pkgdesc='Mesa OpenGL/EGL/GBM for Panfrost built without LLVM, for PortMaster ports'
 arch=(aarch64)
 url='https://www.mesa3d.org/'
@@ -17,9 +17,19 @@ makedepends=(clang libclc llvm meson python-mako python-packaging python-ply pyt
   spirv-llvm-translator spirv-tools wayland-protocols xorgproto glslang cbindgen libxrandr)
 options=(!lto)
 source=("https://archive.mesa3d.org/mesa-$pkgver.tar.xz"
-  0001-mesa-generate-ASTC-mipmaps-for-GL_GENERATE_MIPMAP.patch
-  0002-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch)
+  0001-panfrost-Fix-types-of-panfrost_vdrm-functions.patch
+  0002-panfrost-keep-the-CPU-mapping-of-cached-BOs.patch
+  0003-panfrost-let-glthread-map-buffers-from-the-app-thread.patch
+  0004-panfrost-no-label-or-madvise-ioctls-on-BO-cache-reuse.patch
+  0005-dri3-gamescope-limiter-swap-interval-override.patch
+  0006-mesa-generate-ASTC-mipmaps-for-GL_GENERATE_MIPMAP.patch
+  0007-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch)
 sha256sums=('4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+  'c637763ede739aaedd7527e2cc224243d661156fde7983e6ed52a30a7db8961d'
+  '2316bd8b198109efe2b71786feb98e6bfc2fee0436732e2d4ec241e9fa9afa66'
+  '1c84d650eefb0622e94f0694252610c0d35d9d4369e3b8e24daf4b07fe0207ee'
+  '067150a932e8123bc5f52c6187c03821be861eddb77bb31d482ebb4f45e1a8c8'
+  '0359c7c8dfcd5fbf652d2e3d168a501b4de2a7aa55e3bfb8a18c5971e10abdc4'
   '3772ec40098d9021b419af87b93b6194c1c762af1f5c7dffa53caf2d6258754d'
   '58ade495bd22667f7f5f6d62da0265862213fc9166432551518c613d62d95103')
 
@@ -27,8 +37,7 @@ _prefix=/usr/lib/duodeck/mesa-nollvm
 
 prepare() {
   local p
-  for p in 0001-mesa-generate-ASTC-mipmaps-for-GL_GENERATE_MIPMAP.patch \
-    0002-mesa-map-ASTC-HDR-formats-in-_mesa_compressed_format_to_glenum.patch; do
+  for p in 000[1-7]-*.patch; do
     patch -d "mesa-$pkgver" -Np1 <"$p"
   done
   # Gives libgallium its own file name, so it is never mistaken for the system Mesa's
@@ -36,6 +45,13 @@ prepare() {
 }
 
 build() {
+  # As packages/mesa: less CPU per draw in Panfrost on the Cortex-A55
+  local f
+  for f in -fno-plt -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer; do
+    CFLAGS=${CFLAGS//$f/} CXXFLAGS=${CXXFLAGS//$f/}
+  done
+  CFLAGS=${CFLAGS/-O2/-O3} CXXFLAGS=${CXXFLAGS/-O2/-O3}
+
   meson setup "mesa-$pkgver" build-tools --buildtype=release --wrap-mode=nodownload \
     -D gallium-drivers=panfrost -D vulkan-drivers= -D platforms= -D glx=disabled -D egl=disabled -D gbm=disabled \
     -D opengl=false -D gles1=disabled -D gles2=disabled -D llvm=enabled -D mesa-clc=enabled \
