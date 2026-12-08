@@ -211,29 +211,29 @@ read from the kernel's display state. Touches were written into the event device
   to the second panel while Steam kept the main screen, both on direct scanout at 59 to 60 fps.
 - None of Steam's own windows (home, library, menus, Quick Access, search with the on-screen keyboard) moved to the
   second panel, and a tap or swipe on the second panel changed nothing there.
-- While an overlay (Quick Access or the Steam menu) is open over a game, the main panel is composited (`Smart1`, XR24
-  linear) instead of scanned out (`Cluster1`, AFBC). Balatro dropped from 34.8 to 20.0 fps, and to 28.9 fps with
-  colour management off.
+- Without `0012`, an overlay (Quick Access or the Steam menu) open over a game made gamescope composite the main panel
+  (`Smart1`, XR24 linear) instead of scanning out (`Cluster1`, AFBC). Balatro dropped from 34.8 to 20.0 fps, and to
+  28.9 fps with colour management off. [Linear buffers](#linear-buffers) removes that.
 
 - Without an overlay gamescope uses no GPU time; Balatro is limited by its own fragment shading.
 - A smaller game resolution is the cheap fix, because the display scales for free. With Steam's per-game resolution set
   to 480x360 (`SteamClient.Apps.SetAppResolutionOverride`), Balatro ran at 57.8 fps, its buffer still went straight to
   `Cluster1` and gamescope used no GPU. The picture is softer.
-- With the overlay, gamescope's composite and the game share the one GPU core, and the game waits for it: every frame
-  took 50 ms (three refreshes).
+- When gamescope does composite, it and the game share the one GPU core, and the game waits for it: every frame took
+  50 ms (three refreshes).
 - Colour management off means the root property `GAMESCOPE_COLOR_MANAGEMENT_DISABLE` set to 1 on the first X server.
   gamescope then composites without its shaper and 3D LUTs, which are an identity on this SDR panel (captures with it
   on and off were identical in every pixel). Scanout never applies them here: the display planes have no colour
   properties. `duodeck-steam` sets the property at start.
-- The menu gets no hardware plane of its own because both buffers are compressed. Steam's X server (`:0`) allocates the
-  menu's 640x480 buffer as AFBC, like the game's. On the RK3568 only the `Cluster` planes show AFBC; `Esmart0`,
-  `Esmart1` and the `Smart` planes take linear buffers only. `Cluster0` is leased to `DSI-1`, so the main panel has a
-  single AFBC plane.
+- With compressed buffers the menu got no hardware plane of its own. Steam's X server (`:0`) allocates the menu's
+  640x480 buffer as AFBC, like the game's. On the RK3568 only the `Cluster` planes show AFBC; `Esmart0`, `Esmart1` and
+  the `Smart` planes take linear buffers only. `Cluster0` is leased to `DSI-1`, so the main panel has a single AFBC
+  plane. `0012` makes both buffers linear.
 - Mesa settings do not give Steam uncompressed buffers: `PAN_MESA_DEBUG=noafbc` on Steam's web helper leaves the menu
   buffer AFBC, because `:0` allocates it, and on the `:0` Xwayland it stops Steam from signing in
   (`xcb_dri3_pixmap_from_buffer failed`, X error 11).
 - The VOP2 driver splits the six windows evenly over the video ports in use, so each panel can show at most three
-  planes. Game, menu and a cursor or notification would already fill the main panel.
+  planes. Game, Quick Access and mangoapp's layer fill the main panel; a fourth layer would make gamescope composite.
 
 ### Linear buffers
 

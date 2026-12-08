@@ -486,8 +486,8 @@ Balatro's menu (35.5 fps, Proton 11.0 ARM64) is limited by the GPU core, not by 
   instruction stay the same, and three runs per rate do not overlap.
 - **Heat.** Over 8 minutes at the menu the temperatures rose from 65 to 69.4 °C and the frame rate slid from 35.35 to
   35.06 fps. Both zones start throttling at 70 °C; longer sessions were not measured.
-- **Composition.** At the menu the main screen scans out Balatro's buffer directly (one plane, AFBC); gamescope does no GPU
-  work. The bottom-screen companion uses about 1.6 % of GPU time.
+- **Composition.** At the menu the main screen scans out Balatro's buffer directly (`Smart1`, linear, plus mangoapp's
+  layer on `Esmart0`); gamescope does no GPU work. The bottom-screen companion uses about 1.6 % of GPU time.
 
 ## Steam's screensaver
 
