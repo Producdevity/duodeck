@@ -134,7 +134,7 @@ only. Messages are DevTools JSON followed by a NUL byte. A client reaches a wind
 disconnects.
 
 Options (the script's header lists them all). `STEAM_UI_LIGHT_EFFECTS=1` runs every option in this table;
-`STEAM_UI_LIGHT_EFFECTS=0` keeps only `launchwait` and `holdrelease`, plus the pipe and relay.
+`STEAM_UI_LIGHT_EFFECTS=0` keeps only `launchwait`, `holdrelease` and `protondefault`, plus the pipe and relay.
 
 | Option | What it does |
 | --- | --- |
@@ -151,6 +151,7 @@ Options (the script's header lists them all). `STEAM_UI_LIGHT_EFFECTS=1` runs ev
 | `moviegutter` | The blurred copy Steam plays under the start-up movie, to fill the sides of screens wider than 16:9, is not played on narrower screens |
 | `launchwait` | Not an effect. Holds game launch events until the game's overview is loaded and the UI has left `/login` (at most 120 s). A launch that reaches the UI earlier (a game started while Steam is still loading) otherwise stalls at `ShowInterstitials` until Steam restarts |
 | `holdrelease` | Not an effect. A held direction stops repeating when the controller releases it: `steam-effects` reads InputPlumber's virtual Steam controller and, when neither D-pad nor left stick holds a direction (the stick counts from 60 %, Steam releases it below 62 %), sends F21-F24 key-ups to `SharedJSContext`, which the page handles before Steam's own release message. If the page's repeat generator is not found within 2 minutes it does nothing |
+| `protondefault` | Not an effect. When a game's download starts and Steam has picked one of Valve's Protons for it (priority below 250, the user's own choice), the game is set to DuoDeck's Proton. Valve's fails in Direct3D 10 and 11 games here |
 
 Off by default: `shinefx` (a held D-pad gets faster, every single press slower), `focusfx`, `focusquiet`, `focusstill`
 (visible change of look), `focusfirst`, `focusecho` (the new focus shows 50-60 ms sooner but the hero art and details

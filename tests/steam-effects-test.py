@@ -116,6 +116,29 @@ console.log(JSON.stringify({ css: style.textContent, reports }));
 """
 
 
+PROTON = r"""
+const apps = { 1: ['proton_11-arm64', 85], 2: ['proton_11-arm64', 250], 3: ['native', 75], 4: ['', 0] }, set = [];
+let overview;
+globalThis.window = globalThis;
+Object.defineProperty(globalThis, 'navigator', { value: { userAgent: '' }, configurable: true });
+globalThis.duodeckReport = () => {};
+globalThis.setTimeout = (f) => f();
+globalThis.SteamClient = {
+  Apps: {
+    SpecifyCompatTool: (id, tool) => set.push([id, tool]),
+    RegisterForAppDetails: (id, f) => {
+      f({ strCompatToolName: apps[id][0], nCompatToolPriority: apps[id][1] });
+      return { unregister() {} };
+    },
+  },
+  Downloads: { RegisterForDownloadOverview: (f) => { overview = f; } },
+};
+(0, eval)(process.argv[1]);
+for (const id of [0, 1, 1, 2, 3, 4]) overview({ update_appid: id });
+console.log(JSON.stringify(set));
+"""
+
+
 def run(present, opts, filler=1200):
     page = (se.PAGE_JS.replace("__REPORT__", se.REPORT_JS).replace("__OPTS__", json.dumps(opts))
             .replace("__VERSION__", '"test"'))
@@ -153,6 +176,10 @@ if node:
     # a window without Steam's sheets says nothing
     check(run(every, opts, 0)["reports"], [], "a window without Steam's large sheets reports nothing")
     shutil.rmtree(os.path.dirname(harness))
+    # protondefault: only a game on one of Valve's Protons that the user did not pick changes
+    out = subprocess.run([node, "-e", PROTON, se.PROTONDEFAULT_JS.replace("__REPORT__", se.REPORT_JS)], capture_output=True,
+                         text=True, timeout=60)
+    check(out.stdout.strip(), '[[1,"duodeck-proton"]]', "protondefault " + out.stderr[-300:])
 else:
     print("node not found: page script not run")
 

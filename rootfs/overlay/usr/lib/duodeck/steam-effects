@@ -41,6 +41,7 @@ rebuilt when Steam adds styles; what a window finds in a sheet is kept for the o
             the next frame; with focusfirst, about 60 ms off the first frame after a press
   launchwait  (not a visual effect) in SharedJSContext, a game launched while Steam is still starting waits for the UI
             to load the game's details and leave its login screen instead of stalling at ShowInterstitials
+  protondefault  (not a visual effect) a Windows game installed in this session gets DuoDeck's Proton
   holdrelease  (not a visual effect) a held direction stops when the controller reports the release: reads
             InputPlumber's virtual Steam controller and sends the release to SharedJSContext as a key event
 Each option checks the running client for what it changes (the CSS classes its rules name, the modules and functions
@@ -719,6 +720,44 @@ LAUNCHWAIT_JS = r"""
 """
 
 
+# Steam maps a Windows game to Valve's Proton at a priority below 250, the one of a tool the user picked. Boot maps the
+# installed games to DuoDeck's Proton; this does the same for a game whose download starts in this session.
+PROTONDEFAULT_JS = r"""
+(() => {
+  if (window.__duodeckProtonDefault) return 'again';
+  window.__duodeckProtonDefault = 'waiting';
+  __REPORT__
+  const tool = 'duodeck-proton', seen = new Set();
+  let tries = 0;
+  const map = (appid) => {
+    if (!appid || seen.has(appid)) return;
+    seen.add(appid);
+    const h = window.SteamClient.Apps.RegisterForAppDetails(appid, (d) => {
+      if (d && /^proton/.test(d.strCompatToolName || '') && d.nCompatToolPriority < 250)
+        window.SteamClient.Apps.SpecifyCompatTool(appid, tool);
+    });
+    setTimeout(() => h.unregister(), 10000);
+  };
+  const patch = () => {
+    const c = window.SteamClient;
+    if (!c || !c.Apps || !c.Downloads || typeof c.Apps.SpecifyCompatTool !== 'function' ||
+        typeof c.Apps.RegisterForAppDetails !== 'function' || typeof c.Downloads.RegisterForDownloadOverview !== 'function')
+      return false;
+    c.Downloads.RegisterForDownloadOverview((o) => map(o && o.update_appid));
+    window.__duodeckProtonDefault = 'on';
+    return true;
+  };
+  const loop = () => {
+    if (patch()) report('protondefault', 'on');
+    else if (++tries < 600) setTimeout(loop, 200);
+    else report('protondefault', 'off', 'no SteamClient.Apps.SpecifyCompatTool or RegisterForDownloadOverview');
+  };
+  loop();
+  return 'installed';
+})()
+"""
+
+
 # Steam repeats a held direction with a page timer and stops it on a release message, which queues behind Steam's other
 # messages (one per task) while the page renders; the timer moved one card too far. Key events use Chromium's input
 # queue, which runs first. F21-F24 are keys Steam does not map.
@@ -1179,7 +1218,8 @@ def main():
         print(f"steam-effects: no relay socket: {e!r}", file=sys.stderr)
     try:
         shared_scripts = {"snapscroll": SNAPSCROLL_JS, "navpin": NAVPIN_JS, "focusfirst": FOCUSFIRST_JS,
-                          "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS, "holdrelease": HOLDRELEASE_JS}
+                          "focusecho": FOCUSECHO_JS, "launchwait": LAUNCHWAIT_JS, "holdrelease": HOLDRELEASE_JS,
+                          "protondefault": PROTONDEFAULT_JS}
         shared = ";\n".join(js for k, js in shared_scripts.items() if opts.get(k)).replace("__REPORT__", REPORT_JS)
         version = hashlib.sha1(PAGE_JS.encode()).hexdigest()[:12]
         page = (PAGE_JS.replace("__REPORT__", REPORT_JS).replace("__OPTS__", json.dumps(opts))

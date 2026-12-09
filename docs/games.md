@@ -5,7 +5,8 @@ output unless noted.
 
 ## Windows games
 
-Windows-only games get **Proton 11.0-3 (DuoDeck)** at the next Steam start: Valve's Proton 11.0 ARM64 with four patches
+Windows games get **Proton 11.0-3 (DuoDeck)** when their download starts (`protondefault` in
+[steam-ui-gpu.md](steam-ui-gpu.md)), and at each Steam start for those already installed: Valve's Proton 11.0 ARM64 with four patches
 and Sarek's Direct3D 10/11 DLLs ([packages/duodeck-proton](../packages/duodeck-proton/README.md)). Games with a Linux
 build, and any game with a tool already chosen, are left alone; pick another tool under Compatibility to override. The
 games here were run with it, or with Valve's Proton 11.0 (ARM64) for the numbers that say so. Valve's default, x86-64
