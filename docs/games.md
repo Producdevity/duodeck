@@ -425,19 +425,21 @@ Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps befor
 
 Runs of one recipe differ by about 2 fps. The lower settings gave about 40 and 11 before Mesa's `0012`.
 
-Shipped build across the game, at its own settings: six maps in one launch, each loaded with `map`, the player put at a
-fixed spot and angle (`setpos`/`setang`, with `god` and `notarget`) and measured standing still for 15 s; three launches.
+Shipped build (Mesa 26.3.1-3.10) across the game, at its own settings: six maps in one launch, each loaded with `map`,
+the player put at a fixed spot and angle (`setpos`/`setang`, with `god` and `notarget`) and measured standing still
+for 15 s; three launches.
 
 | Map | View | fps, median (range) | Main thread / fragment unit, ms per frame |
 |---|---|---|---|
-| `testchmb_a_00` | inside the first cell | 27.0 (26.1-27.5) | 31 / 32 |
-| `testchmb_a_01` | through an open portal | 19.3 (18.1-19.4) | 40 / 40 |
-| `testchmb_a_07` | over the chamber | 14.0 (13.6-16.2) | 55 / 46 |
-| `testchmb_a_11` | chamber with turrets | 19.9 (18.2-20.0) | 44 / 39 |
-| `testchmb_a_14` | the large chamber | 13.7 (13.6-14.3) | 60 / 42 |
-| `escape_02` | GLaDOS's chamber | 12.8 (12.4-15.1) | 72 / 38 |
+| `testchmb_a_00` | inside the first cell | 27.3 (27.3-28.6) | 31 / 29 |
+| `testchmb_a_01` | through an open portal | 19.3 (15.8-21.5) | 40 / 36 |
+| `testchmb_a_07` | over the chamber | 15.8 (15.7-16.1) | 55 / 44 |
+| `testchmb_a_11` | chamber with turrets | 19.8 (19.4-20.9) | 44 / 36 |
+| `testchmb_a_14` | the large chamber | 13.5 (13.1-14.5) | 60 / 40 |
+| `escape_02` | GLaDOS's chamber | 13.5 (13.2-15.8) | 69 / 36 |
 
-Only the first cell is held back by the GPU; everywhere else the main thread (translated x86 code) is the limit.
+The main thread (translated x86 code) is the limit on every map. Mesa's `0013` took the fragment unit's time down by
+1.6-3.6 ms per frame; before it, the first cell was held back by the GPU (32 ms) at the same fps.
 
 Memory ordering off is worth 6-58 % per map (median 20 %) over on. Two passes of all 18 story maps with each
 setting showed no crash, hang, new console error or picture difference. Standing still barely exercises the physics

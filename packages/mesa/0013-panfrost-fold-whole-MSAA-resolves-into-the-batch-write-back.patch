@@ -1,0 +1,330 @@
+From c592f5d5681db2b66daf272b8d096be519215c53 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Wed, 9 Dec 2026 03:28:43 +0100
+Subject: [PATCH] panfrost: fold whole MSAA resolves into the batch write-back
+
+A blit that resolves a whole 4x colour buffer to a single-sampled level
+of the same size ran as its own fragment job, which read every sample
+back from memory. When a pending render batch writes that colour
+buffer, the batch now gets a second render target that shares the
+source's tile memory and is written back with the hardware's sample
+average, and the batch is submitted. Source engine games resolve their
+4x target several times per frame, each time to a fresh texture.
+
+Only on v7 (where it was verified), for whole 2D levels with matching
+sRGB decoding, no scissor, swizzle, blending or conditional rendering,
+when neither resource has partial damage and the destination is not
+otherwise used by the batch. Transaction elimination is turned off for
+batches that carry such a resolve.
+
+The hardware rounds ties up where u_blitter's shader resolve does not:
+8-bit formats differ by +1 in about 3 % of the bytes (sRGB, 10-bit and
+16-bit packed formats by at most 1). A GL test over 11 colour formats
+(full, partial, scissored, flipped and offset blits, depth, level 1,
+MRT, rendering after the resolve, pending readers and writers) shows no
+other difference, with 1149 instead of 1285 GPU jobs.
+
+Portal (FEX, GL pass-through, 4x MSAA, Mali-G52), first test chamber:
+4 fewer fragment jobs per frame and 31.4 -> 28.8-29.4 ms of fragment
+time per frame.
+---
+ src/gallium/drivers/panfrost/pan_blitter.c | 83 ++++++++++++++++++++++
+ src/gallium/drivers/panfrost/pan_jm.c      |  8 +++
+ src/gallium/drivers/panfrost/pan_job.c     | 46 ++++++++++++
+ src/gallium/drivers/panfrost/pan_job.h     | 13 ++++
+ src/panfrost/lib/pan_desc.c                | 22 ++++--
+ src/panfrost/lib/pan_desc.h                |  6 ++
+ 6 files changed, 174 insertions(+), 4 deletions(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_blitter.c b/src/gallium/drivers/panfrost/pan_blitter.c
+index d74b8f2..91007e8 100644
+--- a/src/gallium/drivers/panfrost/pan_blitter.c
++++ b/src/gallium/drivers/panfrost/pan_blitter.c
+@@ -205,6 +205,85 @@ panfrost_blitter_blit_legalized(struct pipe_context *pipe,
+    ctx->has_blit_loop = false;
+ }
+ 
++static bool
++pan_full_damage(const struct panfrost_resource *rsrc, unsigned w, unsigned h)
++{
++   return !rsrc->damage.extent.minx && !rsrc->damage.extent.miny &&
++          rsrc->damage.extent.maxx >= w && rsrc->damage.extent.maxy >= h &&
++          !rsrc->damage.tile_map.enable;
++}
++
++/* A resolve of a whole colour buffer that a pending batch renders is done by
++ * that batch's write-back instead of a pass that reads every sample back. */
++static bool
++panfrost_blitter_fold_resolve(struct panfrost_context *ctx,
++                              const struct pipe_blit_info *info)
++{
++   struct panfrost_device *dev = pan_device(ctx->base.screen);
++   struct pipe_resource *src = info->src.resource, *dst = info->dst.resource;
++   const struct pipe_box *box = &info->src.box;
++
++   /* Verified on v7 only. */
++   if (dev->arch != 7)
++      return false;
++
++   if (src->nr_samples <= 1 || dst->nr_samples > 1 || src == dst ||
++       (src->target != PIPE_TEXTURE_2D && src->target != PIPE_TEXTURE_RECT) ||
++       (dst->target != PIPE_TEXTURE_2D && dst->target != PIPE_TEXTURE_RECT))
++      return false;
++
++   if (info->mask != PIPE_MASK_RGBA || info->scissor_enable ||
++       info->alpha_blend || info->swizzle_enable || info->sample0_only ||
++       info->dst_sample || info->num_window_rectangles ||
++       info->window_rectangle_include ||
++       (info->render_condition_enable && ctx->cond_query))
++      return false;
++
++   if (memcmp(box, &info->dst.box, sizeof(*box)) || box->x || box->y ||
++       box->z || box->depth != 1 || box->width <= 0 || box->height <= 0 ||
++       u_minify(dst->width0, info->dst.level) != box->width ||
++       u_minify(dst->height0, info->dst.level) != box->height)
++      return false;
++
++   /* The tile buffer holds the bytes in memory: the write-back averages them
++    * like the blitter only when both views agree on sRGB decoding. */
++   const struct pan_blendable_format *bf = pan_blendable_format_table(7);
++   enum pipe_format sfmt = info->src.format, dfmt = info->dst.format;
++
++   if (util_format_is_pure_integer(sfmt) || util_format_is_depth_or_stencil(sfmt) ||
++       util_format_is_srgb(sfmt) != util_format_is_srgb(dfmt) ||
++       !bf[sfmt].internal || bf[sfmt].internal != bf[dfmt].internal)
++      return false;
++
++   struct hash_entry *ent = _mesa_hash_table_search(ctx->writers, src);
++   struct panfrost_batch *batch = ent ? ent->data : NULL;
++
++   if (!batch || batch->type != PANFROST_BATCH_RENDER ||
++       batch->key.pls_enabled || batch->key.downscale_cbufs ||
++       batch->key.width != box->width || batch->key.height != box->height)
++      return false;
++
++   for (unsigned rt = 0; rt < batch->key.nr_cbufs; rt++) {
++      const struct pipe_surface *surf = &batch->key.cbufs[rt];
++
++      if (surf->texture != src)
++         continue;
++
++      if (surf->level != info->src.level || surf->first_layer ||
++          surf->last_layer || (surf->nr_samples && surf->nr_samples != src->nr_samples) ||
++          util_format_linear(surf->format) != util_format_linear(sfmt) ||
++          !(batch->resolve & (PIPE_CLEAR_COLOR0 << rt)) ||
++          !pan_full_damage(pan_resource(src), box->width, box->height) ||
++          !pan_full_damage(pan_resource(dst), box->width, box->height))
++         return false;
++
++      return panfrost_batch_fold_resolve(batch, rt, pan_resource(dst),
++                                         info->dst.level, dfmt);
++   }
++
++   return false;
++}
++
+ void
+ panfrost_blitter_blit(struct pipe_context *pipe,
+                       const struct pipe_blit_info *info)
+@@ -228,6 +307,10 @@ panfrost_blitter_blit(struct pipe_context *pipe,
+                                   info->src.format, false, false);
+    pan_resource_modifier_legalize(ctx, pan_resource(info->dst.resource),
+                                   info->dst.format, true, false);
++
++   if (panfrost_blitter_fold_resolve(ctx, info))
++      return;
++
+    panfrost_blitter_blit_legalized(pipe, info);
+ }
+ 
+diff --git a/src/gallium/drivers/panfrost/pan_jm.c b/src/gallium/drivers/panfrost/pan_jm.c
+index ce6e1d9..77f1e67 100644
+--- a/src/gallium/drivers/panfrost/pan_jm.c
++++ b/src/gallium/drivers/panfrost/pan_jm.c
+@@ -249,6 +249,14 @@ GENX(jm_emit_fbds)(struct panfrost_batch *batch, struct pan_fb_info *fb,
+ {
+    PAN_TRACE_FUNC(PAN_TRACE_GL_JM);
+ 
++#if PAN_ARCH >= 6
++   if (fb->rt_count > MAX2(batch->key.nr_cbufs, 1)) {
++      batch->framebuffer = pan_pool_alloc_desc_aggregate(
++         &batch->pool.base, PAN_DESC(FRAMEBUFFER), PAN_DESC(ZS_CRC_EXTENSION),
++         PAN_DESC_ARRAY(fb->rt_count, RENDER_TARGET));
++   }
++#endif
++
+ #if PAN_ARCH >= 5
+    const int crc_rt = GENX(pan_select_crc_rt)(fb, fb->tile_size);
+    const bool has_zs_ext = (fb->zs.view.zs || fb->zs.view.s || crc_rt >= 0);
+diff --git a/src/gallium/drivers/panfrost/pan_job.c b/src/gallium/drivers/panfrost/pan_job.c
+index 12bda5c..7671843 100644
+--- a/src/gallium/drivers/panfrost/pan_job.c
++++ b/src/gallium/drivers/panfrost/pan_job.c
+@@ -612,6 +612,27 @@ panfrost_batch_to_fb_info(const struct panfrost_batch *batch,
+          fb->rts[i].preload = true;
+    }
+ 
++   if (batch->resolve_rt.dst) {
++      unsigned i = fb->rt_count++, src = batch->resolve_rt.src;
++      struct panfrost_resource *prsrc = pan_resource(batch->resolve_rt.dst);
++
++      rts[i].format = batch->resolve_rt.format;
++      rts[i].dim = MALI_TEXTURE_DIMENSION_2D;
++      rts[i].last_level = rts[i].first_level = batch->resolve_rt.level;
++      panfrost_set_image_view_planes(&rts[i], &prsrc->base);
++      rts[i].nr_samples = fb->nr_samples;
++      memcpy(rts[i].swizzle, id_swz, sizeof(rts[i].swizzle));
++      fb->rts[i] = (struct pan_fb_color_attachment){
++         .view = &rts[i],
++         .crc_state = &prsrc->crc_state,
++         .clear = fb->rts[src].clear,
++         .resolve = true,
++         .resolve_src = src,
++      };
++      memcpy(fb->rts[i].clear_value, fb->rts[src].clear_value,
++             sizeof(fb->rts[i].clear_value));
++   }
++
+    const struct pan_image_view *s_view = NULL, *z_view = NULL;
+    struct panfrost_resource *z_rsrc = NULL, *s_rsrc = NULL;
+ 
+@@ -972,6 +993,31 @@ panfrost_batch_clear(struct panfrost_batch *batch, unsigned buffers,
+ /* Given a new bounding rectangle (scissor), let the job cover the union of the
+  * new and old bounding rectangles */
+ 
++/* Make the batch write colour buffer rt back a second time, with its samples
++ * averaged, to a single-sampled level, then submit it. */
++bool
++panfrost_batch_fold_resolve(struct panfrost_batch *batch, unsigned rt,
++                            struct panfrost_resource *dst, unsigned level,
++                            enum pipe_format format)
++{
++   if (batch->resolve_rt.dst || batch->key.nr_cbufs >= PIPE_MAX_COLOR_BUFS ||
++       dst->base.next || dst->shadow_image ||
++       panfrost_batch_uses_resource(batch, dst))
++      return false;
++
++   batch->resolve_rt.dst = &dst->base;
++   batch->resolve_rt.format = format;
++   batch->resolve_rt.level = level;
++   batch->resolve_rt.src = rt;
++
++   panfrost_batch_write_rsrc(batch, dst);
++   panfrost_batch_union_scissor(batch, 0, 0, batch->key.width,
++                                batch->key.height);
++   BITSET_SET(dst->valid.data, level);
++   panfrost_flush_batch(batch, "MSAA resolve");
++   return true;
++}
++
+ void
+ panfrost_batch_union_scissor(struct panfrost_batch *batch, unsigned minx,
+                              unsigned miny, unsigned maxx, unsigned maxy)
+diff --git a/src/gallium/drivers/panfrost/pan_job.h b/src/gallium/drivers/panfrost/pan_job.h
+index 787a5c2..41496a8 100644
+--- a/src/gallium/drivers/panfrost/pan_job.h
++++ b/src/gallium/drivers/panfrost/pan_job.h
+@@ -65,6 +65,15 @@ struct panfrost_batch {
+    /* Buffers needing resolve to memory */
+    unsigned resolve;
+ 
++   /* Colour buffer resolve_rt.src is also written back, with its samples
++    * averaged, to level resolve_rt.level of resolve_rt.dst. */
++   struct {
++      struct pipe_resource *dst;
++      enum pipe_format format;
++      unsigned level;
++      unsigned src;
++   } resolve_rt;
++
+    /* Packed clear values, indexed by both render target as well as word.
+     * Essentially, a single pixel is packed, with some padding to bring it
+     * up to a 32-bit interval; that pixel is then duplicated over to fill
+@@ -267,6 +276,10 @@ void panfrost_batch_clear(struct panfrost_batch *batch, unsigned buffers,
+                           const union pipe_color_union *color, double depth,
+                           unsigned stencil);
+ 
++bool panfrost_batch_fold_resolve(struct panfrost_batch *batch, unsigned rt,
++                                 struct panfrost_resource *dst, unsigned level,
++                                 enum pipe_format format);
++
+ void panfrost_batch_union_scissor(struct panfrost_batch *batch, unsigned minx,
+                                   unsigned miny, unsigned maxx, unsigned maxy);
+ 
+diff --git a/src/panfrost/lib/pan_desc.c b/src/panfrost/lib/pan_desc.c
+index 2373056..5c1df2d 100644
+--- a/src/panfrost/lib/pan_desc.c
++++ b/src/panfrost/lib/pan_desc.c
+@@ -163,6 +163,12 @@ GENX(pan_select_crc_rt)(const struct pan_fb_info *fb, unsigned tile_size)
+       return -1;
+ #endif
+ 
++   /* Transaction elimination would also skip the resolve write-back. */
++   for (unsigned i = 0; i < fb->rt_count; i++) {
++      if (fb->rts[i].resolve)
++         return -1;
++   }
++
+    int best_rt = -1;
+ 
+    for (unsigned i = 0; i < fb->rt_count; i++) {
+@@ -585,6 +591,8 @@ pan_cbuf_bytes_per_pixel(const struct pan_fb_info *fb)
+ 
+    for (int cb = 0; cb < MAX2(fb->rt_count, 1); ++cb) {
+       const struct pan_image_view *rt = fb->rts[cb].view;
++      if (fb->rts[cb].resolve)
++         continue;
+       if (rt)
+          sum += pan_bytes_per_pixel_tib(rt->format) * rt->nr_samples;
+       else
+@@ -1359,7 +1367,7 @@ GENX(pan_get_clean_tile_info)(const struct pan_fb_info *fb)
+ 
+       img = fb->rts[i].view ?
+          pan_image_view_get_color_plane(fb->rts[i].view).image : NULL;
+-      if (fb->rts[i].clear ||
++      if (fb->rts[i].clear || fb->rts[i].resolve ||
+           GENX(pan_force_clean_write_on)(img, fb->tile_size))
+          clean_tile.write_rt_mask |= 1 << i;
+    }
+@@ -1422,12 +1430,18 @@ pan_emit_rts(const struct pan_fb_info *fb, unsigned layer_idx, int crc_rt,
+              struct pan_clean_tile clean_tile)
+ {
+    const unsigned rt_count = MAX2(fb->rt_count, 1);
+-   unsigned cbuf_offset = 0;
++   unsigned cbuf_offset = 0, offsets[8];
+ 
+    for (unsigned i = 0; i < rt_count; i++) {
+-      pan_emit_rt(fb, layer_idx, i, cbuf_offset, rts, clean_tile);
++      offsets[i] = cbuf_offset;
++      if (fb->rts[i].resolve) {
++         assert(fb->rts[i].resolve_src < i);
++         offsets[i] = offsets[fb->rts[i].resolve_src];
++      }
++
++      pan_emit_rt(fb, layer_idx, i, offsets[i], rts, clean_tile);
+       rts++;
+-      if (!fb->rts[i].view)
++      if (!fb->rts[i].view || fb->rts[i].resolve)
+          continue;
+ 
+       /* The internal buffer offset must be the same for all RTs when
+diff --git a/src/panfrost/lib/pan_desc.h b/src/panfrost/lib/pan_desc.h
+index 27bf80c..93bd8de 100644
+--- a/src/panfrost/lib/pan_desc.h
++++ b/src/panfrost/lib/pan_desc.h
+@@ -41,6 +41,12 @@ struct pan_fb_color_attachment {
+    bool preload;
+    bool discard;
+    uint32_t clear_value[4];
++
++   /* Shares the tile memory of RT resolve_src and writes back the average of
++    * its samples. view must be a single-sampled image viewed with the
++    * framebuffer's sample count. */
++   bool resolve;
++   uint8_t resolve_src;
+ };
+ 
+ struct pan_fb_zs_attachment {
+-- 
+2.56.0
+
