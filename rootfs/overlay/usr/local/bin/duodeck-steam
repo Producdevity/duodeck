@@ -101,8 +101,9 @@ proton_settings() {
 # Steam's FEX tool (app 3127680) starts x86 Linux games that run in Steam's container runtime. DuoDeck's defaults for them
 # (OpenGL pass-through, the host library wrapper, Mesa's GL thread, input events for 32-bit programs; docs/games.md) go
 # at the top of the tool's script, so they reach only these games: Proton reads STEAM_COMPAT_FEX_CONFIG too. Steam sets
-# that variable empty, so an empty value counts as unset; a launch option's value wins. Steam rewrites the script when it
-# updates the tool; this puts the lines back at the next start.
+# that variable empty, so an empty value counts as unset; a launch option's value wins. A game's profile goes in first, so
+# it reaches the game whichever runtime tool the user picked. Steam rewrites the script when it updates the tool; this
+# puts the lines back at the next start.
 fex_tool_defaults() {
   local lib tool
   libraries | while IFS= read -r lib; do
@@ -115,7 +116,13 @@ from duodeck_profiles import HOST_THUNKS
 path = sys.argv[1]
 anchor = "    os.environ[\"FEX_PORTABLE\"] = '1'\n"
 start, end = "    # duodeck-fex-defaults\n", "    # duodeck-fex-defaults end\n"
-lines = start + """    for k, v in (("STEAM_COMPAT_FEX_CONFIG", "TSOEnabled:1,Multiblock:1,ThunksDB_GL:1"),
+lines = start + """    try:
+        sys.path.insert(0, "/usr/lib/duodeck/python")
+        import duodeck_profiles
+        sys.argv[1:] = duodeck_profiles.fex_tool_profile(sys.argv)
+    except Exception:  # the game must still start
+        pass
+    for k, v in (("STEAM_COMPAT_FEX_CONFIG", "TSOEnabled:1,Multiblock:1,ThunksDB_GL:1"),
                  ("FEX_THUNKHOSTLIBS", "%s"), ("mesa_glthread", "true"),
                  ("FEX_ENV", "LD_PRELOAD=/usr/lib/duodeck/fex/preload/${PLATFORM}/libduodeck-evdev32.so")):
         if not os.environ.get(k):

@@ -72,7 +72,7 @@ Switches: the launch option `DUODECK_PROFILE=0 %command%` for one game, `DUODECK
 
 | Route | What runs | Where the settings go |
 |---|---|---|
-| Linux game on Steam's runtime (Half-Life, Portal) | the tool `duodeck-linux-scout` runs `duodeck-components launch-linux` | environment as usual; a profile with `multiblock` or `gl_thunks` gets a FEX app config in `compatdata/<appid>/fex-emu/` (it replaces the one `fex-compat-tool` writes, so it carries the defaults too); otherwise the tool writes its own with `duodeck-steam`'s defaults |
+| Linux game on Steam's runtime (Half-Life, Portal) | the tool `duodeck-linux-scout` runs `duodeck-components launch-linux`; with Valve's runtime tool picked instead, the same code runs from Steam's FEX tool (`fex-compat-tool`, where `duodeck-steam` puts the call) | environment as usual; a profile with `multiblock` or `gl_thunks` gets a FEX app config in `compatdata/<appid>/fex-emu/` (it replaces the one `fex-compat-tool` writes, so it carries the defaults too); otherwise the tool writes its own with `duodeck-steam`'s defaults |
 | Windows game on DuoDeck's or Valve's Proton | `user_settings.py`, which Proton loads at start | environment and arguments set before Proton starts; components, when named, from a copy of Proton's folder |
 | Windows game on a DuoDeck tool | `duodeck-components launch` | the same, plus the components' own variables |
 | Linux game with no tool (Steam's "native" setting) | `fex-binfmt`, run by the kernel for x86 programs | reads `profiles/.rendered/<appid>.env`, written by `duodeck-components profile render` at each Steam start and after each change |
@@ -148,8 +148,8 @@ profile's.
 - A broken profile (JSON error, unknown key, forbidden path) is skipped with the reason in the record; the game starts as
   it would without it.
 - The runtime or FEX tool is missing: `duodeck-linux-scout` prints which and exits; pick another tool in Steam.
-- Steam picks another tool for the game: the Proton and native hooks do not depend on that; on the runtime route the
-  profile does not apply and `status` shows the mismatch. `profile apply` maps the game back.
+- Steam picks another tool for the game: the Proton and native hooks do not depend on that, and neither does the runtime
+  route as long as the tool runs Steam's FEX tool. `status` still shows the mismatch; `profile apply` maps the game back.
 - `resolution` runs the game through `duodeck-res` on the Linux runtime and native routes, which set the game's X server
   to that size and restore it at exit. Under Proton the hook runs inside the container, which cannot set it: the record
   says so, and the launch option `duodeck-res WxH %command%` works there.

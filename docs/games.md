@@ -353,8 +353,9 @@ through DuoDeck's x86 handler. At each Steam start `duodeck-steam` therefore giv
 - `mesa_glthread=true` starts Mesa's GL worker thread.
 - `FEX_ENV` preloads the input event conversion for 32-bit programs (see the handler above).
 
-A launch option still wins over these defaults. Memory ordering off is the one setting that stays a launch option,
-because it is a correctness trade: it costs about 45 % of the frame rate here, and nine runs without it showed no fault.
+A launch option still wins over these defaults. Memory ordering off is not one of them, because it is a correctness
+trade: it costs about 45 % of the frame rate here, and nine runs without it showed no fault. A game's profile turns it
+off (Half-Life's and Portal's do); for any other game it is a launch option.
 
 ```
 FEX_TSOENABLED=0 %command%
@@ -365,8 +366,9 @@ With the defaults alone (memory ordering on, no launch option, no profile) the t
 FEX, so the GPU driver runs as translated code and the GPU (32-43 % busy) is not the limit.
 
 The profile ([Game profiles](profiles.md), `profiles/70.json`) only turns the memory ordering off; its Steam tool is
-`duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own. The pass-through, the host library
-wrapper, multiblock and the worker thread are the defaults above. A profile can turn any of them off with `false`.
+`duodeck-linux-scout`, which runs the same FEX and container chain as Steam's own, and Steam's FEX tool applies it when
+Valve's runtime tool is picked instead. The pass-through, the host library wrapper, multiblock and the worker thread
+are the defaults above. A profile can turn any of them off with `false`.
 
 ### Gamepad in GoldSrc
 
@@ -404,10 +406,14 @@ At the game's own settings (the first table), then with the lower settings of th
 | Linux program under FEX, no options, the game's automatic (highest) settings | 14.5 / 4.7, 4.6 |
 | `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 |
 | shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread | 16.4 / 6.2, 6.2 |
-| **the same with Mesa 26.3.1-3.9** | **27.1 / 12.7** (two runs) |
+| the same with Mesa 26.3.1-3.9, but memory ordering on | 26.6 / 11.8 (three runs) |
+| **shipped: the same with memory ordering off** | **28.4 / 14.2** (six runs) |
 
 Mesa's `0012` ([packages/mesa](../packages/mesa/README.md)) stops sRGB switches from splitting Panfrost's MSAA batches;
-the rows above the last were measured before it.
+the rows above the last two were measured before it. Until the profile also reached Valve's runtime tool, the game ran
+with memory ordering on (the second-to-last row). Turning it off takes the main thread from 32 to 25 ms per frame with
+the cell closed and from 73 to 56 ms with portals open; with the cell closed the fragment unit (31 ms, 88 % busy) is now
+the limit.
 Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps before, 28.4 / 12.4 after.
 
 | Lower settings (opt-in), with | fps, cell closed / portals open |
@@ -417,11 +423,11 @@ Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps befor
 | plus Mesa's GL worker thread | 38.8 / 11.4, 10.9 |
 | the shipped FEX settings | 40.5 / 11.1, 11.2 |
 
-Runs of one recipe differ by about 2 fps. At the game's own settings the shipped route runs at about 27 fps in the
-cell and 13 where portals are open; the lower settings gave about 40 and 11 before Mesa's `0012`.
+Runs of one recipe differ by about 2 fps. At the game's own settings the shipped route runs at about 28 fps in the
+cell and 14 where portals are open; the lower settings gave about 40 and 11 before Mesa's `0012`.
 
-Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or, with the shipped profile, `duodeck-linux-scout`
-([Game profiles](profiles.md)). The shipped profile sets the FEX and Mesa settings only; the game keeps its own
+Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or `duodeck-linux-scout`; the shipped profile
+([Game profiles](profiles.md)) applies with either. It sets the FEX and Mesa settings only; the game keeps its own
 resolution and graphics settings (the automatic setup chose 4x MSAA, 16x anisotropic filtering, full HDR, motion blur,
 shadow depth textures and vertical sync).
 

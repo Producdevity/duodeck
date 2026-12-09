@@ -5,7 +5,7 @@
 
 Shipped in /usr/share/duodeck/profiles/<appid>.json and, per SoC and device, in <soc>/ and <device>/ below it; the
 user's changes in ~/.local/share/duodeck/profiles/<appid>.json (null removes a shipped key). Used by duodeck-components
-and the launch hooks (user_settings.py, fex-binfmt, `duodeck-components launch-linux`)."""
+and the launch hooks (user_settings.py, fex-binfmt, `duodeck-components launch-linux`, `fex-compat-tool`)."""
 import fcntl
 import fnmatch
 import hashlib
@@ -22,6 +22,7 @@ LAUNCH_DIR = os.environ.get("DUODECK_LAUNCHES_DIR", os.path.join(HOME, ".local/s
 SESSION_CONF = os.environ.get("DUODECK_SESSION_CONF", "/etc/duodeck/session.conf")
 DEVICE_FILE = os.environ.get("DUODECK_DEVICE_FILE", "/etc/duodeck/device")
 STEAM = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or os.path.join(HOME, ".local/share/Steam")
+COMPONENTS_BIN = os.environ.get("DUODECK_COMPONENTS_BIN", "/usr/local/bin/duodeck-components")
 HISTORY = 20
 TRASH_KEEP = 20
 KINDS = ("proton", "linux-runtime", "native")
@@ -765,6 +766,25 @@ def render_all():
             except OSError:
                 pass
     return sorted(keep, key=int)
+
+
+# ---------------------------------------------------------------- Steam's own FEX tool
+
+def fex_tool_profile(argv):
+    """Called by `fex-compat-tool` (duodeck-steam puts the call in it) with its sys.argv. Returns its new arguments:
+    a profiled game's, from duodeck-components; anything else's as they were."""
+    if len(argv) < 3 or argv[1] not in ("run", "waitforexitandrun") or os.environ.get("DUODECK_PROFILE_APPLIED"):
+        return argv[1:]
+    appid = next((os.environ[k] for k in ("SteamAppId", "STEAM_COMPAT_APP_ID", "SteamGameId")
+                  if os.environ.get(k, "").isdigit() and os.environ[k] != "0"), "")
+    if appid not in profiled_appids():
+        return argv[1:]
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+    loader = SourceFileLoader("duodeck_components", COMPONENTS_BIN)
+    module = module_from_spec(spec_from_loader("duodeck_components", loader))
+    loader.exec_module(module)
+    return module.fex_tool_profile_hook(os.path.abspath(argv[0]), list(argv[1:]))
 
 
 # ---------------------------------------------------------------- launch records

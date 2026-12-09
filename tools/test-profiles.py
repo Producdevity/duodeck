@@ -488,6 +488,42 @@ check("RES: 480x360" in res.stdout and "ARGV: waitforexitandrun" in res.stdout,
       "launch-linux: the profile's resolution goes through duodeck-res")
 os.unlink(os.path.join(shipped, "401.json"))
 
+# Steam's own FEX tool: the block duodeck-steam puts in fex-compat-tool
+hooked = os.path.join(tmp, "hooked-fex-compat-tool")
+with open(hooked, "w") as f:
+    f.write("import json, os, sys\nsys.path.insert(0, %r)\nimport duodeck_profiles\n"
+            "sys.argv[1:] = duodeck_profiles.fex_tool_profile(sys.argv)\n"
+            "print(json.dumps({'argv': sys.argv[1:], 'env': {k: os.environ.get(k) for k in "
+            "('FEX_TSOENABLED', 'FEX_APP_CONFIG', 'DUODECK_PROFILE_APPLIED')}}))\n"
+            % os.path.join(OVERLAY, "usr/lib/duodeck/python"))
+chain = ["waitforexitandrun", "--", "/s/_v2-entry-point", "--verb=waitforexitandrun", "--", "/g/hl2.sh", "/g/hl2_linux", "-game", "portal"]
+henv = dict(env, DUODECK_COMPONENTS_BIN=DC, DUODECK_RES_TOOL=fakeres)
+
+
+def fex_tool(appid, extra=None):
+    p = subprocess.run([sys.executable, "-I", "-B", hooked] + chain, env=dict(henv, SteamAppId=appid, **(extra or {})),
+                       capture_output=True, text=True)
+    lines = p.stdout.splitlines()
+    return lines[:-1], (json.loads(lines[-1]) if lines else {"raw": p.stderr})
+
+
+pre, out = fex_tool("400")
+check(out["argv"] == chain[:7] + ["-novid", "+exec", "duodeck.cfg", "-game", "portal"],
+      "FEX tool hook: the profile's arguments follow the game's executable")
+check(out["env"] == {"FEX_TSOENABLED": "0", "FEX_APP_CONFIG": os.path.join(compat, "fex-emu/duodeck-app-config.json"),
+                     "DUODECK_PROFILE_APPLIED": "400"}, "FEX tool hook: TSO off, the profile's FEX app config, marker set")
+rec = json.load(open(os.path.join(home, "c/launches/400.json")))
+check(rec["hook"] == "fex-compat-tool" and rec["route"] == "linux-runtime", "FEX tool hook: launch record")
+pre, out = fex_tool("400", {"DUODECK_PROFILE_APPLIED": "400"})
+check(out["argv"] == chain and out["env"]["FEX_TSOENABLED"] is None, "FEX tool hook: after duodeck-linux-scout it does nothing")
+pre, out = fex_tool("402")
+check(out["argv"] == chain and out["env"]["DUODECK_PROFILE_APPLIED"] is None, "FEX tool hook: a game with no profile is left alone")
+write(os.path.join(shipped, "401.json"), resprofile)
+pre, out = fex_tool("401")
+check(pre == ["RES: 480x360"] and out["argv"][-5:] == ["-novid", "+exec", "duodeck.cfg", "-game", "portal"] and
+      out["env"]["DUODECK_PROFILE_APPLIED"] == "401", "FEX tool hook: a resolution starts the tool again under duodeck-res")
+os.unlink(os.path.join(shipped, "401.json"))
+
 write(os.path.join(shipped, "500.json"), {"schema": 1, "appid": 500, "name": "T", "revision": 1,
                                           "route": {"kind": "proton"}, "fex": {"tso": False, "gl_thunks": True},
                                           "env": {"DUODECK_TEST_VAR": "1"}, "args": {"exe": "game.exe", "add": ["-windowed"]}})

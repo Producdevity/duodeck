@@ -1379,18 +1379,11 @@ def linux_chain(layers, verb, command):
     return dirs, argv + list(command)
 
 
-def launch_linux(tool_dir, args):
-    """Starts a Linux game through Valve's chain with the game's profile: environment and arguments, FEX settings in an
-    app config file, files. A failure leaves the launch as Steam's chain alone would run it."""
-    info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
-    layers = tuple(info.get("layers") or LINUX_TOOLS["duodeck-linux-scout"]["layers"])
-    verb = args[0] if args else "waitforexitandrun"
-    command = list(args[2:] if args[1:2] == ["--"] else args[1:])
-    appid = launch_appid()
-    log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": appid, "tool": os.path.basename(tool_dir.rstrip("/")),
-           "verb": verb}
+def apply_linux_profile(appid, command, log, hook):
+    """The profile on the Linux runtime route: environment, arguments, FEX settings in an app config file, files.
+    Returns the command to run; a failure leaves it as it was."""
     try:
-        command, plan = apply_profile(appid, "linux-runtime", command, log, "launch-linux")
+        command, plan = apply_profile(appid, "linux-runtime", command, log, hook)
         config = plan["app_config"] if plan else None
         if config:
             P = profiles()
@@ -1405,6 +1398,44 @@ def launch_linux(tool_dir, args):
     except Exception as e:  # noqa: BLE001 - the game must still start
         log["error"] = "%s: %s" % (type(e).__name__, e)
         print("duodeck-components: %s; starting without the profile" % log["error"], file=sys.stderr)
+    return command
+
+
+def fex_tool_profile_hook(tool, argv):
+    """Steam's FEX tool (`fex-compat-tool`) with the arguments it got, for a Linux game whose Steam tool is Valve's
+    runtime: the profile as launch_linux applies it. Returns the tool's arguments; a resolution starts the tool again
+    under duodeck-res, around the whole chain as launch_linux does."""
+    appid = launch_appid()
+    log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": appid, "tool": "fex-compat-tool", "verb": argv[0]}
+    lead = argv[1:2] == ["--"]
+    command = apply_linux_profile(appid, list(argv[1 + lead:]), log, "fex-compat-tool")
+    new = argv[:1] + ["--"] * lead + command
+    resolution = log.get("resolution")
+    restart = resolution and os.path.isfile(RES_TOOL)
+    if restart:
+        log["chain"] = [RES_TOOL, resolution, tool]
+    try:
+        profiles().record_launch(appid, log)
+    except Exception:  # noqa: BLE001 - a launch record never stops a game
+        pass
+    if restart:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(RES_TOOL, [RES_TOOL, resolution, sys.executable, tool] + new)
+    return new
+
+
+def launch_linux(tool_dir, args):
+    """Starts a Linux game through Valve's chain with the game's profile: environment and arguments, FEX settings in an
+    app config file, files. A failure leaves the launch as Steam's chain alone would run it."""
+    info = read_json(os.path.join(tool_dir, "duodeck-tool.json"), {}) or {}
+    layers = tuple(info.get("layers") or LINUX_TOOLS["duodeck-linux-scout"]["layers"])
+    verb = args[0] if args else "waitforexitandrun"
+    command = list(args[2:] if args[1:2] == ["--"] else args[1:])
+    appid = launch_appid()
+    log = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "appid": appid, "tool": os.path.basename(tool_dir.rstrip("/")),
+           "verb": verb}
+    command = apply_linux_profile(appid, command, log, "launch-linux")
     try:
         dirs, argv = linux_chain(layers, verb, command)
     except (Failure, OSError) as e:
