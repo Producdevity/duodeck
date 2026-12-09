@@ -10,8 +10,7 @@ lightweight games run on a 1 GB H700 handheld; DuoDeck starts from that work.
 
 ## Status
 
-Alpha, and for the RG DS only. There is no release download yet: you build the SD card image yourself. A release
-comes after a freshly built image has been flashed and tested from start to finish.
+Alpha, and for the RG DS only. Pre-release images are on the [releases page](https://github.com/Producdevity/duodeck/releases).
 
 On a development RG DS:
 
@@ -20,8 +19,8 @@ On a development RG DS:
 - Windows games run with DuoDeck's Proton (Valve's 11.0-3 for ARM64, [patched](packages/duodeck-proton/README.md)): Direct3D 8 and 9 on WineD3D, Direct3D 10 and 11 on DXVK-Sarek. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
 - x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
 - PortMaster ports and emulators show up in the Steam library.
-- Steam's performance overlay and brightness slider work. Sleep and closing the lid suspend with `s2idle`, which is not
-  yet verified on the hardware.
+- Steam's performance overlay and brightness slider work. Steam's Sleep and closing the lid suspend with `s2idle`; the lid
+  and the power key wake it.
 - Steam's battery indicator shows the time to full while charging and the time left on battery (`duodeck-vpower` feeds
   Steam's `/run/vpower`).
 
@@ -32,9 +31,8 @@ those parts.
 
 ## Install
 
-[Installing DuoDeck](docs/install.md) explains how to write the image to a microSD card and set up Wi-Fi and Steam. No
-image is published yet: the first comes on the [releases page](https://github.com/Producdevity/duodeck/releases) once a
-freshly written card has passed that guide from start to finish.
+Download the image from the [releases page](https://github.com/Producdevity/duodeck/releases).
+[Installing DuoDeck](docs/install.md) explains how to write it to a microSD card and set up Wi-Fi and Steam.
 
 ## Build
 
