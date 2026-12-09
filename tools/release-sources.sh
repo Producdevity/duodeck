@@ -100,8 +100,9 @@ git_pin() {
   if [ "$unpinned" = 0 ] && commit=$(git -C "$r" rev-parse -q --verify "$dst^{commit}"); then return; fi
   local -a g=(git -C "$r" -c pack.threads=2 -c gc.auto=0 -c maintenance.auto=false) full
   err=$(mktemp)
-  if ! flock "$r.lock" "${g[@]}" fetch -q --depth 1 --no-tags "$u" "+$ref:$dst" 2>"$err"; then
-    # Some servers serve no shallow fetches, or only git's dumb HTTP protocol: then the whole history is fetched.
+  # Servers do not resolve an abbreviated commit id, and some serve no shallow fetches or only git's dumb HTTP protocol:
+  # then the whole history is fetched.
+  if [[ $3 == commit=* && $v =~ ^[0-9a-f]{7,39}$ ]] || ! flock "$r.lock" "${g[@]}" fetch -q --depth 1 --no-tags "$u" "+$ref:$dst" 2>"$err"; then
     full=(fetch -q --no-tags)
     [ ! -f "$r/shallow" ] || full+=(--unshallow)
     full+=("$u" "+HEAD:refs/duodeck/HEAD" "+refs/heads/*:refs/duodeck/heads/*" "+refs/tags/*:refs/tags/*")
@@ -115,7 +116,8 @@ git_pin() {
   fi
   rm -f "$err"
   commit=$(git -C "$r" rev-parse --verify "$dst^{commit}")
-  [[ $ref != "$v" || $commit == "$v" ]]
+  # An id pin names the commit, or the annotated tag object that points to it.
+  [[ $ref != "$v" || $commit == "$v"* || $(git -C "$r" rev-parse --verify "$dst") == "$v"* ]]
 }
 
 hg_pin() {
@@ -137,11 +139,18 @@ hg_pin() {
   commit=$(hg -R "$hgrepo" log -r "$v" -T '{node}')
 }
 
-official_mirror() {
-  case $(norm_url "$1") in
-    git.gnu.org.ua/gdbm) echo https://git.savannah.gnu.org/git/gdbm.git ;;
-    *) return 1 ;;
-  esac
+# Hosts that cannot be fetched from, and a mirror of the same repository: normalised URL, mirror, why, what the mirror is.
+MIRRORS='git.gnu.org.ua/gdbm|https://git.savannah.gnu.org/git/gdbm.git|refuses automated clients|the same project repository on its other official host
+git.0pointer.net/clone/libcanberra|https://github.com/Distrotech/libcanberra.git|serves a TLS certificate for other host names only|the GitHub mirror of the project repository at git.0pointer.de'
+
+mirror_for() { # url: sets mirror and mirror_why
+  local k w what
+  while IFS='|' read -r k mirror w what; do
+    [ "$k" = "$(norm_url "$1")" ] || continue
+    mirror_why="$1 $w; from $mirror, $what"
+    return
+  done <<<"$MIRRORS"
+  return 1
 }
 
 arch_mirror() {
@@ -177,8 +186,11 @@ remote_size() {
 # url: the same file at a fixed address; makepkg still checks it against the PKGBUILD's checksum.
 # tree: the host no longer serves that archive at all; git archive of the tag it was made from, which the checksum
 # cannot confirm.
+# rezip: the host now compresses its archives differently; the tar is git archive of the tag, compressed as zlib did
+# (pigz in one block), and makepkg's checksum confirms it. Where is <repository>#<tag>|<top directory>.
 SUBSTITUTES='unzip-6.0-23|unzip-zipbomb-switch.patch|url|https://src.fedoraproject.org/rpms/unzip/raw/a6d716afe05ebb723d223e397945aaa437f045bc/f/unzip-zipbomb-switch.patch
-libnewt-0.52.25-2|newt-r0-52-25.tar.gz|tree|https://pagure.io/newt.git#tag=r0-52-25'
+libnewt-0.52.25-2|newt-r0-52-25.tar.gz|tree|https://pagure.io/newt.git#tag=r0-52-25
+fcft-3.3.3-1|fcft-3.3.3.tar.gz|rezip|https://codeberg.org/dnkl/fcft.git#tag=3.3.3|fcft'
 
 cargo_vendor() { # destdir: runs prepare(), whose cargo fetch settles each Cargo.lock, then vendors every one; uses job's locals
   local dst=$1 sd=/cache/cargo-src/$part/$key lock d f n
@@ -202,7 +214,7 @@ cargo_vendor() { # destdir: runs prepare(), whose cargo fetch settles each Cargo
 job() {
   local part=$1 base=$2 ver=$3 names=$4 key out work origin="" note="" found c d log
   local i j k s p u f r sha path sm smurl why top n bytes=0 unsized="" nunsized=0 len depth label pre
-  local commit pin_note unpinned hgrepo b1 b2 m
+  local commit pin_note unpinned hgrepo b1 b2 mirror mirror_why
   local -a lines=() protos=() vnames=() urls=() repos=() commits=() notes=() flags=() hgrepos=() q=() extra=()
   key=$base-$ver out=/cache/srcpkg/$1/$base-$ver.src.tar.gz work=/cache/work/$1/$base-$ver
   local vcs=/state/vcs/$part/$key dl=/cache/dl/$part/$key cargo=/state/cargo/$part/$key usescargo=0
@@ -268,8 +280,8 @@ job() {
     repos[i]=$(repo_for "$u")
     [ -n "$f" ] || continue
     if ! git_pin "${repos[i]}" "$u" "$f"; then
-      if m=$(official_mirror "$u") && git_pin "${repos[i]}" "$m" "$f"; then
-        pin_note="$u refuses automated clients; from $m, the same project's repository on its other official host"
+      if mirror_for "$u" && git_pin "${repos[i]}" "$mirror" "$f"; then
+        pin_note=$mirror_why
       else
         r=$(arch_mirror "$base" "$ver" "${vnames[i]}") && git_pin "${repos[i]}" "file://$r" "$f" ||
           { fail "cannot fetch $s"; return; }
@@ -402,6 +414,13 @@ job() {
         git_archive "$r" "$commit" "${sf%.tar.gz}" | gzip -n >"$dl/$sf"
         skipsums=(--skipchecksums)
         note+="${note:+; }$sf: its host no longer serves it; git archive of tag ${swhere##*=} (commit $commit) from ${swhere%%#*}, which the PKGBUILD's checksum cannot confirm" ;;
+      rezip)
+        sm=${swhere%|*}
+        r=$(repo_for "${sm%%#*}")
+        git_pin "$r" "${sm%%#*}" "${sm#*#}" || { fail "cannot fetch $sm"; return; }
+        git -C "$r" archive --format=tar --prefix="${swhere##*|}/" "$commit" | pigz -n -6 -b 524288 >"$dl/$sf" ||
+          { fail "cannot archive $sm"; return; }
+        note+="${note:+; }$sf: its host now compresses the archive differently; the same tar from tag ${sm##*=} (commit $commit) of ${sm%%#*}, compressed as before, which matches the PKGBUILD's checksum" ;;
     esac
   done <<<"$SUBSTITUTES"
   chown -R builder "$dl"
@@ -440,9 +459,11 @@ container_main() {
   local f n v b ver pk
   declare -A own=() dbver=() dbbase=() dbpackager=() group=()
   pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinuxarm >/dev/null 2>&1
-  pacman -Sy --noconfirm --needed --disable-sandbox git fakeroot mercurial openssl openssl-3 rust debugedit >/dev/null
+  pacman -Sy --noconfirm --needed --disable-sandbox git fakeroot mercurial openssl openssl-3 pigz rust debugedit >/dev/null
   useradd -m builder
   git config --system safe.directory '*'
+  # The bind-mounted cache reports changing inode numbers, which makes `git apply -3` in a PKGBUILD's prepare() fail.
+  git config --system core.checkStat minimal
   [ -d "$ALARM" ] || git clone -q --bare "$ALARM_GIT" "$ALARM"
   git -C "$ALARM" fetch -q origin '+refs/heads/*:refs/heads/*'
   git -C "$ALARM" log --format= --name-only HEAD | grep -E '^[^/]+/[^/]+/PKGBUILD$' | sort -u >/state/alarm-paths
