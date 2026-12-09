@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Wed, 9 Dec 2026 19:00:00 +0100
+Subject: [PATCH] composite: encode layers while colour management is off
+
+The composite shaders sample every SDR layer as linear light: 8888 buffers
+through an sRGB view, others through srgbToLinear. With colour management
+on, the shaper LUT and the output transfer function encode the result
+again. With GAMESCOPE_COLOR_MANAGEMENT_DISABLE set there are no LUTs and
+the output transfer function is a pass-through, so the linear values were
+written as they were and every composited frame came out darker than the
+same buffer on a plane (a mid grey of 103 became 41).
+
+Without LUTs and without output encoding, return each layer to its own
+encoding, as the horizontal blur pass already does, so a composited frame
+matches scanout of the same buffers.
+---
+ src/shaders/composite.h | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/shaders/composite.h b/src/shaders/composite.h
+--- a/src/shaders/composite.h
++++ b/src/shaders/composite.h
+@@ -135,6 +135,11 @@
+         color = colorspace_plane_shaper_tf(color, colorspace);
+         color = apply_layer_luts(color, plane_eotf);
+     }
++    else if (c_output_eotf == EOTF_Count)
++    {
++        // With colour management off nothing encodes the output: return the layer to its own encoding, as scanout shows it.
++        color = colorspace_plane_regamma_tf(color, colorspace);
++    }
+ 
+     return color;
+ }
+-- 
+2.47.0

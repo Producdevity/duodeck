@@ -1,6 +1,6 @@
 # gamescope for PanVK on Mali-G52
 
-Arch's gamescope 3.17.0 with nineteen patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
+Arch's gamescope 3.17.0 with twenty-one patches. The first six are for the RG DS GPU (Bifrost v7, Mesa 26.3 PanVK);
 the next two drive its second screen.
 
 | Patch | Why |
@@ -25,6 +25,7 @@ the next two drive its second screen.
 | `0018` takes xdg commits before the window list | A native Wayland game sometimes stayed black for good: its window mapped between steamcompmgr's refresh of the xdg window list and its read of the queued commits, so the first buffer was dropped ("waylandres but no win") and never got a frame callback. The game's next `eglSwapBuffers` (swap interval 1) then waited forever. Commits are now taken before the list is refreshed, and a window joins the list once initialised. A test client that maps 300 windows lost 2 first frames with 1.15 and none of 1,300 with 1.16. |
 | `0019` publishes the app's frame times in shared memory | mangoapp's message queue gives each message to one reader, so a second reader took about half of mangoapp's messages. gamescope now also writes the frame time the legacy mangoapp stream carries, with the app ID of the window that drew the frame, into a ring in `$XDG_RUNTIME_DIR/gamescope-frames` (16-byte header, 256 slots of 16 bytes: frame number, interval in microseconds, app ID) that any number of processes can map read-only. |
 | `0020` gives the second display to the companion while a Steam overlay is open | The game's window held the second display even while Steam's menu or Quick Access covered the main screen, so the bottom screen showed the game behind a menu it could not reach. While Steam's overlay window takes input (`STEAM_OVERLAY` set, `STEAM_INPUT_FOCUS` non-zero, opacity above 0), a companion has the display and the game's window waits off both screens. It returns when the overlay stops taking input, however it was closed. See [Companion window](#companion-window). |
+| `0021` encodes composited layers while colour management is off | The composite shaders sample layers as linear light and leave the encoding to the colour LUTs and the output step. With colour management off neither runs, so every composited frame was darker than the same buffer on a plane: a tap on Portal's pause menu, which shows the cursor and makes gamescope composite, dimmed a mid grey from 103 to 41 for about 3 s. Each layer now returns to its own encoding, and a composited frame matches scanout in every pixel. |
 
 `VK_EXT_physical_device_drm` needs no shim: PanVK 26.3.1 exposes it, so SteamOSXX's `vk-fake-drm.c` is not
 used.
@@ -222,9 +223,9 @@ read from the kernel's display state. Touches were written into the event device
 - When gamescope does composite, it and the game share the one GPU core, and the game waits for it: every frame took
   50 ms (three refreshes).
 - Colour management off means the root property `GAMESCOPE_COLOR_MANAGEMENT_DISABLE` set to 1 on the first X server.
-  gamescope then composites without its shaper and 3D LUTs, which are an identity on this SDR panel (captures with it
-  on and off were identical in every pixel). Scanout never applies them here: the display planes have no colour
-  properties. `duodeck-steam` sets the property at start.
+  gamescope then composites without its shaper and 3D LUTs, which are an identity on this SDR panel; `0021` keeps the
+  composited picture equal to scanout. Scanout never applies them here: the display planes have no colour properties.
+  `duodeck-steam` sets the property at start.
 - With compressed buffers the menu got no hardware plane of its own. Steam's X server (`:0`) allocates the menu's
   640x480 buffer as AFBC, like the game's. On the RK3568 only the `Cluster` planes show AFBC; `Esmart0`, `Esmart1` and
   the `Smart` planes take linear buffers only. `Cluster0` is leased to `DSI-1`, so the main panel has a single AFBC
