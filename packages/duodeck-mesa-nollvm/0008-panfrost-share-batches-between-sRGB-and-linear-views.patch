@@ -1,0 +1,134 @@
+Subject: [PATCH] panfrost: share batches between sRGB and linear views
+
+Panfrost keys render batches on the framebuffer state, which includes
+the format of each color view. GL_FRAMEBUFFER_SRGB toggles make
+st/mesa switch between the sRGB and the linear view of the same
+renderbuffer, so every toggle ended the batch: a full writeback of
+color and depth/stencil, then a preload of both in the next batch. With
+4x MSAA that is 4x the traffic and a per-sample preload shader each
+time. Source engine games toggle sRGB writes many times per frame.
+
+On Bifrost the tile buffer holds sRGB-encoded bytes (sRGB clear values
+are encoded before they are packed), sRGB and linear views of a format
+share the same internal tile-buffer format, and the sRGB conversion is
+selected per draw by the blend descriptor. Batch lookup now treats two
+framebuffers as the same when their color views differ only in that
+way, and the per-draw blend descriptors, blend shaders and RT
+conversion sysvals use the current view format instead of the format
+the batch was created with. Implicit-MSAA views (resolved on writeback,
+where the view format decides how samples are averaged) keep separate
+batches. Limited to v6-v7, where it was verified.
+
+A GL test that toggles GL_FRAMEBUFFER_SRGB between clears, opaque,
+blended, stencil-only and scissored draws on 4x and 1x targets, with
+and without flushes in between, reads back byte-identical results to
+the unpatched driver, with 248 instead of 388 GPU jobs.
+
+Portal (FEX, GL pass-through, 4x MSAA, Mali-G52), first test chamber,
+interleaved runs: 4x batches per frame 8 -> 4 (cell closed) and
+28 -> 6 (portals open); color and depth/stencil load+store per frame
+131 -> 73 MB and 409 -> 104 MB; 19.8 -> 27.9 fps and 7.1 -> 12.5 fps.
+---
+ src/gallium/drivers/panfrost/pan_cmdstream.c |  4 +--
+ src/gallium/drivers/panfrost/pan_context.c   |  2 +-
+ src/gallium/drivers/panfrost/pan_job.c       | 38 +++++++++++++++++++++++++---
+ 3 files changed, 37 insertions(+), 7 deletions(-)
+
+diff --git a/src/gallium/drivers/panfrost/pan_cmdstream.c b/src/gallium/drivers/panfrost/pan_cmdstream.c
+index 926aa09ff7f..2282181c94d 100644
+--- a/src/gallium/drivers/panfrost/pan_cmdstream.c
++++ b/src/gallium/drivers/panfrost/pan_cmdstream.c
+@@ -312,7 +312,7 @@ panfrost_emit_blend(struct panfrost_batch *batch, void *rts,
+       }
+ 
+       struct pan_blend_info info = so->info[i];
+-      enum pipe_format format = batch->key.cbufs[i].format;
++      enum pipe_format format = batch->ctx->pipe_framebuffer.cbufs[i].format;
+       float cons =
+          pan_blend_get_constant(info.constant_mask, ctx->blend_color.color);
+       const struct pipe_rt_blend_state *rtso = &so->base.rt[i];
+@@ -1299,7 +1299,7 @@ panfrost_upload_rt_conversion_sysval(struct panfrost_batch *batch,
+    unsigned size = size_and_rt >> 4;
+ 
+    if (rt < batch->key.nr_cbufs && batch->key.cbufs[rt].texture) {
+-      enum pipe_format format = batch->key.cbufs[rt].format;
++      enum pipe_format format = batch->ctx->pipe_framebuffer.cbufs[rt].format;
+       uniform->u[0] =
+          GENX(pan_blend_get_internal_desc)(format, rt, size, false) >> 32;
+    } else {
+diff --git a/src/gallium/drivers/panfrost/pan_context.c b/src/gallium/drivers/panfrost/pan_context.c
+index b2eb81a17de..f4181bf4d7c 100644
+--- a/src/gallium/drivers/panfrost/pan_context.c
++++ b/src/gallium/drivers/panfrost/pan_context.c
+@@ -137,7 +137,7 @@ panfrost_get_blend(struct panfrost_batch *batch, unsigned rti)
+    struct panfrost_blend_state *blend = ctx->blend;
+    struct pan_blend_info info = blend->info[rti];
+    struct pipe_surface *surf = &batch->key.cbufs[rti];
+-   enum pipe_format fmt = surf->format;
++   enum pipe_format fmt = ctx->pipe_framebuffer.cbufs[rti].format;
+ 
+    bool is_float = util_format_is_float(fmt);
+    bool fixed_function = is_float ? info.fixed_function_float
+diff --git a/src/gallium/drivers/panfrost/pan_job.c b/src/gallium/drivers/panfrost/pan_job.c
+index 7a35e96b648..12bda5cf815 100644
+--- a/src/gallium/drivers/panfrost/pan_job.c
++++ b/src/gallium/drivers/panfrost/pan_job.c
+@@ -152,6 +152,37 @@ panfrost_batch_cleanup(struct panfrost_context *ctx,
+ static void panfrost_batch_submit(struct panfrost_context *ctx,
+                                   struct panfrost_batch *batch);
+ 
++/* sRGB and linear views of a blendable format share the tile buffer layout,
++ * and the per-draw blend descriptor selects the conversion, so draws through
++ * either view can share a batch. Bifrost only: verified there. */
++static bool
++panfrost_fb_compatible(struct panfrost_context *ctx,
++                       const struct pipe_framebuffer_state *key,
++                       const struct pipe_framebuffer_state *fb)
++{
++   struct panfrost_device *dev = pan_device(ctx->base.screen);
++
++   if (dev->arch < 6 || dev->arch > 7 || key->nr_cbufs != fb->nr_cbufs)
++      return util_framebuffer_state_equal(key, fb);
++
++   struct pipe_framebuffer_state tmp = *fb;
++
++   for (unsigned i = 0; i < tmp.nr_cbufs; i++) {
++      enum pipe_format a = key->cbufs[i].format, b = tmp.cbufs[i].format;
++
++      if (a != b && tmp.cbufs[i].texture &&
++          tmp.cbufs[i].texture == key->cbufs[i].texture &&
++          !tmp.cbufs[i].nr_samples &&
++          util_format_linear(a) == util_format_linear(b) &&
++          dev->blendable_formats[a].internal &&
++          dev->blendable_formats[a].internal ==
++             dev->blendable_formats[b].internal)
++         tmp.cbufs[i].format = a;
++   }
++
++   return util_framebuffer_state_equal(key, &tmp);
++}
++
+ static struct panfrost_batch *
+ find_best_render_batch(struct panfrost_context *ctx)
+ {
+@@ -159,8 +190,8 @@ find_best_render_batch(struct panfrost_context *ctx)
+ 
+    for (unsigned i = 0; i < PAN_MAX_RENDER_BATCHES; i++) {
+       if (ctx->batches.slots[i].seqnum &&
+-          util_framebuffer_state_equal(&ctx->batches.slots[i].key,
+-                                       &ctx->pipe_framebuffer)) {
++          panfrost_fb_compatible(ctx, &ctx->batches.slots[i].key,
++                                 &ctx->pipe_framebuffer)) {
+          /* We found a match, increase the seqnum for the LRU
+           * eviction logic.
+           */
+@@ -201,8 +232,7 @@ panfrost_get_render_batch(struct panfrost_context *ctx)
+    /* If we already began rendering, use that */
+    batch = ctx->batch[PANFROST_BATCH_RENDER];
+    if (batch) {
+-      assert(util_framebuffer_state_equal(&batch->key,
+-                                          &ctx->pipe_framebuffer));
++      assert(panfrost_fb_compatible(ctx, &batch->key, &ctx->pipe_framebuffer));
+       return batch;
+    }
+ 

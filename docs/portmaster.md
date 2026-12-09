@@ -39,8 +39,8 @@ from its GitHub page, checked against the release's `.md5`) on first start.
   (`libLLVM.so.23`) binds to and crashes (`SIGSEGV` in `SDL_CreateWindow`). `duodeck-mesa-nollvm`
   (`packages/duodeck-mesa-nollvm`) is the same Mesa version with only Panfrost and no LLVM
   (`libGLX_mesa`, `libEGL_mesa`, `libgbm`, its own `libgallium`); glvnd finds them by name through `LD_LIBRARY_PATH`. It
-  carries the system Mesa's OpenGL patches and compiler flags (`packages/mesa/README.md`): the Panfrost buffer fixes
-  and the ASTC fixes. Without them a GameCube port's title ran at 40 fps instead of 54, and Brotato's menu cost twice
+  carries the system Mesa's OpenGL patches and compiler flags (`packages/mesa/README.md`): the Panfrost buffer fixes,
+  the sRGB/linear batch sharing and the ASTC fixes. Without them a GameCube port's title ran at 40 fps instead of 54, and Brotato's menu cost twice
   the CPU per frame. The system Mesa stays as it is for everything else.
 - **Controls.** Steam Input stays on for port shortcuts: ports see Steam's virtual controller, which is in SDL's
   controller database, and `gptokeyb` works with it. PortMaster does not know DuoDeck's controllers, so
