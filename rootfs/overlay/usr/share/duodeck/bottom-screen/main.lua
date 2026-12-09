@@ -257,7 +257,6 @@ end
 
 local function slow_sample(now)
   put("battery", sys.battery(scan))
-  power.sample(now)
   refresh_overlay()
   local w = sys.wifi()
   if w and S.page == HOME and now - ssid_at > 60 then

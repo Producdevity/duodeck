@@ -374,8 +374,8 @@ local function power_card(S, targets)
       ui.shape(t.x, t.y, t.w, t.h, ui.radius_button, pressed and c.text or (on and c.accent or c.button))
       local fg = pressed and c.card or c.text
       ui.text(ui.fit(ui.font(16, true), t.p.name, t.w - 12), t.x, t.y + 9, 16, fg, "center", t.w, true)
-      local w = p.watts[t.p.id]
-      ui.text(w and string.format("%.1f W in games", w) or "not measured", t.x, t.y + 32, 13, pressed and c.card or (on and c.text or c.dim), "center", t.w)
+      local clocks = string.format("CPU %d  GPU %d", math.floor(t.p.cpu_khz / 1000), math.floor(t.p.gpu_hz / 1000000))
+      ui.text(ui.fit(ui.font(13), clocks, t.w - 8), t.x, t.y + 32, 13, pressed and c.card or (on and c.text or c.dim), "center", t.w)
     end
   end
 end

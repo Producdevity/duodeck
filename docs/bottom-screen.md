@@ -116,9 +116,7 @@ The table is `/usr/share/duodeck/power-profiles` (`id|name|CPU kHz|GPU Hz|summar
   `/run/duodeck-power/active` to confirm.
 - From a shell: `duodeck-power set ID`, `duodeck-power status`.
 - `duodeck-gpu-clock` holds the GPU's lowest clock at the highest the profile allows while melonDS runs.
-- Each profile shows the watts it was seen to draw in games ("4.9 W in games", `power.lua`): a measurement, not a limit.
-  Readings on battery count towards the profile's average after 20 s; "not measured" until then. Averages are kept in the
-  app's save directory.
+- Each profile shows its highest CPU and GPU clock in MHz. The watts beside the title are the live draw on battery.
 
 ### Emulators
 
