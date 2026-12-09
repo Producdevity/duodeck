@@ -1,0 +1,309 @@
+Subject: [PATCH] mangoapp: fewer X round trips, and no swap when the HUD pixels are unchanged
+
+The keybinds check asked the X server for the keymap once per keybind, ten times a second.
+The three gamescope root properties (focus, HDR, refresh rate) were read with a round trip
+at every update; they now come from PropertyNotify events on a connection of their own.
+After ImGui builds a frame, mangoapp compares a hash of the draw data with the last swapped
+one and skips the GL draw and swap when it is equal, so Xwayland and gamescope get no commit
+for it. Resize, refresh, config, property and font changes force a draw.
+---
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index 7d0e4d4..25b15d6 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -27,6 +27,8 @@
+ #include <X11/Xatom.h>
+ #include <X11/Xlib.h>
+ #include <poll.h>
++#include <atomic>
++#include <cstring>
+ 
+ using namespace std;
+ 
+@@ -51,52 +53,59 @@ static uint8_t raw_msg[1024] = {0};
+ static std::chrono::steady_clock::time_point settle_at;
+ static bool settle_pending = false;
+ static uint32_t screenWidth, screenHeight;
+-static std::atomic_bool g_x_dead{false};
+-
+-static bool x_connection_ok(Display* dpy) {
+-    if (!dpy)
+-        return false;
+-
+-    int fd = XConnectionNumber(dpy);
+-    if (fd < 0)
+-        return false;
+-
+-    pollfd p{fd, 0, 0};
+-    if (poll(&p, 1, 0) < 0)
+-        return false;
+-
+-    return (p.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0;
+-}
+-
+-static unsigned int get_prop(const char* propName){
+-    if (g_x_dead.load())
+-        return -1;
+-
+-    Display *x11_display = glfwGetX11Display();
+-    // Make sure Xorg display is still there before continuing
+-    if (!x_connection_ok(x11_display)) {
+-        g_x_dead.store(true);
+-        return -1;
+-    }
+-
+-    Atom gamescope_focused = XInternAtom(x11_display, propName, false);
+-    auto scr = DefaultScreen(x11_display);
+-    auto root = RootWindow(x11_display, scr);
++static const char *const watched_props[] = {
++    "GAMESCOPE_FOCUSED_APP_GFX",
++    "GAMESCOPE_COLOR_APP_WANTS_HDR_FEEDBACK",
++    "GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK",
++};
++static std::atomic<unsigned int> prop_values[3] = {{(unsigned)-1}, {(unsigned)-1}, {(unsigned)-1}};
++static std::atomic_bool force_draw{false};
++
++static unsigned int read_root_prop(Display* dpy, Atom atom){
+     Atom actual;
+     int format;
+     unsigned long n, left;
+-    uint64_t *data;
+-    int result = XGetWindowProperty(x11_display, root, gamescope_focused, 0L, 1L, false,
+-                            XA_CARDINAL, &actual, &format,
+-                            &n, &left, ( unsigned char** )&data);
+-
+-    if (result == Success && data != NULL){
+-        unsigned int i;
+-        memcpy(&i, data, sizeof(unsigned int));
+-        XFree((void *) data);
+-        return i;
++    unsigned char *data = nullptr;
++    unsigned int value = -1;
++    int result = XGetWindowProperty(dpy, DefaultRootWindow(dpy), atom, 0L, 1L, false, XA_CARDINAL, &actual,
++                                    &format, &n, &left, &data);
++    if (result == Success && data) {
++        memcpy(&value, data, sizeof(value));
++        XFree(data);
++    }
++    return value;
++}
++
++static void request_redraw();
++
++// Own connection: the properties arrive as events instead of being read with a round trip at every update.
++static void prop_thread(){
++    Display* dpy = XOpenDisplay(nullptr);
++    if (!dpy)
++        return;
++    Atom atoms[3];
++    for (int i = 0; i < 3; i++)
++        atoms[i] = XInternAtom(dpy, watched_props[i], False);
++    XSelectInput(dpy, DefaultRootWindow(dpy), PropertyChangeMask);
++    for (int i = 0; i < 3; i++)
++        prop_values[i] = read_root_prop(dpy, atoms[i]);
++    request_redraw();
++    XEvent ev;
++    while (!XNextEvent(dpy, &ev)) {
++        if (ev.type != PropertyNotify)
++            continue;
++        for (int i = 0; i < 3; i++) {
++            if (ev.xproperty.atom != atoms[i])
++                continue;
++            unsigned int value = ev.xproperty.state == PropertyDelete ? (unsigned)-1 : read_root_prop(dpy, atoms[i]);
++            if (prop_values[i].exchange(value) != value) {
++                if (i == 0)
++                    steam_focused = !get_params()->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam] && value == 769;
++                force_draw = true;
++                request_redraw();
++            }
++        }
+     }
+-    return -1;
+ }
+ 
+ static void request_redraw(){
+@@ -139,12 +148,14 @@ static void ctrl_thread(){
+                 break;
+             case 1:
+                 parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), false);
++                force_draw = true;
+                 request_redraw();
+                 break;
+             case 2:
+                 break;
+             case 3:
+                 parse_overlay_config(&params, getenv("MANGOHUD_CONFIG"), false);
++                force_draw = true;
+                 request_redraw();
+                 break;
+         }
+@@ -201,7 +212,7 @@ static void msg_read_thread(){
+     uint32_t previous_game_pid = 0;
+     using clk = std::chrono::steady_clock;
+     uint64_t last_update = ~0ull;
+-    clk::time_point last_wake, last_focus_check;
++    clk::time_point last_wake;
+     bool last_focused = false;
+ 
+     while (1){
+@@ -237,15 +248,7 @@ static void msg_read_thread(){
+                     }
+                     bool redraw = false;
+                     auto now = clk::now();
+-                    if (!real_params->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam]){
+-                        // Steam's UI taking focus is still seen within 50 ms; the property read is a round trip to X.
+-                        if (now - last_focus_check >= std::chrono::milliseconds(50)) {
+-                            last_focus_check = now;
+-                            steam_focused = get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
+-                        }
+-                    } else {
+-                        steam_focused = false;
+-                    }
++                    steam_focused = !real_params->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam] && prop_values[0] == 769;
+                     if (steam_focused != last_focused) {
+                         last_focused = steam_focused;
+                         redraw = true;
+@@ -324,8 +327,40 @@ static void shutdown(GLFWwindow* window){
+ }
+ 
+ static void get_atom_info(){
+-    HUDElements.hdr_status = get_prop("GAMESCOPE_COLOR_APP_WANTS_HDR_FEEDBACK");
+-    HUDElements.refresh = get_prop("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK");
++    HUDElements.hdr_status = prop_values[1];
++    HUDElements.refresh = prop_values[2];
++}
++
++static uint64_t hash_bytes(uint64_t h, const void* data, size_t size){
++    const unsigned char* p = (const unsigned char*) data;
++    for (; size >= 8; size -= 8, p += 8) {
++        uint64_t w;
++        memcpy(&w, p, 8);
++        h = ((h ^ w) * 0x9E3779B97F4A7C15ull);
++        h ^= h >> 29;
++    }
++    uint64_t tail = size;
++    memcpy(&tail, p, size);
++    return (h ^ tail ^ (size << 56)) * 0x9E3779B97F4A7C15ull;
++}
++
++// Hash of everything that decides the pixels of the HUD.
++static uint64_t draw_data_hash(const ImDrawData* d){
++    uint64_t h = hash_bytes(0, &d->DisplaySize, sizeof(d->DisplaySize));
++    h = hash_bytes(h, &d->FramebufferScale, sizeof(d->FramebufferScale));
++    for (int i = 0; i < d->CmdListsCount; i++) {
++        const ImDrawList* l = d->CmdLists[i];
++        h = hash_bytes(h, l->VtxBuffer.Data, l->VtxBuffer.Size * sizeof(ImDrawVert));
++        h = hash_bytes(h, l->IdxBuffer.Data, l->IdxBuffer.Size * sizeof(ImDrawIdx));
++        for (const ImDrawCmd& c : l->CmdBuffer) {
++            h = hash_bytes(h, &c.ClipRect, sizeof(c.ClipRect));
++            h = hash_bytes(h, &c.TextureId, sizeof(c.TextureId));
++            h = hash_bytes(h, &c.VtxOffset, sizeof(c.VtxOffset));
++            h = hash_bytes(h, &c.IdxOffset, sizeof(c.IdxOffset));
++            h = hash_bytes(h, &c.ElemCount, sizeof(c.ElemCount));
++        }
++    }
++    return h;
+ }
+ 
+ static bool render(GLFWwindow* window, overlay_params& real_params) {
+@@ -337,6 +372,7 @@ static bool render(GLFWwindow* window, overlay_params& real_params) {
+         sw_stats.font_params_hash = params.font_params_hash;
+         create_fonts(nullptr, params, sw_stats.font_small, sw_stats.font_text, sw_stats.font_secondary);
+         ImGui_ImplOpenGL3_CreateFontsTexture();
++        force_draw = true;
+     }
+     ImGui_ImplGlfw_NewFrame();
+     ImGui_ImplOpenGL3_NewFrame();
+@@ -385,8 +421,8 @@ int main(int, char**)
+     Window x11_window = glfwGetX11Window(window);
+     Atom overlay_atom = XInternAtom (x11_display, GamescopeOverlayProperty, False);
+ 
+-    glfwSetWindowSizeCallback(window, [](GLFWwindow*, int, int){ request_redraw(); });
+-    glfwSetWindowRefreshCallback(window, [](GLFWwindow*){ request_redraw(); });
++    glfwSetWindowSizeCallback(window, [](GLFWwindow*, int, int){ force_draw = true; request_redraw(); });
++    glfwSetWindowRefreshCallback(window, [](GLFWwindow*){ force_draw = true; request_redraw(); });
+ 
+     // Setup Platform/Renderer backends
+     int control_client = -1;
+@@ -421,6 +457,7 @@ int main(int, char**)
+     HUDElements.vendorID = vendorID;
+     init_system_info();
+     sw_stats.engine = EngineTypes::GAMESCOPE;
++    std::thread(prop_thread).detach();
+     std::thread(msg_read_thread).detach();
+     std::thread(ctrl_thread).detach();
+     if (!logger) logger = std::make_unique<Logger>(&params);
+@@ -428,6 +465,8 @@ int main(int, char**)
+     uint32_t value = 1;
+     XChangeProperty(x11_display, x11_window, noFocusAtom, XA_CARDINAL, 32,
+                     PropModeReplace, (unsigned char *)&value, 1);
++    uint64_t last_hash = 0;
++    bool last_hash_valid = false;
+     // Main loop
+     while (!glfwWindowShouldClose(window)){
+         // Nothing else reads this connection's X events; unread ones stay queued in memory for good.
+@@ -438,6 +477,7 @@ int main(int, char**)
+             if (mangoapp_paused){
+                 glfwShowWindow(window);
+                 hud_cleared = false;
++                last_hash_valid = false;
+                 render(window, *real_params);
+                 uint32_t value = 1;
+                 XChangeProperty(x11_display, x11_window, overlay_atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&value, 1);
+@@ -494,8 +534,13 @@ int main(int, char**)
+                     process_control_socket(control_client, params);
+                 }
+             }
+-            // Rendering
+             ImGui::Render();
++            // Same pixels as the last swap: nothing to draw, swap, or for Xwayland and gamescope to commit.
++            uint64_t hash = draw_data_hash(ImGui::GetDrawData());
++            if (!force_draw.exchange(false) && last_hash_valid && hash == last_hash)
++                continue;
++            last_hash = hash;
++            last_hash_valid = true;
+             glEnable(GL_DEPTH_TEST);
+             glEnable(GL_BLEND);
+             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+@@ -513,6 +558,7 @@ int main(int, char**)
+             XChangeProperty(x11_display, x11_window, overlay_atom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&value, 1);
+             XSync(x11_display, 0);
+             mangoapp_paused = true;
++            last_hash_valid = false;
+             // pause all GPUs threads
+             if (gpus)
+                 for (auto gpu : gpus->available_gpus)
+diff --git a/src/keybinds.h b/src/keybinds.h
+index cbf095b..79f3e4f 100644
+--- a/src/keybinds.h
++++ b/src/keybinds.h
+@@ -2,6 +2,9 @@
+ #ifndef MANGOHUD_KEYBINDS_H
+ #define MANGOHUD_KEYBINDS_H
+ 
++#include <chrono>
++#include <vector>
++
+ #ifdef HAVE_X11
+ #include "shared_x11.h"
+ #include "loaders/loader_x11.h"
+@@ -33,11 +36,17 @@ static inline bool keys_are_pressed(const std::vector<KeySym>& keys)
+     #if defined(HAVE_X11)
+     if (init_x11())
+     {
+-        char keys_return[32];
++        // The keymap query is a round trip to the X server; one answer serves all the keybinds of a check.
++        static char keys_return[32];
++        static std::chrono::steady_clock::time_point queried;
+         size_t pressed = 0;
+ 
+         auto libx11 = get_libx11();
+-        libx11->XQueryKeymap(get_xdisplay(), keys_return);
++        auto now = std::chrono::steady_clock::now();
++        if (now - queried > std::chrono::milliseconds(20)) {
++            libx11->XQueryKeymap(get_xdisplay(), keys_return);
++            queried = std::chrono::steady_clock::now();
++        }
+ 
+         for (KeySym ks : keys) {
+             KeyCode kc2 = libx11->XKeysymToKeycode(get_xdisplay(), ks);

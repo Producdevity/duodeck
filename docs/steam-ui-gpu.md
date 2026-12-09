@@ -71,6 +71,10 @@ patches in `packages/mangohud`:
 - `0004`: mangoapp redrew for every frame of the app. It now redraws when the sampling period updates the values, and at
   most every 80 ms while the level draws graphs. Over a 60 fps game, level 1 costs about 100 ms/s of CPU in mangoapp,
   Xwayland and gamescope instead of about 360 (Mindustry, Brotato).
+- `0005`: the keybind check asked X for the keymap once per keybind, and three gamescope root properties were read by
+  round trip. Now one keymap query per check and the properties arrive as events on a second X connection. mangoapp
+  also skips the GL draw and swap when ImGui's draw data is unchanged. Level 1 over a 60 fps game costs about 55 ms/s
+  in the three processes instead of about 100 (Mindustry, Brotato); fps unchanged.
 
 Overlay at level 1, home screen with D-pad left and right: 35.9 frames per s after against 30.4 before; idle CPU 12-13 %
 against 17-21 %. Over a game the gain is within the spread.
