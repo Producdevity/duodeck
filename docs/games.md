@@ -330,7 +330,7 @@ Games from the library that had never been played, installed and started. "Slowe
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Gamepad works. 44.3-45.7 fps at the title, 36.4 fps in the first area; main thread 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title |
 | Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The shipped profile, no launch options |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Plays. Opening tram ride 44.8 fps (35.2 shown), walking 43.7 fps. Steam's default layout gives it only a gamepad, which the menu and the sticks ignore. [Gamepad in GoldSrc](#gamepad-in-goldsrc) | Controller layout "Keyboard (WASD) and Mouse" |
-| Portal | Linux 32-bit (Source 2007), FEX | About 16 fps in the first cell and 6 where portals are open at its own settings. [Portal](#portal-source) | The shipped profile; lower settings are an opt-in |
+| Portal | Linux 32-bit (Source 2007), FEX | About 27 fps in the first cell and 13 where portals are open at its own settings. [Portal](#portal-source) | The shipped profile; lower settings are an opt-in |
 | Mindustry | Linux (Java 25) on arm64 Java | Gamepad works. 55.2-59.3 fps in Ground Zero | `duodeck-java %command%` |
 
 - Half-Life: Blue Shift under Proton 11.0 ARM64 stops with "Failed to create SDL Window, unsupported video mode".
@@ -394,8 +394,8 @@ delayed"); the next start fetches the other depots. Before the game starts, Stea
 "Processing Vulkan shaders", which wait for A (Skip); the game's own window follows 70-85 s later and the first picture of
 a map 95-105 s after that, because the game compiles its shaders at load as translated x86 code.
 
-Test spot: the opening cell of `testchmb_a_00` (`+map testchmb_a_00`). Once the portals open, the frame time is about 3.7
-times higher (about 30 ms before, 110-150 ms after), so each row has two numbers: cell closed / portals open.
+Test spot: the opening cell of `testchmb_a_00` (`+map testchmb_a_00`). Once the portals open, the frame time is about twice as
+long (median 35 ms before, 74 ms after), so each row has two numbers: cell closed / portals open.
 
 At the game's own settings (the first table), then with the lower settings of the opt-in below (the second):
 
@@ -403,9 +403,11 @@ At the game's own settings (the first table), then with the lower settings of th
 |---|---|
 | Linux program under FEX, no options, the game's automatic (highest) settings | 14.5 / 4.7, 4.6 |
 | `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 |
-| **shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread** | **16.4 / 6.2, 6.2** |
+| shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread | 16.4 / 6.2, 6.2 |
+| **the same with Mesa 26.3.1-3.9** | **27.1 / 12.7** (two runs) |
 
-Mesa's `0012` ([packages/mesa](../packages/mesa/README.md)) stops sRGB switches from splitting Panfrost's MSAA batches.
+Mesa's `0012` ([packages/mesa](../packages/mesa/README.md)) stops sRGB switches from splitting Panfrost's MSAA batches;
+the rows above the last were measured before it.
 Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps before, 28.4 / 12.4 after.
 
 | Lower settings (opt-in), with | fps, cell closed / portals open |
@@ -415,8 +417,8 @@ Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps befor
 | plus Mesa's GL worker thread | 38.8 / 11.4, 10.9 |
 | the shipped FEX settings | 40.5 / 11.1, 11.2 |
 
-Runs of one recipe differ by about 2 fps. At the game's own settings the shipped route runs at about 16 fps in the
-cell and 6 where portals are open; the lower settings give about 40 and 11.
+Runs of one recipe differ by about 2 fps. At the game's own settings the shipped route runs at about 27 fps in the
+cell and 13 where portals are open; the lower settings gave about 40 and 11 before Mesa's `0012`.
 
 Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or, with the shipped profile, `duodeck-linux-scout`
 ([Game profiles](profiles.md)). The shipped profile sets the FEX and Mesa settings only; the game keeps its own
