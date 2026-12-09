@@ -439,6 +439,11 @@ fixed spot and angle (`setpos`/`setang`, with `god` and `notarget`) and measured
 
 Only the first cell is held back by the GPU; everywhere else the main thread (translated x86 code) is the limit.
 
+Memory ordering off is worth 6-58 % per map (median 20 %) over on. Two passes of all 18 story maps with each
+setting showed no crash, hang, new console error or picture difference. Standing still barely exercises the physics
+and AI threads, and the public Source SDK code has two hand-offs that rely on x86 ordering, both when a map or model
+first loads, so a rare crash there is possible; a crash report with ordering off is the first thing to check.
+
 Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or `duodeck-linux-scout`; the shipped profile
 ([Game profiles](profiles.md)) applies with either. It sets the FEX and Mesa settings only; the game keeps its own
 resolution and graphics settings (the automatic setup chose 4x MSAA, 16x anisotropic filtering, full HDR, motion blur,
