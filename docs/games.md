@@ -330,7 +330,7 @@ Games from the library that had never been played, installed and started. "Slowe
 | Titan Souls | Windows only (OpenGL), Proton 11.0 ARM64 | Gamepad works. 44.3-45.7 fps at the title, 36.4 fps in the first area; main thread 86 % of a core, mostly x86 code under FEX | `FEX_TSOENABLED=0 %command%`: 48.3-48.4 fps at the title |
 | Half-Life | Linux 32-bit (GoldSrc), FEX | Touch moves the main menu. [Half-Life](#half-life-goldsrc) | The shipped profile, no launch options |
 | Half-Life: Blue Shift | Linux 32-bit (GoldSrc), FEX | Plays. Opening tram ride 44.8 fps (35.2 shown), walking 43.7 fps. Steam's default layout gives it only a gamepad, which the menu and the sticks ignore. [Gamepad in GoldSrc](#gamepad-in-goldsrc) | Controller layout "Keyboard (WASD) and Mouse" |
-| Portal | Linux 32-bit (Source 2007), FEX | About 27 fps in the first cell and 13 where portals are open at its own settings. [Portal](#portal-source) | The shipped profile; lower settings are an opt-in |
+| Portal | Linux 32-bit (Source 2007), FEX | About 27 fps in the first cell and 13-20 fps in later chambers at its own settings. [Portal](#portal-source) | The shipped profile; lower settings are an opt-in |
 | Mindustry | Linux (Java 25) on arm64 Java | Gamepad works. 55.2-59.3 fps in Ground Zero | `duodeck-java %command%` |
 
 - Half-Life: Blue Shift under Proton 11.0 ARM64 stops with "Failed to create SDL Window, unsupported video mode".
@@ -407,7 +407,7 @@ At the game's own settings (the first table), then with the lower settings of th
 | `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 |
 | shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread | 16.4 / 6.2, 6.2 |
 | the same with Mesa 26.3.1-3.9, but memory ordering on | 26.6 / 11.8 (three runs) |
-| **shipped: the same with memory ordering off** | **28.4 / 14.2** (six runs) |
+| the same with memory ordering off | 28.4 / 14.2 (six runs) |
 
 Mesa's `0012` ([packages/mesa](../packages/mesa/README.md)) stops sRGB switches from splitting Panfrost's MSAA batches;
 the rows above the last two were measured before it. Until the profile also reached Valve's runtime tool, the game ran
@@ -423,8 +423,21 @@ Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps befor
 | plus Mesa's GL worker thread | 38.8 / 11.4, 10.9 |
 | the shipped FEX settings | 40.5 / 11.1, 11.2 |
 
-Runs of one recipe differ by about 2 fps. At the game's own settings the shipped route runs at about 28 fps in the
-cell and 14 where portals are open; the lower settings gave about 40 and 11 before Mesa's `0012`.
+Runs of one recipe differ by about 2 fps. The lower settings gave about 40 and 11 before Mesa's `0012`.
+
+Shipped build across the game, at its own settings: six maps in one launch, each loaded with `map`, the player put at a
+fixed spot and angle (`setpos`/`setang`, with `god` and `notarget`) and measured standing still for 15 s; three launches.
+
+| Map | View | fps, median (range) | Main thread / fragment unit, ms per frame |
+|---|---|---|---|
+| `testchmb_a_00` | inside the first cell | 27.0 (26.1-27.5) | 31 / 32 |
+| `testchmb_a_01` | through an open portal | 19.3 (18.1-19.4) | 40 / 40 |
+| `testchmb_a_07` | over the chamber | 14.0 (13.6-16.2) | 55 / 46 |
+| `testchmb_a_11` | chamber with turrets | 19.9 (18.2-20.0) | 44 / 39 |
+| `testchmb_a_14` | the large chamber | 13.7 (13.6-14.3) | 60 / 42 |
+| `escape_02` | GLaDOS's chamber | 12.8 (12.4-15.1) | 72 / 38 |
+
+Only the first cell is held back by the GPU; everywhere else the main thread (translated x86 code) is the limit.
 
 Portal uses the Steam Linux Runtime (`steamlinuxruntime`) or `duodeck-linux-scout`; the shipped profile
 ([Game profiles](profiles.md)) applies with either. It sets the FEX and Mesa settings only; the game keeps its own
