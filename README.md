@@ -19,8 +19,8 @@ On a development RG DS:
 - Windows games run with DuoDeck's Proton (Valve's 11.0-3 for ARM64, [patched](packages/duodeck-proton/README.md)): Direct3D 8 and 9 on WineD3D, Direct3D 10 and 11 on DXVK-Sarek. Balatro's main menu runs at about 35 fps with its bloom and CRT effects at the maximum.
 - x86 Linux games run under Steam's FEX. VVVVVV runs at 60 fps.
 - PortMaster ports and emulators show up in the Steam library.
-- Steam's performance overlay and brightness slider work. Steam's Sleep and closing the lid suspend with `s2idle`; the lid
-  and the power key wake it.
+- Steam's performance overlay and brightness slider work. Steam's Sleep and closing the lid suspend with `s2idle`; a
+  button press wakes it.
 - Steam's battery indicator shows the time to full while charging and the time left on battery (`duodeck-vpower` feeds
   Steam's `/run/vpower`).
 

@@ -1,0 +1,29 @@
+arm64: dts: rg-ds: wake from sleep with the buttons
+
+Only the lid, the power key and the charger were wake sources. The face buttons, the D-pad, Start, Select and Menu
+now are too.
+
+--- a/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts
++++ b/arch/arm64/boot/dts/rockchip/rk3568-anbernic-rg-ds.dts
+@@ -531,6 +531,21 @@
+ 	status = "okay";
+ };
+ 
++/* The shoulder, stick and volume buttons can be pressed with the lid closed, so they do not wake the device. */
++&gpio_keys_control {
++	button-a { wakeup-source; };
++	button-b { wakeup-source; };
++	button-down { wakeup-source; };
++	button-left { wakeup-source; };
++	button-menu { wakeup-source; };
++	button-right { wakeup-source; };
++	button-select { wakeup-source; };
++	button-start { wakeup-source; };
++	button-up { wakeup-source; };
++	button-x { wakeup-source; };
++	button-y { wakeup-source; };
++};
++
+ &gpu {
+ 	mali-supply = <&vdd_gpu>;
+ 	status = "okay";

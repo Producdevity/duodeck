@@ -76,10 +76,12 @@ trackpads through a uinput device and a patched InputPlumber; see [docs/bottom-s
 - Audio: RK817 codec (ALSA card `rk817_ext`).
 - Wi-Fi: Realtek RTL8821CS on SDIO (`rtw88_8821cs`).
 - **Sleep**: the kernel offers `s2idle` and `deep`. Steam's Sleep, idle sleep and closing the lid suspend with `s2idle`
-  (`/etc/systemd/sleep.conf.d/50-duodeck.conf`); the lid and the power key wake it. `s2idle` is verified with an RTC wake
-  (200 s, kernel 7.2.11). `deep` does not come back: a `deep` suspend with a 20 s RTC alarm stayed asleep through the
-  alarm and a power key press, and the device had to be powered off by holding the power key (the kernel has no RAM console, so the
-  hang point is unknown).
+  (`/etc/systemd/sleep.conf.d/50-duodeck.conf`). The face buttons, the D-pad, Start, Select and Menu wake it
+  ([0006](patches/0006-dts-rg-ds-wake-from-sleep-with-the-buttons.patch)), and so does plugging in or unplugging the
+  charger. The power key and the lid are set up as wake sources but not yet tried on a sleeping device. The shoulder,
+  stick and volume buttons do not wake it, because they can be pressed with the lid closed. `deep` does not
+  come back: a `deep` suspend with a 20 s RTC alarm stayed asleep through the alarm and a power key press, and the
+  device had to be powered off by holding the power key (the kernel has no RAM console, so the hang point is unknown).
   - Before sleeping, InputPlumber unplugs its virtual Deck pad (`inputplumber-suspend.service`), because `vhci_hcd`
     refuses to suspend with a device attached (`-EBUSY`).
   - After a sleep Steam started, the sleep hook (`/usr/lib/systemd/system-sleep/duodeck`) tells Steam's UI the system resumed
