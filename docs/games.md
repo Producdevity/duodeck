@@ -207,8 +207,8 @@ x86 Linux games run on DuoDeck's build of the FEX version in Steam's FEX tool (`
 speed changes: an indirect x86 jump or call branches straight to the code of the target it saw first instead of looking
 it up each time; translated blocks no longer store their header on entry (signal handling finds it from the code
 address); and a 32-bit call to a `get_pc_thunk` (how 32-bit libraries read their own address) becomes a plain move.
-Portal on the RG DS (Balanced), where the portals are open: 12.0 -> 13.0 fps from the first, +3-4 % more from the
-second; on Performance the third takes the view through a portal from 13.5 to 14.3 fps.
+Portal on the RG DS (Balanced), where the portals are open: 11.7 -> 12.5 fps from the first, nothing measurable from the
+second; on Performance the third takes the view through a portal from 13.4 to 13.9 fps.
 
 Since the tool turned the disk cache on, two fixes keep Linux games starting. Blocks loaded from the cache are indexed
 like new ones; before 2612-4 a game with a warm cache crashed at start. A process that forks no longer hangs when FEX's
@@ -400,6 +400,10 @@ a map 95-105 s after that, because the game compiles its shaders at load as tran
 Test spot: the opening cell of `testchmb_a_00` (`+map testchmb_a_00`). Once the portals open, the frame time is about twice as
 long (median 35 ms before, 74 ms after), so each row has two numbers: cell closed / portals open.
 
+Until 2026-12-10 some launches had no sound (fixed in [packages/wireplumber](../packages/wireplumber)), and a silent Portal
+runs faster: the main thread saves 2-12 ms per frame. Figures marked † come from silent launches, so only the difference
+between them counts. For the settings tables before Mesa's `0012` it is not known.
+
 At the game's own settings (the first table), then with the lower settings of the opt-in below (the second):
 
 | Setting | fps, cell closed / portals open |
@@ -408,14 +412,13 @@ At the game's own settings (the first table), then with the lower settings of th
 | `FEX_TSOENABLED=0` | 17.1 / 5.5, 5.8 |
 | shipped: `FEX_TSOENABLED=0`, pass-through, `Multiblock:1` and the worker thread | 16.4 / 6.2, 6.2 |
 | the same with Mesa 26.3.1-3.9, but memory ordering on | 26.6 / 11.8 (three runs) |
-| the same with memory ordering off | 28.4 / 14.2 (six runs) |
+| the same with memory ordering off | 27.5 / 13.4 (one run) |
 
 Mesa's `0012` ([packages/mesa](../packages/mesa/README.md)) stops sRGB switches from splitting Panfrost's MSAA batches;
 the rows above the last two were measured before it. Until the profile also reached Valve's runtime tool, the game ran
-with memory ordering on (the second-to-last row). Turning it off takes the main thread from 32 to 25 ms per frame with
-the cell closed and from 73 to 56 ms with portals open; with the cell closed the fragment unit (31 ms, 88 % busy) is now
-the limit.
-Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps before, 28.4 / 12.4 after.
+with memory ordering on (the second-to-last row). Turning it off takes the main thread from 32 to 27 ms per frame with
+the cell closed and from 73 to 61 ms with portals open; with the cell closed the fragment unit (31 ms) is now the limit.
+Turning on the spot in the cell at the game's own settings: 19.8 / 7.1 fps before `0012`, 28.4 / 12.4 after (all †).
 
 | Lower settings (opt-in), with | fps, cell closed / portals open |
 |---|---|
@@ -428,21 +431,21 @@ Runs of one recipe differ by about 2 fps. The lower settings gave about 40 and 1
 
 Shipped build (Mesa 26.3.1-3.10) across the game, at its own settings: six maps in one launch, each loaded with `map`,
 the player put at a fixed spot and angle (`setpos`/`setang`, with `god` and `notarget`) and measured standing still
-for 15 s; three launches.
+for 15 s; two launches with sound.
 
-| Map | View | fps, median (range) | Main thread / fragment unit, ms per frame |
+| Map | View | fps, mean (range) | Main thread / fragment unit, ms per frame |
 |---|---|---|---|
-| `testchmb_a_00` | inside the first cell | 27.3 (27.3-28.6) | 31 / 29 |
-| `testchmb_a_01` | through an open portal | 19.3 (15.8-21.5) | 40 / 36 |
-| `testchmb_a_07` | over the chamber | 15.8 (15.7-16.1) | 55 / 44 |
-| `testchmb_a_11` | chamber with turrets | 19.8 (19.4-20.9) | 44 / 36 |
-| `testchmb_a_14` | the large chamber | 13.5 (13.1-14.5) | 60 / 40 |
-| `escape_02` | GLaDOS's chamber | 13.5 (13.2-15.8) | 69 / 36 |
+| `testchmb_a_00` | inside the first cell | 27.3 (27.3-27.3) | 31 / 29 |
+| `testchmb_a_01` | through an open portal | 17.5 (15.8-19.3) | 40 / 35 |
+| `testchmb_a_07` | over the chamber | 15.9 (15.7-16.1) | 55 / 44 |
+| `testchmb_a_11` | chamber with turrets | 19.6 (19.4-19.8) | 44 / 36 |
+| `testchmb_a_14` | the large chamber | 13.3 (13.1-13.5) | 61 / 40 |
+| `escape_02` | GLaDOS's chamber | 13.4 (13.2-13.5) | 69 / 36 |
 
 The main thread (translated x86 code) is the limit on every map. Mesa's `0013` took the fragment unit's time down by
 1.6-3.6 ms per frame; before it, the first cell was held back by the GPU (32 ms) at the same fps.
 
-Memory ordering off is worth 6-58 % per map (median 20 %) over on. Two passes of all 18 story maps with each
+Memory ordering off is worth 7-42 % per map (median 15 %) over on. Two passes of all 18 story maps with each
 setting showed no crash, hang, new console error or picture difference. Standing still barely exercises the physics
 and AI threads, and the public Source SDK code has two hand-offs that rely on x86 ordering, both when a map or model
 first loads, so a rare crash there is possible; a crash report with ordering off is the first thing to check.
@@ -535,7 +538,8 @@ Balatro's menu (35.5 fps, Proton 11.0 ARM64) is limited by the GPU core, not by 
   blob trains LPDDR3 higher, so a faster clock would need a patched loader running the memory out of spec. Balatro's menu
   moves about 1.1 GiB/s, about 16 % of the peak, and stays at 30.8-30.9 fps at 780 and 920 MHz (GPU capped at 600 MHz by
   the Balanced profile). Portal is memory-latency bound. At 1608 MHz CPU, going from 780 to 920 MHz raises the open view
-  from 38.1 to 42.4 fps and the portal view from 11.7 to 12.9 fps, about 11 % for 18 % more clock. Cache misses per
+  from 38.1 to 42.4 fps and the portal view from 11.7 to 12.9 fps (launches without sound, see [Portal](#portal-source)),
+  about 11 % for 18 % more clock. Cache misses per
   instruction stay the same, and three runs per rate do not overlap.
 - **Heat.** Over 8 minutes at the menu the temperatures rose from 65 to 69.4 °C and the frame rate slid from 35.35 to
   35.06 fps. Both zones start throttling at 70 °C; longer sessions were not measured.
