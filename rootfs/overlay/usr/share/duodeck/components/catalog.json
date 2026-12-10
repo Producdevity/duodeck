@@ -1,10 +1,5 @@
 {
  "schema": 1,
- "hosting": {
-  "base_url": "",
-  "identity": "duodeck",
-  "signers": "/usr/share/duodeck/components/allowed_signers"
- },
  "proton": {
   "name": "Proton",
   "description": "The Windows compatibility layer every DuoDeck tool runs. Valve's comes from Steam; GE-Proton adds media codecs and game fixes.",
@@ -51,32 +46,42 @@
     {
      "id": "sarek",
      "name": "DXVK-Sarek",
-     "type": "github",
      "repo": "pythonlover02/DXVK-Sarek",
      "asset": "^dxvk-sarek-v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar\\.gz$",
-     "min": "1.13.0",
+     "min": "1.11.0",
      "env": {"DXVK_LOG_LEVEL": "none"},
      "verdicts": [
-      {"min": "1.13.0", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-11-28)"}
+      {"min": "1.13.0", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-11-28)"},
+      {"result": "fails", "note": "Requested feature level not supported on this GPU"}
      ]
     },
     {
      "id": "sarek-async",
      "name": "DXVK-Sarek async",
-     "type": "github",
      "repo": "pythonlover02/DXVK-Sarek",
      "asset": "^dxvk-sarek-(?:dy)?async-v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar\\.gz$",
-     "min": "1.12.0",
+     "min": "1.11.0",
      "env": {"DXVK_LOG_LEVEL": "none"},
      "verdicts": [
-      {"min": "1.12.0", "result": "works", "note": "Direct3D 11 test program ran on the RG DS (2026-11-28); DXVK_ASYNC=1 turns async on"}
+      {"min": "1.12.0", "result": "works", "note": "Direct3D 11 test program ran on the RG DS (2026-11-28); DXVK_ASYNC=1 turns async on"},
+      {"result": "fails", "note": "Requested feature level not supported on this GPU"}
+     ]
+    },
+    {
+     "id": "dxvk",
+     "name": "DXVK",
+     "repo": "doitsujin/dxvk",
+     "asset": "^dxvk-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar\\.gz$",
+     "min": "2.6.2",
+     "verdicts": [
+      {"result": "fails", "note": "The GPU lacks Vulkan features DXVK 2 and 3 require (fillModeNonSolid and others)"}
      ]
     }
    ]
   },
   "fex": {
    "name": "x86 emulation (FEX)",
-   "description": "Runs the x86 and x86-64 code of Windows games under Proton. Builds of upstream FEX releases, made by DuoDeck.",
+   "description": "Runs the x86 and x86-64 code of Windows games under Proton. Upstream FEX releases, plain and with DuoDeck's patches.",
    "format": "tree",
    "files": {
     "aarch64-windows/libarm64ecfex.dll": "files/lib/wine/aarch64-windows/libarm64ecfex.dll",
@@ -90,12 +95,31 @@
     "notes": "Valve's build inside Proton 11.0 (ARM64)."
    },
    "sources": [
-    {"id": "fex", "name": "FEX", "type": "duodeck"}
+    {
+     "id": "fex",
+     "name": "FEX",
+     "repo": "Producdevity/duodeck",
+     "tag": "components",
+     "asset": "^fex-([0-9][0-9.]*)\\.tar\\.xz$",
+     "verdicts": [
+      {"min": "2611.1", "max": "2612", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-12-10)"}
+     ]
+    },
+    {
+     "id": "fex-duodeck",
+     "name": "FEX (DuoDeck)",
+     "repo": "Producdevity/duodeck",
+     "tag": "components",
+     "asset": "^fex-duodeck-([0-9][0-9.-]*)\\.tar\\.xz$",
+     "verdicts": [
+      {"min": "2612-4", "max": "2612-4", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-12-10)"}
+     ]
+    }
    ]
   },
   "mesa": {
    "name": "GPU driver (Mesa)",
-   "description": "Panfrost (OpenGL) and PanVK (Vulkan) for the Mali-G52, for games run through Proton. Builds made by DuoDeck.",
+   "description": "Panfrost (OpenGL) and PanVK (Vulkan) for the Mali-G52, for games run through Proton. Upstream Mesa, plain and with DuoDeck's patches.",
    "format": "tree",
    "force_env": {
     "VK_DRIVER_FILES": "{path}/share/vulkan/icd.d/panfrost_icd.json",
@@ -108,11 +132,42 @@
     "LD_LIBRARY_PATH": "{path}/lib"
    },
    "stock": {
-    "name": "System Mesa (Arch Linux ARM)",
+    "name": "System Mesa (DuoDeck's build)",
     "notes": "The driver Steam, gamescope and every game use unless a game picks another one."
    },
+   "preferred_source": "mesa-duodeck",
    "sources": [
-    {"id": "mesa", "name": "Mesa", "type": "duodeck"}
+    {
+     "id": "mesa-duodeck",
+     "name": "Mesa (DuoDeck)",
+     "repo": "Producdevity/duodeck",
+     "tag": "components",
+     "asset": "^mesa-duodeck-([0-9].*)\\.tar\\.xz$",
+     "verdicts": [
+      {"min": "26.3.2", "max": "26.3.2", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-12-10)"}
+     ]
+    },
+    {
+     "id": "mesa",
+     "name": "Mesa",
+     "repo": "Producdevity/duodeck",
+     "tag": "components",
+     "asset": "^mesa-([0-9].*)\\.tar\\.xz$",
+     "verdicts": [
+      {"min": "26.3.2", "max": "26.3.2", "result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-12-10)"}
+     ]
+    },
+    {
+     "id": "mesa-mpanvk",
+     "name": "mali-panvk",
+     "repo": "Producdevity/duodeck",
+     "tag": "components",
+     "asset": "^mesa-mpanvk-([0-9a-f]{8})\\.tar\\.xz$",
+     "verdicts": [
+      {"result": "works", "note": "Direct3D 9 and 11 test programs ran on the RG DS (2026-12-10)"}
+     ],
+     "nightly": true
+    }
    ]
   }
  }

@@ -9,6 +9,7 @@
   duodeck-components [--json] remove KIND VERSION [--force]
   duodeck-components [--json] set global|APPID KIND VERSION|stock|default
   duodeck-components [--json] status [APPID] [--job ID]
+  duodeck-components [--json] jobs                           running and recent background installs
   duodeck-components [--json] tools                          write the Steam compatibility tools again
   duodeck-components [--json] update [--auto]                newer releases; --auto installs them where enabled
   duodeck-components [--json] config [KEY VALUE]             auto_update.KIND on|off, channel.KIND stable|nightly
@@ -396,15 +397,16 @@ def http_get(url, accept=None, timeout=30):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def github_releases(repo, refresh=False):
-    cache = os.path.join(ROOT, "cache", "github-%s.json" % repo.replace("/", "_"))
+def github_releases(repo, tag=None, refresh=False):
+    """The repository's newest releases, or only the one with this tag."""
+    name, api = repo.replace("/", "_"), "https://api.github.com/repos/%s/releases" % repo
+    cache = os.path.join(ROOT, "cache", "github-%s%s.json" % (name, "-" + tag if tag else ""))
     data = read_json(cache)
     if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
         return data["releases"]
     try:
-        with http_get("https://api.github.com/repos/%s/releases?per_page=30" % repo,
-                      "application/vnd.github+json") as r:
-            releases = json.load(r)
+        with http_get("%s/tags/%s" % (api, tag) if tag else api + "?per_page=30", "application/vnd.github+json") as r:
+            releases = [json.load(r)] if tag else json.load(r)
     except (urllib.error.URLError, OSError, ValueError) as e:
         if data:
             return data["releases"]
@@ -420,46 +422,6 @@ def github_releases(repo, refresh=False):
     return keep
 
 
-def duodeck_index(refresh=False):
-    """Builds DuoDeck publishes itself (Mesa, FEX). The index is signed with an SSH key the image trusts."""
-    hosting = catalog().get("hosting", {})
-    base = hosting.get("base_url") or ""
-    if not base:
-        return []
-    cache = os.path.join(ROOT, "cache", "duodeck-index.json")
-    data = read_json(cache)
-    if data and not refresh and time.time() - data.get("fetched", 0) < GITHUB_TTL:
-        return data["entries"]
-    try:
-        with http_get(base.rstrip("/") + "/index.json") as r:
-            raw = r.read()
-        with http_get(base.rstrip("/") + "/index.json.sig") as r:
-            sig = r.read()
-    except (urllib.error.URLError, OSError) as e:
-        if data:
-            return data["entries"]
-        raise Failure("network", "cannot read DuoDeck's component index: %s" % e)
-    verify_signature(raw, sig, hosting)
-    entries = json.loads(raw.decode()).get("components", [])
-    write_json(cache, {"fetched": time.time(), "entries": entries})
-    return entries
-
-
-def verify_signature(raw, sig, hosting):
-    import subprocess
-    signers = hosting.get("signers")
-    if not signers or not os.path.isfile(signers):
-        raise Failure("unsigned", "no trusted signers file for DuoDeck's component index")
-    with tempfile.TemporaryDirectory() as tmp:
-        sig_path = os.path.join(tmp, "index.sig")
-        with open(sig_path, "wb") as f:
-            f.write(sig)
-        p = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", signers, "-I", hosting.get("identity", "duodeck"),
-                            "-n", "duodeck-components", "-s", sig_path], input=raw, capture_output=True)
-    if p.returncode != 0:
-        raise Failure("bad_signature", "DuoDeck's component index has no valid signature")
-
-
 def available(kind=None, refresh=False):
     kinds = [kind] if kind else list(catalog()["kinds"]) + ["proton"]
     out = []
@@ -467,24 +429,15 @@ def available(kind=None, refresh=False):
         spec = kind_spec(k)
         have = {c["version"] for c in installed(k)}
         for src in spec.get("sources", []):
-            if src["type"] == "github":
-                out.extend(github_entries(k, src, have, refresh))
-            elif src["type"] == "duodeck":
-                for e in duodeck_index(refresh):
-                    if e.get("kind") != k or e.get("source") != src["id"]:
-                        continue
-                    item = dict(e)
-                    item.update({"kind": k, "installed": e["version"] in have, "verified": "sha256",
-                                 "channel": e.get("channel", "stable")})
-                    out.append(item)
+            out.extend(github_entries(k, src, have, refresh))
     return out
 
 
 def github_entries(kind, src, have, refresh):
     out = []
     pattern = re.compile(src["asset"])
-    for rel in github_releases(src["repo"], refresh):
-        if rel["prerelease"] and not src.get("prereleases"):
+    for rel in github_releases(src["repo"], src.get("tag"), refresh):
+        if rel["prerelease"] and not src.get("tag"):
             continue
         for asset in rel["assets"]:
             m = pattern.match(asset["name"])
@@ -500,11 +453,11 @@ def github_entries(kind, src, have, refresh):
             sha = pinned or (digest[7:] if digest.startswith("sha256:") else None)
             version = "%s-%s" % (src["id"], upstream)
             out.append({"kind": kind, "version": version, "source": src["id"], "upstream_version": upstream,
-                        "name": "%s %s" % (src["name"], upstream), "channel": "stable", "url": asset["url"],
+                        "name": "%s %s" % (src["name"], upstream),
+                        "channel": "nightly" if src.get("nightly") or "-devel" in upstream else "stable", "url": asset["url"],
                         "size": asset["size"], "sha256": sha, "verified": "sha256" if sha else None,
                         "published": rel["published"], "installed": version in have,
                         "verdict": verdict(src, upstream), "repo": src["repo"], "tag": rel["tag"]})
-            break
     out.sort(key=lambda e: version_key(e["upstream_version"]), reverse=True)
     return out
 
@@ -888,26 +841,12 @@ def effective(appid, preset=None, use_global=True):
 # ---------------------------------------------------------------- Steam compatibility tools
 
 def tool_variants():
-    """One generic tool per ARM64 Proton. For the default Proton also presets in Steam's menu: the built-in Direct3D
-    layer and the newest installed working build of each source. Other builds are picked with `set`."""
-    presets = [("", {}, "DuoDeck")]
-    sources = {src["id"]: src for src in kind_spec("dxvk").get("sources", [])}
-    newest = {}
-    for c in installed("dxvk"):
-        if c.get("stock"):
-            continue
-        if c.get("builtin"):
-            presets.append(("-dxvk-" + c["version"], {"dxvk": c["version"]}, c["name"]))
-            continue
-        src, upstream = sources.get(c.get("source")), c.get("upstream_version") or ""
-        if not src or (src.get("min") and version_key(upstream) < version_key(src["min"])) \
-                or verdict(src, upstream)["result"] == "fails":
-            continue
-        key = version_key(upstream)
-        if c.get("source") not in newest or key > newest[c["source"]][0]:
-            newest[c["source"]] = (key, c)
-    for _, c in sorted(newest.values(), key=lambda kc: kc[1]["version"]):
-        presets.append(("-dxvk-" + c["version"], {"dxvk": c["version"]}, c["name"]))
+    """The entries of the default Proton in Steam's Compatibility list: one that takes the choices made with `set`, and
+    one per installed Direct3D layer, FEX build and GPU driver. Other Protons get only the first."""
+    presets = [("", {}, "chosen components")]
+    for kind in catalog()["kinds"]:
+        presets += [("-%s-%s" % (kind, c["version"]), {kind: c["version"]}, c["name"])
+                    for c in installed(kind) if not c.get("stock")]
     return presets
 
 
@@ -1152,17 +1091,13 @@ def dll_overlays(comp, kind_spec_):
 
 
 def wine_path_files(proton):
-    """Wine finds its own DLLs next to the real paths of its loader and ntdll.so. Real files (hard links) for these in
+    """Wine finds its own DLLs next to the real paths of its loaders and ntdll.so. Real files (hard links) for these in
     the copy make Wine load files replaced in its DLL folders, such as FEX's, from the copy rather than from Proton."""
-    out = {}
-    bindir = os.path.join(proton, "files", "bin-arm64")
-    for name in sorted(os.listdir(bindir)):
-        if os.path.isfile(os.path.join(bindir, name)):
-            out["files/bin-arm64/" + name] = os.path.realpath(os.path.join(bindir, name))
-    ntdll = os.path.join(proton, "files", "lib", "wine", "aarch64-unix", "ntdll.so")
-    if os.path.isfile(ntdll):
-        out["files/lib/wine/aarch64-unix/ntdll.so"] = os.path.realpath(ntdll)
-    return out
+    unix = "files/lib/wine/aarch64-unix/"
+    names = ["files/bin-arm64/" + n for n in sorted(os.listdir(os.path.join(proton, "files", "bin-arm64")))]
+    names += [unix + n for n in ("ntdll.so", "wine", "wine-preloader")]
+    paths = {rel: os.path.realpath(os.path.join(proton, rel)) for rel in names}
+    return {rel: path for rel, path in paths.items() if os.path.isfile(path)}
 
 
 def tree_overlays(comp, kind_spec_):
@@ -1216,7 +1151,10 @@ def launch_plan(tool_info, appid, use_global=True):
         for k, v in (comp.get("env") or {}).items():
             env[k] = v
         for k, v in spec.get("force_env", {}).items():
-            force_env[k] = v.replace("{path}", comp["path"])
+            value = v.replace("{path}", comp["path"])
+            # A Vulkan-only driver has no EGL files; OpenGL then stays on the system's
+            if "{path}" not in v or os.path.exists(value):
+                force_env[k] = value
         for k, v in spec.get("prepend_env", {}).items():
             force_env[k] = v.replace("{path}", comp["path"]) + ((":" + os.environ[k]) if os.environ.get(k) else "")
     return {"proton": proton, "overlays": overlays, "env": env, "force_env": force_env, "effective": eff,
@@ -1568,12 +1506,15 @@ def overview(refresh=False):
     out = []
     for kind in list(catalog()["kinds"]) + ["proton"]:
         spec = kind_spec(kind)
+        have = installed(kind)
         item = {"kind": kind, "name": spec["name"], "description": spec.get("description", ""),
-                "installed": installed(kind), "global": sel["global"].get(kind, "stock"),
+                "installed": have, "builds": have, "global": sel["global"].get(kind, "stock"),
                 "auto_update": bool(conf["auto_update"].get(kind)), "channel": conf["channel"].get(kind, "stable"),
                 "latest": {}}
         try:
             entries = available(kind, refresh)
+            item["builds"] = have + [e for e in entries if not e["installed"] and e.get("sha256")
+                                     and e["verdict"]["result"] != "fails"]
             for channel in ("stable", "nightly"):
                 try:
                     e = pick_entry(kind, channel, entries)
@@ -2487,6 +2428,8 @@ def run(argv, progress=None):
         result = {"changed": changed, "steam_restart_needed": changed or steam_restart_needed()}
     elif cmd == "overview":
         result = overview(bool(take(rest, "--refresh")))
+    elif cmd == "jobs":
+        result = {"jobs": jobs()}
     elif cmd == "update":
         result = {"updates": updates(bool(take(rest, "--auto")))}
     elif cmd == "config":

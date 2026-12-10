@@ -133,6 +133,13 @@ A running install shows phase, percentage, elapsed time, a bar and Cancel (`duod
 background. A failed job shows its error on the card. RetroArch and DraStic update with DuoDeck, so their cards show
 only the version. The page installs nothing itself.
 
+### Proton, Direct3D, FEX and GPU drivers
+
+One card per kind of [component](components.md), from `duodeck-components --json overview`; tap it to list its builds.
+Install runs `install <kind> <version> --background`, Remove runs `remove`. Progress comes from `jobs`, every 3 s while
+an install runs. Builds known to fail on this GPU are left out. Each installed build is an entry under a Windows game's
+Properties > Compatibility in Steam, after Steam restarts.
+
 ### Artwork from the web
 
 Fields: SteamGridDB API key, ScreenScraper user and password. They show Set or Not set, never the value. Tap a field for

@@ -6,7 +6,7 @@ M.names = {
   "home", "home-downloads", "home-playing", "home-playing-download", "home-playing-noart", "home-charging", "perf", "perf-stall", "perf-loading",
   "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "perf-idle", "controls", "controls-separate", "controls-muted", "controls-calibrate",
   "controls-calibrated", "controls-calibrate-failed", "controls-sticks", "controls-sticks-uncalibrated", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
-  "duodeck-end", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-art-unknown", "duodeck-keyboard", "duodeck-keyboard-secret",
+  "duodeck-end", "duodeck-components", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-art-unknown", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
 local function art()
@@ -62,13 +62,45 @@ local function emulators()
   }
 end
 
+-- `duodeck-components --json overview`, trimmed the same way.
+local function components()
+  local function b(kind, version, title, t)
+    t = t or {}
+    t.kind, t.version, t.name = kind, version, title
+    return t
+  end
+  local function k(kind, title, have, more)
+    local builds = {b(kind, "stock", "Stock", {stock = true, builtin = true})}
+    for _, x in ipairs(have) do builds[#builds + 1] = x end
+    local installed = {unpack(builds)}
+    for _, x in ipairs(more) do builds[#builds + 1] = x end
+    return {kind = kind, name = title, installed = installed, builds = builds}
+  end
+  return {
+    k("dxvk", "Direct3D 8-11", {b("dxvk", "sarek-1.14.1-arm64ec", "DXVK-Sarek 1.14.1 (ARM64EC)", {builtin = true})},
+      {b("dxvk", "sarek-1.14.1", "DXVK-Sarek 1.14.1", {size = 9e6, verdict = {result = "works"}}),
+       b("dxvk", "sarek-async-1.12.0", "DXVK-Sarek async 1.12.0", {size = 9e6, verdict = {result = "works"}})}),
+    k("fex", "x86 emulation (FEX)", {b("fex", "fex-2612", "FEX 2612", {removable = true, size = 11e6})},
+      {b("fex", "fex-duodeck-2612-4", "FEX (DuoDeck) 2612-4", {size = 3e6})}),
+    k("mesa", "GPU driver (Mesa)", {}, {b("mesa", "mesa-duodeck-26.3.2", "Mesa (DuoDeck) 26.3.2", {size = 12e6})}),
+    k("proton", "Proton", {b("proton", "duodeck-proton", "Proton 11.0-3 (DuoDeck)", {builtin = true})},
+      {b("proton", "ge-11-17", "GE-Proton 11-17", {size = 650 * 2 ^ 20})}),
+  }
+end
+
 local function dd_state(S, name)
   local d = {
     scroll = 0, vel = 0, jobs = {}, busy = {},
     emu = {list = emulators(), free_bytes = 6.5 * 2 ^ 30},
+    comp = {kinds = components(), restart = name == "duodeck-components"}, comp_open = {}, comp_jobs = {},
   }
   if name == "duodeck-emulators" then d.scroll = 300 end
   if name == "duodeck-end" then d.scroll = 1e6 end
+  if name == "duodeck-components" then
+    d.comp_open = {dxvk = true, fex = true}
+    d.comp_jobs["dxvk/sarek-1.14.1"] = {state = "running", phase = "download", done = 41, total = 100}
+    d.scroll = 1000
+  end
   if name == "duodeck-job" then
     d.scroll = 640
     d.jobs.azahar = {state = "running", phase = "build", done = 41, total = 100, started = 0, elapsed = 13 * 60}
@@ -113,8 +145,12 @@ function M.apply(S, name)
   S.separate = name == "controls-separate"
   S.bright = {top = {cur = 140, max = 255}, bottom = {cur = S.separate and 90 or 140, max = 255}}
   S.power = {
-    active = "balanced", watts = {saver = 3.1, balanced = 4.4},
-    profiles = {{id = "saver", name = "Battery saver"}, {id = "balanced", name = "Balanced"}, {id = "performance", name = "Performance"}},
+    active = "balanced",
+    profiles = {
+      {id = "saver", name = "Battery saver", cpu_khz = 1104000, gpu_hz = 400000000},
+      {id = "balanced", name = "Balanced", cpu_khz = 1608000, gpu_hz = 800000000},
+      {id = "performance", name = "Performance", cpu_khz = 1992000, gpu_hz = 800000000},
+    },
   }
   S.play = nil
   if name:find("playing") or (name:find("^perf") and name ~= "perf-idle") then

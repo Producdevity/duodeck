@@ -52,4 +52,10 @@ never run that card. Publish only when every step behaves as the guide says.
 3. Upload the files marked "yes" above.
 4. Download the `.img.xz` from the release page and check it against `SHA256SUMS`.
 
+## 4. Components
+
+FEX and Mesa builds live in one separate GitHub pre-release tagged `components`
+([components.md](components.md#where-builds-come-from)). Try a new build on an RG DS with `install --file`, then upload its
+tarball from `out/components/` there. Keep the older ones: devices list every file in it, without a new image.
+
 `/etc/duodeck-release` on the card holds the version; development builds say `dev`. DuoDeck has no OS updater yet.

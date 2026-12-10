@@ -10,20 +10,22 @@ local api
 local S
 local LANE = "dd"
 local ART_LANE = "art"
+local COMP_LANE = "comp"
 local CLI = "duodeck-emulators --json "
+local COMP = "nice -n 19 duodeck-components --json "
 local OVERVIEW_GAP, JOBS_GAP = 30, 3
 local SLOP = 10
 
 -- The artwork state is read once shortly after the app starts, so the page knows it by the time it is first shown.
 local ART_PREFETCH = 5
-local due = {overview = 0, jobs = 0, art = ART_PREFETCH}
+local due = {overview = 0, jobs = 0, art = ART_PREFETCH, comp = 0, comp_jobs = 0}
 local prefetched = false
 local last_jobs_seen = {}
 
 function D.init(a)
   api, S = a, a.S
   D.PAGE = a.page
-  S.dd = {scroll = 0, vel = 0, jobs = {}, busy = {}, checking = false}
+  S.dd = {scroll = 0, vel = 0, jobs = {}, busy = {}, checking = false, comp_jobs = {}, comp_open = {}}
 end
 
 local function dirty() api.dirty() end
@@ -32,6 +34,46 @@ local function layout() return settings.layout(S) end
 
 local function clamp_scroll(v)
   return math.max(0, math.min(settings.max_scroll(S), v))
+end
+
+local function refresh_components(now, net)
+  due.comp = now + OVERVIEW_GAP
+  api.run(COMP .. "overview" .. (net and " --refresh" or ""), function(out)
+    local data, d = out and json.decode(out), S.dd
+    if data and data.ok and data.kinds then
+      d.comp, d.comp_error = {kinds = data.kinds, restart = data.steam_restart_needed}, nil
+    elseif not d.comp then
+      d.comp_error = "The component manager did not answer."
+    end
+    dirty()
+  end, COMP_LANE)
+end
+
+local function poll_components(now)
+  due.comp_jobs = now + JOBS_GAP
+  api.run(COMP .. "jobs", function(out)
+    local data = out and json.decode(out)
+    if not data or not data.jobs then return end
+    local d, latest, running = S.dd, {}, false
+    for _, j in ipairs(data.jobs) do
+      local a = j.argv or {}
+      local key = a[1] == "install" and a[2] and a[3] and a[2] .. "/" .. a[3]
+      if key and (not latest[key] or (j.started or 0) > (latest[key].started or 0)) then latest[key] = j end
+    end
+    for key, j in pairs(latest) do
+      local was = d.comp_jobs[key]
+      if j.state == "starting" then j.state = "running" end
+      if j.state == "running" then
+        running = true
+        j.elapsed = j.started and math.max(0, os.time() - j.started)
+      elseif was and was.state == "running" then
+        api.toast(j.state == "done" and "Installed" or "Install failed")
+        refresh_components(api.now())
+      end
+    end
+    d.comp_jobs, d.comp_running = latest, running
+    dirty()
+  end, COMP_LANE)
 end
 
 local function safe_id(id)
@@ -136,7 +178,7 @@ end
 
 function D.enter(now)
   S.dd.focus = nil
-  due.overview, due.jobs, due.art = 0, 0, 0
+  due.overview, due.jobs, due.art, due.comp, due.comp_jobs = 0, 0, 0, 0, 0
   dirty()
 end
 
@@ -179,6 +221,7 @@ local function act(id, now)
   if kind == "check" then
     api.sfx("activate")
     refresh_overview(now, true)
+    refresh_components(now, true)
   elseif kind == "fetch" then
     api.sfx("activate")
     d.fetching = true
@@ -197,6 +240,32 @@ local function act(id, now)
         end})
       end
     end
+  elseif kind == "kind" then
+    api.sfx("activate")
+    d.comp_open[arg] = not d.comp_open[arg]
+    d.scroll = clamp_scroll(d.scroll)
+  elseif kind == "get" or kind == "drop" then
+    local comp, version = arg:match("^([%w_-]+)/([%w_.-]+)$")
+    if not comp or d.busy[arg] then return end
+    api.sfx("activate")
+    d.busy[arg] = true
+    local args = comp .. " " .. version
+    if kind == "get" then
+      d.comp_jobs[arg] = {state = "running", phase = "start", done = 0, total = 0, started = os.time()}
+      d.comp_running = true
+      args = "install " .. args .. " --background"
+    else
+      args = "remove " .. args
+    end
+    api.run(COMP .. args, function(out)
+      local r = out and json.decode(out)
+      d.busy[arg] = nil
+      if not (r and r.ok) then
+        api.toast(r and r.error and r.error.code == "in_use" and "A game uses it" or "Could not " .. (kind == "get" and "install" or "remove") .. " it")
+      end
+      if kind == "get" then poll_components(api.now()) else refresh_components(api.now()) end
+      dirty()
+    end, COMP_LANE)
   elseif not safe_id(arg) then
     return
   elseif kind == "update" then
@@ -266,6 +335,8 @@ function D.tick(now)
   if S.page == D.PAGE then
     if now >= due.overview and not api.busy(LANE) then refresh_overview(now) end
     if now >= due.jobs and (d.jobs_running or due.jobs == 0) and not api.busy(LANE) then poll_jobs(now) end
+    if now >= due.comp and not api.busy(COMP_LANE) then refresh_components(now) end
+    if now >= due.comp_jobs and (d.comp_running or due.comp_jobs == 0) and not api.busy(COMP_LANE) then poll_components(now) end
     if now >= due.art and not api.busy(ART_LANE) and not keyboard.open then refresh_art(now) end
     if keyboard.tick(now) then dirty() end
     if d.jobs_running then

@@ -87,10 +87,9 @@ emulates geometry shaders through `src/poly` (!44118).
 
 ### Measured on the RG DS
 
-`58f2c55` built for Linux arm64 (`components/mesa/build-mali-panvk.sh`, Vulkan only) sits beside the system Mesa in
-`/opt/mesa-mpanvk` and is chosen per program with `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` (plus
-`PRESSURE_VESSEL_FILESYSTEMS_RO=/opt/mesa-mpanvk` for Steam-runtime games). The script copies the pieces the fork removed
-(`src/x11`, `src/loader`, part of `include/`) unchanged from Mesa `e5b5cbcf`. All V:
+`58f2c55` built for Linux arm64 (`components/mesa/build-mali-panvk.sh`, Vulkan only) installs as the
+[component](components.md) `mesa-mpanvk-58f2c558`; OpenGL stays on the system Mesa. The script copies the pieces the
+fork removed (`src/x11`, `src/loader`, part of `include/`) unchanged from Mesa `e5b5cbcf`. All V:
 
 - **Features**: it adds `geometryShader`, `tessellationShader`, `transformFeedback`, `shaderClipDistance`,
   `shaderCullDistance`, `multiViewport`, `multiDrawIndirect`, `fillModeNonSolid`, `pipelineStatisticsQuery`,

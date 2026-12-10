@@ -143,7 +143,58 @@ local function artwork(S, L, y)
   return y + 60
 end
 
-M.sections = {emulators, artwork}
+local function build_state(b)
+  if b.builtin then return "Comes with " .. (b.kind == "proton" and not b.version:find("duodeck") and "Steam" or "DuoDeck") end
+  local size = b.size and b.size > 0 and ui.bytes(b.size) or nil
+  if b.removable then return "Installed" .. (size and (", " .. size) or "") end
+  local tested = b.channel == "nightly" and "development build" or b.verdict and b.verdict.result == "works" and "tested" or nil
+  return (size or "") .. (size and tested and ", " or "") .. (tested or "")
+end
+
+local function components(S, L, y)
+  local d = S.dd
+  y = y + 16
+  L.rows[#L.rows + 1] = {kind = "label", text = "PROTON, DIRECT3D, FEX AND GPU DRIVERS", x = MARGIN, y = y}
+  y = y + 28
+  local note = "Every installed build is an entry in Steam: a Windows game's Properties > Compatibility."
+  if d.comp and d.comp.restart then note = "Restart Steam to see the new builds under a game's Properties > Compatibility." end
+  L.rows[#L.rows + 1] = {kind = "note", text = note, x = MARGIN, y = y, w = W}
+  y = y + 28
+  if not d.comp then
+    L.rows[#L.rows + 1] = {kind = "message", text = d.comp_error or "Reading the components...", error = d.comp_error ~= nil, x = MARGIN, y = y, w = W, h = 72}
+    return y + 88
+  end
+  for _, k in ipairs(d.comp.kinds) do
+    local open = d.comp_open[k.kind]
+    local count = 0
+    for _, b in ipairs(k.installed) do
+      if not b.stock then count = count + 1 end
+    end
+    local head = {id = "kind:" .. k.kind, x = MARGIN, y = y, w = W, h = 56, enabled = true}
+    L.rows[#L.rows + 1] = {kind = "comp_kind", id = head.id, name = k.name, open = open, x = MARGIN, y = y, w = W, h = 56,
+                           info = count .. " installed, " .. (k.error and "offline" or (#k.builds - #k.installed) .. " available")}
+    L.targets[#L.targets + 1] = head
+    y = y + 64
+    for _, b in ipairs(open and k.builds or {}) do
+      if not b.stock then
+        local key = k.kind .. "/" .. b.version
+        local row = {kind = "comp", name = b.name, state = build_state(b), job = d.comp_jobs[key], x = MARGIN + 16, y = y, w = W - 16, h = 56}
+        local running = row.job and row.job.state == "running"
+        if not b.builtin and not running then
+          local busy = d.busy[key] or d.comp_running
+          row.b = {id = (b.removable and "drop:" or "get:") .. key, label = b.removable and "Remove" or "Install",
+                   x = MARGIN + W - 16 - 120, y = y + 8, w = 120, h = 40, enabled = not busy}
+          L.targets[#L.targets + 1] = row.b
+        end
+        L.rows[#L.rows + 1] = row
+        y = y + 64
+      end
+    end
+  end
+  return y + 16
+end
+
+M.sections = {emulators, components, artwork}
 
 function M.layout(S)
   local L = {rows = {}, targets = {}}
@@ -206,6 +257,35 @@ end
 
 local function shift(b, dy)
   return {x = b.x, y = b.y - dy, w = b.w, h = b.h}
+end
+
+local function draw_comp_kind(S, r, y0)
+  local y = r.y - y0
+  ui.shape(r.x, y, r.w, r.h, ui.radius, S.pressed == r.id and c.raised or c.card)
+  ui.text(r.name, r.x + 16, y + 17, 18, c.text, nil, nil, true)
+  ui.text(r.info, r.x + r.w - 316, y + 20, 14, c.dim, "right", 270)
+  ui.set(c.sub)
+  lg.setLineWidth(2)
+  local cx, cy, up = r.x + r.w - 26, y + 28, r.open and 3 or -3
+  lg.line(cx - 6, cy + up, cx, cy - up, cx + 6, cy + up)
+  lg.setLineWidth(1)
+end
+
+local function draw_comp(S, r, y0)
+  local y = r.y - y0
+  ui.shape(r.x, y, r.w, r.h, ui.radius, c.card)
+  ui.text(ui.fit(ui.font(16, true), r.name, 420), r.x + 16, y + 8, 16, c.text, nil, nil, true)
+  local job = r.job
+  if job and job.state == "running" then
+    local line, frac = job_line(job)
+    ui.text(line, r.x + 16, y + 31, 14, c.sub)
+    ui.bar(r.x + r.w - 216, y + 25, 200, 6, frac or 0, c.accent)
+  elseif job and job.state == "failed" and job.error then
+    ui.text(ui.fit(ui.font(14), "Failed: " .. (job.error.message or "unknown error"), 420), r.x + 16, y + 31, 14, c.red)
+  else
+    ui.text(r.state, r.x + 16, y + 31, 14, c.dim)
+  end
+  if r.b then ui.button(shift(r.b, y0), r.b.label, S.pressed == r.b.id, 16, not r.b.enabled and "off") end
 end
 
 local function draw_emulator(S, r, y0)
@@ -285,6 +365,8 @@ function M.draw(S)
       ui.text(r.text, r.x + 16, r.y - y0 + 26, 18, r.error and c.red or c.dim, nil, nil, true)
     elseif r.kind == "emulator" then
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_emulator(S, r, y0) end
+    elseif r.kind == "comp_kind" or r.kind == "comp" then
+      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then (r.kind == "comp" and draw_comp or draw_comp_kind)(S, r, y0) end
     elseif r.kind == "field" then
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_field(S, r, y0) end
     end

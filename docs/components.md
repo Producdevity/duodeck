@@ -12,11 +12,11 @@ Steam lists DuoDeck's tools under a game's Properties > Compatibility:
 | --- | --- |
 | Proton 11.0-3 (DuoDeck) | [packages/duodeck-proton](../packages/duodeck-proton/README.md), as shipped; the default for Windows-only games. Nothing from this page applies |
 | Proton 11.0 (ARM64) | Valve's build, all Direct3D on WineD3D. Nothing from this page applies |
-| Proton 11.0-3 (DuoDeck) + DuoDeck | The components chosen with `set` for this game, else the global choice, else DuoDeck's Proton as shipped |
-| Proton 11.0-3 (DuoDeck) + DXVK-Sarek 1.14.1 (ARM64EC), and the newest installed working build of each Direct3D layer source | That Direct3D layer, plus the other choices made with `set` |
-| Proton 11.0 (ARM64) + DuoDeck, GE-Proton 11-14 + DuoDeck, one per other ARM64 Proton | That Proton with the components chosen with `set` |
+| Proton 11.0-3 (DuoDeck) + chosen components | The components chosen with `set` for this game, else the global choice, else DuoDeck's Proton as shipped |
+| Proton 11.0-3 (DuoDeck) + DXVK-Sarek 1.14.1 (ARM64EC), + FEX (DuoDeck) 2612-4, + Mesa (DuoDeck) 26.3.2, one per installed Direct3D, FEX and Mesa build | That build, plus the other choices made with `set` |
+| Proton 11.0 (ARM64) + chosen components, GE-Proton 11-14 + chosen components, one per other ARM64 Proton | That Proton with the components chosen with `set` |
 
-Older builds get no entry of their own, so the list stays short; pick them with `set`. Steam runs a Direct3D driver
+To add builds, open the bottom screen's DuoDeck page, or use the commands below. Steam runs a Direct3D driver
 query through every tool it did not install, at each start. DuoDeck's tools answer it at once without starting Wine,
 which under FEX took over a minute per tool and slowed Steam's start; Valve's Proton reports no shader cache for this
 GPU either.
@@ -66,9 +66,13 @@ The Mali-G52 (Bifrost) runs PanVK, which reports Vulkan 1.3 but lacks features m
 | DXVK-Sarek 1.14.1, 1.14.0 | 43.0, 42.9 fps | 1.14.1: 39.5 fps | x86-64 DLLs, run under FEX |
 | DXVK-Sarek 1.13.0 | 35.7 fps | - | |
 | DXVK-Sarek async 1.12.0 | 44.4 fps | - | `DXVK_ASYNC=1` in the launch options turns async on |
-| DXVK-Sarek 1.11.0 and 1.10.9 | fails: "Requested feature level not supported" | - | not offered |
+| DXVK-Sarek 1.11.0 and 1.10.9 | fails: "Requested feature level not supported" | - | 1.11.0 only with `--force` |
 | DXVK 1.10.3 | fails: no feature level | fails | not offered |
-| DXVK 2.7.1 and 3.2 | fails: "Device does not support required feature 'fillModeNonSolid'" | - | not offered |
+| DXVK 2.7.1 and 3.2 | fails: "Device does not support required feature 'fillModeNonSolid'" | - | only with `--force` |
+
+The FEX and Mesa builds also ran Direct3D 9 and 11 test programs, with median frame times within 5 % of each other: FEX
+2611.1, 2612 and 2612-4 (DuoDeck), Mesa 26.3.2 with and without DuoDeck's patches, Mesa's main branch of 2026-12-09 and
+mali-panvk.
 
 fps are 8 s averages of a small test scene, so they compare builds, not games. Dashes were not run.
 
@@ -79,7 +83,7 @@ Not offered:
 
 | Candidate | Why not |
 | --- | --- |
-| DXVK 2.x and 3.x, dxvk-gplasync | Reject the GPU: 12 required Vulkan features are missing. gplasync is a patch set on top of DXVK 2.x |
+| dxvk-gplasync | A patch set on top of DXVK 2.x, which rejects the GPU: 12 required Vulkan features are missing |
 | VKD3D-Proton (Direct3D 12) | Needs DXVK 2.x's `dxgi`, which rejects the GPU (`fillModeNonSolid`), so `CreateDXGIFactory1` fails; it also requires `bufferDeviceAddress`, which PanVK reports as missing here. Direct3D 12 games get Wine's own vkd3d with `PROTON_USE_WINED3D=1`, which creates a device at feature level 11_0 only, below what most Direct3D 12 games ask for |
 | Box64 | Proton for ARM64 runs x86 Windows code with FEX inside Wine; Box64 has no part in that. x86 Linux games run under FEX (`sxx-fex`) |
 | x86-64 Proton builds (Valve's, GE's x86_64) | Need an x86-64 Wine. Only ARM64 Proton builds can be a base |
@@ -97,11 +101,16 @@ DLLs exited before its first frame with `DXVK_LOG_LEVEL=info` and ran with `none
 value that was replaced under `overridden`.
 
 **x86 emulation (`fex`).** FEX's two Wine DLLs (`libarm64ecfex.dll` for 64-bit, `libwow64fex.dll` for 32-bit) and
-their Unix libraries, replacing the ones inside Proton.
+their Unix libraries, replacing the ones inside Proton. `fex-<version>` is the upstream release; `fex-duodeck-<version>`
+adds the patches of [packages/duodeck-fex-emu](../packages/duodeck-fex-emu), which made no measurable difference in
+those programs.
 
 **GPU driver (`mesa`).** Panfrost (OpenGL) and PanVK (Vulkan) built from a Mesa release or from Mesa's main branch.
 Only the game uses it: Steam, gamescope and other games keep the system Mesa. The game's Vulkan and EGL loaders are
-pointed at the component's files.
+pointed at the component's files. `mesa-duodeck-<version>` is the system's own version and patches
+([packages/mesa](../packages/mesa)), `mesa-<version>` the same release without them or a build of Mesa's main branch, and
+`mesa-mpanvk-<commit>` the [mali-panvk](compatibility-parity.md#jimvulkanmali-panvk) fork: Vulkan only, with geometry
+shaders and tessellation, 2-4 % slower and with higher memory use.
 
 **Proton (`proton`).** GE-Proton's ARM64 builds, as a base for DuoDeck's tools. Valve's Proton stays Steam's to
 install and update; DuoDeck's own is a package. An installed build gets DuoDeck's `user_settings.py` (profiles and the
@@ -111,14 +120,17 @@ install-script skip, [games.md](games.md)).
 
 - DXVK-Sarek and GE-Proton: the projects' GitHub releases. A download is installed only when its SHA-256 matches the
   digest GitHub publishes for the release asset; releases without one are refused.
-- FEX and Mesa: neither project publishes ARM64 binaries of these parts, so DuoDeck builds them from pinned upstream
-  sources: `components/fex/build.sh` (FEX release tag, llvm-mingw for the Windows DLLs) and
-  `components/mesa/build.sh` (a Mesa tag, or `main` for a nightly). The result installs with
-  `duodeck-components install <kind> auto --file <tarball> --sha256 <hash>`.
-- DuoDeck's own download index is off (`hosting.base_url` in `catalog.json` is empty). Turning it on needs a URL
-  serving `index.json`, its signature `index.json.sig` made with `ssh-keygen -Y sign -n duodeck-components`, and the
-  public key in `/usr/share/duodeck/components/allowed_signers`. Unsigned or wrongly signed indexes are ignored; each
-  entry also carries the SHA-256 of its tarball.
+- FEX and Mesa: neither project publishes ARM64 binaries of these parts, so DuoDeck builds them from pinned sources and
+  publishes them as assets of one GitHub release, tagged `components`, checked the same way.
+
+| Asset | Made by |
+| --- | --- |
+| `fex-<version>.tar.xz`, `fex-duodeck-<version>.tar.xz` | `components/fex/build.sh`, with `--duodeck` for the patched one |
+| `mesa-<version>.tar.xz`, `mesa-duodeck-<version>.tar.xz` | `components/mesa/build.sh <tag or main>`, with `--duodeck` for the patched one |
+| `mesa-mpanvk-<commit>.tar.xz` | `components/mesa/build-mali-panvk.sh` |
+
+The scripts write to `out/components/`. Uploading a file to that release offers it to every device; a build of your own
+installs with `duodeck-components install <kind> auto --file <tarball> --sha256 <hash>`.
 
 ## Safety
 
@@ -146,9 +158,9 @@ Long installs:
 - `install ... --progress` prints one JSON line per step, `{"event": "progress", "phase": "download"|"check"|"unpack",
   "done": bytes, "total": bytes}`, and ends with `{"event": "done", "ok": true, "result": {...}}` or the error.
 - `install ... --background` returns `{"ok": true, "job": "<id>"}` at once; `status --job <id>` then reports `state`
-  (`running`, `done`, `failed`), `phase`, `done`, `total`, and `result` or `error`. `overview` lists the jobs of the
-  last day.
+  (`running`, `done`, `failed`), `phase`, `done`, `total`, and `result` or `error`. `jobs` lists those of the last day.
 
-`overview` returns everything one page needs: per kind its installed builds, the global choice, the newest stable and
-nightly builds, the auto-update setting and channel; plus free space and `steam_restart_needed`. `status <appid>`
-returns a game's choices, the Steam tool it uses, and its last launch.
+`overview` returns everything one page needs: per kind its installed builds, every build that can be shown with an
+Install or Remove button (`builds`), the global choice, the newest stable and nightly builds, the auto-update setting
+and channel; plus free space and `steam_restart_needed`. `status <appid>` returns a game's choices, the Steam tool it
+uses, and its last launch.
