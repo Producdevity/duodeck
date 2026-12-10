@@ -3,10 +3,15 @@
 # their Unix libraries) from an upstream FEX release, as a DuoDeck component: out/components/fex-<version>.tar.xz.
 # Same CMake options as FEX's own Wine DLL build (.github/workflows/wine_build). Needs Docker on an arm64 host.
 #   components/fex/build.sh [TAG COMMIT]
+#   components/fex/build.sh --duodeck    the release of packages/duodeck-fex-emu with its patches:
+#                                        out/components/fex-duodeck-<version>.tar.xz
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-TAG=${1:-FEX-2611.1}
-COMMIT=${2:-4f9c1f1e36443d22d7655477e34f51b95b685bf1}
+recipe=packages/duodeck-fex-emu
+id=fex title=FEX
+[ "${1:-}" = --duodeck ] && { id=fex-duodeck title="FEX (DuoDeck)"; shift; }
+TAG=${1:-FEX-$(sed -n 's/^pkgver=//p' $recipe/PKGBUILD)}
+COMMIT=${2:-$(sed -n 's/^_commit=//p' $recipe/PKGBUILD)}
 # Same toolchain as tools/build-d3dtests.sh
 LLVM_MINGW=20261117
 LLVM_MINGW_FILE=llvm-mingw-$LLVM_MINGW-ucrt-ubuntu-22.04-aarch64.tar.xz
@@ -30,15 +35,23 @@ fi
 [ "$(git -C "$src" rev-parse HEAD)" = "$COMMIT" ] || { echo "$src is not $TAG ($COMMIT)"; exit 1; }
 
 version=${TAG#FEX-}
+patches=$(mktemp -d)
+trap 'rm -rf "$patches"' EXIT
+if [ $id = fex-duodeck ]; then
+  version=$version-$(sed -n 's/^pkgrel=//p' $recipe/PKGBUILD)
+  cp $recipe/*.patch "$patches/"
+fi
 docker build -q --platform linux/arm64 -t duodeck-fex-build components/fex >/dev/null
-rm -rf "out/components/fex-$version"
+rm -rf "out/components/$id-$version"
 mkdir -p out/components
 docker run --rm --platform linux/arm64 -v "$PWD/$tc:/tc/llvm-mingw.tar.xz:ro" -v "$PWD/$src:/src:ro" \
-  -v "$PWD/out/components:/out" -e VERSION="$version" -e COMMIT="$COMMIT" duodeck-fex-build bash -euo pipefail -c '
+  -v "$patches:/patches:ro" -v "$PWD/out/components:/out" -e ID=$id -e TITLE="$title" -e VERSION="$version" \
+  -e COMMIT="$COMMIT" duodeck-fex-build bash -euo pipefail -c '
   mkdir -p /opt/tc && tar -C /opt/tc --strip-components=1 -xf /tc/llvm-mingw.tar.xz
   export PATH=/opt/tc/bin:$PATH
   cp -a /src /fex
   cd /fex
+  for p in /patches/*.patch; do [ ! -e "$p" ] || patch -Np1 -i "$p"; done
   for target in wow64 arm64ec; do
     case $target in wow64) cc=aarch64 ;; arm64ec) cc=arm64ec ;; esac
     cmake -S . -B build_$target -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=Data/CMake/toolchain_mingw.cmake \
@@ -53,16 +66,16 @@ docker run --rm --platform linux/arm64 -v "$PWD/$tc:/tc/llvm-mingw.tar.xz:ro" -v
     -DCMAKE_INSTALL_LIBDIR=/usr/lib/wine/aarch64-unix -DCMAKE_INSTALL_PREFIX=/usr
   cmake --build build_unixlib
   DESTDIR=/fex/install cmake --build build_unixlib -t install
-  out=/out/fex-$VERSION
+  out=/out/$ID-$VERSION
   mkdir -p $out/aarch64-windows $out/aarch64-unix
   cp install/usr/lib/wine/aarch64-windows/libarm64ecfex.dll install/usr/lib/wine/aarch64-windows/libwow64fex.dll $out/aarch64-windows/
   cp install/usr/lib/wine/aarch64-unix/libarm64ecfex.so install/usr/lib/wine/aarch64-unix/libwow64fex.so $out/aarch64-unix/
   strip $out/aarch64-unix/*.so && chmod 755 $out/aarch64-unix/*.so
   cp LICENSE $out/LICENSE
-  printf "{\"kind\": \"fex\", \"version\": \"fex-%s\", \"name\": \"FEX %s\", \"source\": \"fex\", \"channel\": \"stable\", \"upstream_version\": \"%s\", \"build\": \"%s\"}\n" \
-    "$VERSION" "$VERSION" "$VERSION" "$COMMIT" > $out/duodeck-component.json
+  printf "{\"kind\": \"fex\", \"version\": \"%s-%s\", \"name\": \"%s %s\", \"source\": \"%s\", \"channel\": \"stable\", \"upstream_version\": \"%s\", \"build\": \"%s\"}\n" \
+    "$ID" "$VERSION" "$TITLE" "$VERSION" "$ID" "$VERSION" "$COMMIT" > $out/duodeck-component.json
   file $out/*/*
 '
-COPYFILE_DISABLE=1 tar -C out/components -cJf "out/components/fex-$version.tar.xz" "fex-$version"
-rm -rf "out/components/fex-$version"
-shasum -a 256 "out/components/fex-$version.tar.xz"
+COPYFILE_DISABLE=1 tar --no-xattrs -C out/components -cJf "out/components/$id-$version.tar.xz" "$id-$version"
+rm -rf "out/components/$id-$version"
+shasum -a 256 "out/components/$id-$version.tar.xz"

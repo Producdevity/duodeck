@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds JimVulkan/mali-panvk (MIT; a Mesa 27.0.0-devel subset whose PanVK emulates geometry shaders, transform
-# feedback and tessellation on Bifrost) as a Linux arm64 Vulkan driver for Panfrost's kernel driver, installed side
-# by side under /opt/mesa-mpanvk and selected per program with VK_DRIVER_FILES. Vulkan only; no OpenGL.
+# feedback and tessellation on Bifrost) as a Linux arm64 Vulkan driver for Panfrost's kernel driver, as a DuoDeck
+# component: out/components/mesa-mpanvk-<commit>.tar.xz. Vulkan only; OpenGL stays on the system Mesa.
 #   components/mesa/build-mali-panvk.sh [commit]     default 58f2c55854bd48b18df756edb11f187af9cd2fde
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -53,13 +53,16 @@ docker run --rm --platform linux/arm64 -v "$root/$src:/src:ro" -v "$root/cache/m
   cp build/src/panfrost/vulkan/libvulkan_panfrost.so $out/lib/
   strip --strip-unneeded $out/lib/libvulkan_panfrost.so
   api=$(grep -o "\"api_version\": *\"[0-9.]*\"" build/src/panfrost/vulkan/panfrost_devenv_icd.*.json | head -1 || true)
-  printf "{\n  \"ICD\": {\n    %s,\n    \"library_path\": \"/opt/mesa-mpanvk/lib/libvulkan_panfrost.so\"\n  },\n  \"file_format_version\": \"1.0.1\"\n}\n" "${api:-\"api_version\": \"1.4.0\"}" > $out/share/vulkan/icd.d/mpanvk_icd.json
+  printf "{\n  \"ICD\": {\n    %s,\n    \"library_path\": \"libvulkan_panfrost.so\"\n  },\n  \"file_format_version\": \"1.0.1\"\n}\n" "${api:-\"api_version\": \"1.4.0\"}" > $out/share/vulkan/icd.d/panfrost_icd.json
   install -Dm644 LICENSE $out/LICENSE
   install -Dm644 THIRD_PARTY_NOTICES.md $out/THIRD_PARTY_NOTICES.md
   printf "JimVulkan/mali-panvk %s, https://github.com/JimVulkan/mali-panvk (MIT; new files carry Copyright XclipseTools, commits by JimVulkan and Alphahh1998)\nsrc/x11, src/loader and missing include/ headers from Mesa %s\n" "$COMMIT" "$MESA_BASE" > $out/SOURCE
+  printf "{\"kind\": \"mesa\", \"version\": \"%s\", \"name\": \"mali-panvk %s\", \"source\": \"mesa-mpanvk\", \"channel\": \"nightly\", \"upstream_version\": \"%s\", \"build\": \"%s\"}\n" \
+    "$NAME" "${COMMIT:0:8}" "${COMMIT:0:8}" "$COMMIT" > $out/duodeck-component.json
   readelf -d $out/lib/libvulkan_panfrost.so | grep NEEDED
   find $out -type f | sort
   chown -R '"$(id -u):$(id -g)"' $out
 '
 COPYFILE_DISABLE=1 tar --no-xattrs -C out/components -cJf "out/components/$name.tar.xz" "$name"
+rm -rf "out/components/$name"
 shasum -a 256 "out/components/$name.tar.xz"

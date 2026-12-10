@@ -3,11 +3,14 @@
 # Mesa: out/components/mesa-<version>.tar.xz. Built in Arch Linux ARM (Docker on an arm64 host) against the same
 # libraries as the system, without LLVM at run time (the recipe of packages/duodeck-mesa-nollvm).
 #   components/mesa/build.sh main            newest commit on main
-#   components/mesa/build.sh <commit|tag>    that commit or release tag, e.g. mesa-26.3.1
+#   components/mesa/build.sh <commit|tag>    that commit or release tag, e.g. mesa-26.3.2
+#   components/mesa/build.sh --duodeck <ref> the same with the patches of packages/mesa
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cd "$root"
+id=mesa title=Mesa
+[ "${1:-}" = --duodeck ] && { id=mesa-duodeck title="Mesa (DuoDeck)"; shift; }
 REF=${1:-main}
 
 docker image inspect duodeck-alarm-base >/dev/null 2>&1 || { echo "run packages/duodeck-mesa-nollvm/build.sh first"; exit 1; }
@@ -25,13 +28,17 @@ case $REF in
   main) channel=nightly version="$base-$(git -C "$src" show -s --format=%cd --date=format:%Y%m%d HEAD)-${commit:0:8}" ;;
   *) channel=stable version=$base ;;
 esac
-name=mesa-$version
+name=$id-$version
+patches=$(mktemp -d)
+trap 'rm -rf "$patches"' EXIT
+[ $id = mesa ] || cp packages/mesa/0*.patch "$patches/"
 echo "building $name ($commit)"
 
 mkdir -p out/components
 rm -rf "out/components/$name"
 docker run --rm --platform linux/arm64 -v "$root/$src:/src:ro" -v "$root/out/components:/out" \
-  -e NAME="$name" -e VERSION="$version" -e COMMIT="$commit" -e CHANNEL="$channel" duodeck-alarm-base bash -euo pipefail -c '
+  -v "$patches:/patches:ro" -e ID=$id -e TITLE="$title" -e NAME="$name" -e VERSION="$version" \
+  -e COMMIT="$commit" -e CHANNEL="$channel" duodeck-alarm-base bash -euo pipefail -c '
   sed -i -e "/^\[options\]/a DisableSandbox" -e "s/^CheckSpace/#CheckSpace/" /etc/pacman.conf
   pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinuxarm >/dev/null 2>&1
   # The kernel package'"'"'s initramfs hook fails inside Docker
@@ -42,6 +49,7 @@ docker run --rm --platform linux/arm64 -v "$root/$src:/src:ro" -v "$root/out/com
   git config --global --add safe.directory "*"
   git clone -q --shared /src /mesa && git -C /mesa checkout -q --detach "$COMMIT"
   cd /mesa
+  for p in /patches/*.patch; do [ ! -e "$p" ] || patch -Np1 -i "$p"; done
   echo "$VERSION-duodeck" > VERSION
   # Kraid, Panfrost'"'"'s Rust compiler, only serves Valhall (Mali-G57 and later)
   extra=; grep -q "'"'"'panfrost-rust'"'"'" meson.options && extra="-D panfrost-rust=false"
@@ -72,11 +80,11 @@ docker run --rm --platform linux/arm64 -v "$root/$src:/src:ro" -v "$root/out/com
   cp /pkg/usr/share/vulkan/icd.d/panfrost_icd.*.json $out/share/vulkan/icd.d/panfrost_icd.json
   cp /pkg/usr/share/glvnd/egl_vendor.d/50_mesa.json $out/share/glvnd/egl_vendor.d/
   install -Dm644 docs/license.rst $out/LICENSE.rst
-  printf "{\"kind\": \"mesa\", \"version\": \"%s\", \"name\": \"Mesa %s\", \"source\": \"mesa\", \"channel\": \"%s\", \"upstream_version\": \"%s\", \"build\": \"%s\"}\n" \
-    "$NAME" "$VERSION" "$CHANNEL" "$VERSION" "$COMMIT" > $out/duodeck-component.json
+  printf "{\"kind\": \"mesa\", \"version\": \"%s\", \"name\": \"%s %s\", \"source\": \"%s\", \"channel\": \"%s\", \"upstream_version\": \"%s\", \"build\": \"%s\"}\n" \
+    "$NAME" "$TITLE" "$VERSION" "$ID" "$CHANNEL" "$VERSION" "$COMMIT" > $out/duodeck-component.json
   find $out -type f | sort
   chown -R '"$(id -u):$(id -g)"' $out
 '
-COPYFILE_DISABLE=1 tar -C out/components -cJf "out/components/$name.tar.xz" "$name"
+COPYFILE_DISABLE=1 tar --no-xattrs -C out/components -cJf "out/components/$name.tar.xz" "$name"
 rm -rf "out/components/$name"
 shasum -a 256 "out/components/$name.tar.xz"
