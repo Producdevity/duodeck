@@ -17,6 +17,8 @@ libxcb lib32-libxcb libxshmfence lib32-libxshmfence
 # runtimes bring 32-bit SDL2 and OpenAL; a 32-bit x86 program run outside them finds neither here.
 sdl2-compat sdl3 lib32-sdl3 openal
 libpulse lib32-libpulse libpipewire lib32-libpipewire alsa-lib lib32-alsa-lib
+# ALSA's default device, sent to PulseAudio. Without it x86 programs read the host's setting, whose plugin is ARM only.
+pulseaudio-alsa lib32-alsa-plugins
 libx11 lib32-libx11 libxext lib32-libxext libxrandr lib32-libxrandr libxcursor lib32-libxcursor
 libxi lib32-libxi libxinerama lib32-libxinerama libxss lib32-libxss libxxf86vm lib32-libxxf86vm
 # network and TLS for games that link them outside Steam's runtimes
