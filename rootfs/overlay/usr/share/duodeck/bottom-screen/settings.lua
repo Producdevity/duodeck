@@ -170,11 +170,20 @@ local function components(S, L, y)
     for _, b in ipairs(k.installed) do
       if not b.stock then count = count + 1 end
     end
+    local newer = {}
+    for _, v in ipairs(k.updates or {}) do newer[v] = true end
+    local more = #(k.updates or {}) > 0 and #k.updates .. (#k.updates == 1 and " update" or " updates") or (#k.builds - #k.installed) .. " available"
     local head = {id = "kind:" .. k.kind, x = MARGIN, y = y, w = W, h = 56, enabled = true}
     L.rows[#L.rows + 1] = {kind = "comp_kind", id = head.id, name = k.name, open = open, x = MARGIN, y = y, w = W, h = 56,
-                           info = count .. " installed, " .. (k.error and "offline" or (#k.builds - #k.installed) .. " available")}
+                           info = count .. " installed, " .. (k.error and "offline" or more)}
     L.targets[#L.targets + 1] = head
     y = y + 64
+    if open then
+      local t = {id = "compauto:" .. k.kind, x = MARGIN + W - 16 - 56, y = y + 12, w = 56, h = 32, enabled = true, hit = {x = MARGIN + 16, y = y, w = W - 16, h = 56}}
+      L.targets[#L.targets + 1] = t
+      L.rows[#L.rows + 1] = {kind = "comp_auto", on = k.auto_update, toggle = t, x = MARGIN + 16, y = y, w = W - 16, h = 56}
+      y = y + 64
+    end
     for _, b in ipairs(open and k.builds or {}) do
       if not b.stock then
         local key = k.kind .. "/" .. b.version
@@ -182,7 +191,7 @@ local function components(S, L, y)
         local running = row.job and row.job.state == "running"
         if not b.builtin and not running then
           local busy = d.busy[key] or d.comp_running
-          row.b = {id = (b.removable and "drop:" or "get:") .. key, label = b.removable and "Remove" or "Install",
+          row.b = {id = (b.removable and "drop:" or "get:") .. key, label = b.removable and "Remove" or newer[b.version] and "Update" or "Install",
                    x = MARGIN + W - 16 - 120, y = y + 8, w = 120, h = 40, enabled = not busy}
           L.targets[#L.targets + 1] = row.b
         end
@@ -271,6 +280,14 @@ local function draw_comp_kind(S, r, y0)
   lg.setLineWidth(1)
 end
 
+local function draw_comp_auto(_, r, y0)
+  local y = r.y - y0
+  ui.shape(r.x, y, r.w, r.h, ui.radius, c.card)
+  ui.text("Update installed builds automatically", r.x + 16, y + 8, 16, c.text, nil, nil, true)
+  ui.text("Checked daily; older builds stay until you remove them", r.x + 16, y + 31, 14, c.dim)
+  ui.toggle(r.toggle.x, r.toggle.y - y0, r.on, false)
+end
+
 local function draw_comp(S, r, y0)
   local y = r.y - y0
   ui.shape(r.x, y, r.w, r.h, ui.radius, c.card)
@@ -341,6 +358,8 @@ local function draw_emulator(S, r, y0)
   ui.toggle(t.x, y + 12, on, false)
 end
 
+local draw_comp_row = {comp_kind = draw_comp_kind, comp_auto = draw_comp_auto, comp = draw_comp}
+
 function M.draw(S)
   local d = S.dd
   if keyboard.open then return keyboard.draw() end
@@ -365,8 +384,8 @@ function M.draw(S)
       ui.text(r.text, r.x + 16, r.y - y0 + 26, 18, r.error and c.red or c.dim, nil, nil, true)
     elseif r.kind == "emulator" then
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_emulator(S, r, y0) end
-    elseif r.kind == "comp_kind" or r.kind == "comp" then
-      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then (r.kind == "comp" and draw_comp or draw_comp_kind)(S, r, y0) end
+    elseif draw_comp_row[r.kind] then
+      if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_comp_row[r.kind](S, r, y0) end
     elseif r.kind == "field" then
       if r.y - y0 < M.view_h and r.y - y0 + r.h > 0 then draw_field(S, r, y0) end
     end

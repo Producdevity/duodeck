@@ -59,6 +59,18 @@ dc.installed = lambda kind: have.get(kind, [])
 check([p[0] for p in dc.tool_variants()], ["", "-dxvk-sarek-1.14.1", "-fex-fex-2611", "-fex-fex-2612"],
       "one tool per installed build")
 
+# an update is the newest build of a source and channel that has an older one installed
+fex = dc.available("fex")
+dc.installed = lambda kind: [{"version": "fex-2611.1", "source": "fex", "channel": "stable", "upstream_version": "2611.1"}]
+check([e["version"] for e in dc.newer_builds("fex", fex)], ["fex-2612"], "FEX update")
+dc.installed = lambda kind: [{"version": "fex-2612", "source": "fex", "channel": "stable", "upstream_version": "2612"}]
+check(dc.newer_builds("fex", fex), [], "no update for the newest FEX")
+mesa = dc.available("mesa")
+dc.installed = lambda kind: [{"version": "mesa-26.3.1", "source": "mesa", "channel": "stable", "upstream_version": "26.3.1"},
+                             {"version": "mesa-mpanvk-00000000", "source": "mesa-mpanvk", "channel": "nightly",
+                              "upstream_version": "00000000"}]
+check([e["version"] for e in dc.newer_builds("mesa", mesa)], ["mesa-26.3.2"], "Mesa updates")
+
 # every file Wine finds its folder through is a real file in a copy of Proton
 proton = os.path.join(tmp, "proton")
 loaders = ["files/bin-arm64/wine", "files/bin-arm64/wineserver", "files/lib/wine/aarch64-unix/ntdll.so",

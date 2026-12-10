@@ -46,7 +46,7 @@ duodeck-components install dxvk stable            # newest working release; or a
 duodeck-components set 370360 dxvk sarek-1.14.1   # for one game (Steam app ID); `global` for all games
 duodeck-components set 370360 dxvk default        # back to the global choice, then the Proton build's own
 duodeck-components remove dxvk sarek-1.14.1
-duodeck-components config auto_update.dxvk on     # a daily timer installs new releases of that kind
+duodeck-components config auto_update.dxvk on     # a daily timer installs newer builds of what is installed
 ```
 
 The command runs as `steam` (root is switched to `steam`). A game's last start through a DuoDeck tool is recorded in
@@ -161,6 +161,6 @@ Long installs:
   (`running`, `done`, `failed`), `phase`, `done`, `total`, and `result` or `error`. `jobs` lists those of the last day.
 
 `overview` returns everything one page needs: per kind its installed builds, every build that can be shown with an
-Install or Remove button (`builds`), the global choice, the newest stable and nightly builds, the auto-update setting
-and channel; plus free space and `steam_restart_needed`. `status <appid>` returns a game's choices, the Steam tool it
+Install or Remove button (`builds`), newer builds of installed ones (`updates`), the global choice and the auto-update
+setting; plus free space and `steam_restart_needed`. `status <appid>` returns a game's choices, the Steam tool it
 uses, and its last launch.

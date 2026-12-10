@@ -137,8 +137,12 @@ only the version. The page installs nothing itself.
 
 One card per kind of [component](components.md), from `duodeck-components --json overview`; tap it to list its builds.
 Install runs `install <kind> <version> --background`, Remove runs `remove`. Progress comes from `jobs`, every 3 s while
-an install runs. Builds known to fail on this GPU are left out. Each installed build is an entry under a Windows game's
-Properties > Compatibility in Steam, after Steam restarts.
+an install runs. Builds known to fail on this GPU are left out.
+
+A build newer than an installed one from the same source shows Update. The switch on top of each list does that daily
+(`config auto_update.<kind>`). An update is installed next to the old build, and games keep the build they use.
+
+Each installed build is an entry under a Windows game's Properties > Compatibility in Steam, after Steam restarts.
 
 ### Artwork from the web
 

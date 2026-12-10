@@ -69,19 +69,20 @@ local function components()
     t.kind, t.version, t.name = kind, version, title
     return t
   end
-  local function k(kind, title, have, more)
+  local function k(kind, title, have, more, updates)
     local builds = {b(kind, "stock", "Stock", {stock = true, builtin = true})}
     for _, x in ipairs(have) do builds[#builds + 1] = x end
     local installed = {unpack(builds)}
     for _, x in ipairs(more) do builds[#builds + 1] = x end
-    return {kind = kind, name = title, installed = installed, builds = builds}
+    return {kind = kind, name = title, installed = installed, builds = builds, updates = updates or {}, auto_update = kind == "fex"}
   end
   return {
     k("dxvk", "Direct3D 8-11", {b("dxvk", "sarek-1.14.1-arm64ec", "DXVK-Sarek 1.14.1 (ARM64EC)", {builtin = true})},
       {b("dxvk", "sarek-1.14.1", "DXVK-Sarek 1.14.1", {size = 9e6, verdict = {result = "works"}}),
        b("dxvk", "sarek-async-1.12.0", "DXVK-Sarek async 1.12.0", {size = 9e6, verdict = {result = "works"}})}),
-    k("fex", "x86 emulation (FEX)", {b("fex", "fex-2612", "FEX 2612", {removable = true, size = 11e6})},
-      {b("fex", "fex-duodeck-2612-4", "FEX (DuoDeck) 2612-4", {size = 3e6})}),
+    k("fex", "x86 emulation (FEX)", {b("fex", "fex-2611.1", "FEX 2611.1", {removable = true, size = 11e6})},
+      {b("fex", "fex-2612", "FEX 2612", {size = 3e6}), b("fex", "fex-duodeck-2612-4", "FEX (DuoDeck) 2612-4", {size = 3e6})},
+      {"fex-2612"}),
     k("mesa", "GPU driver (Mesa)", {}, {b("mesa", "mesa-duodeck-26.3.2", "Mesa (DuoDeck) 26.3.2", {size = 12e6})}),
     k("proton", "Proton", {b("proton", "duodeck-proton", "Proton 11.0-3 (DuoDeck)", {builtin = true})},
       {b("proton", "ge-11-17", "GE-Proton 11-17", {size = 650 * 2 ^ 20})}),

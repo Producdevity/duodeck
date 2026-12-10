@@ -12,7 +12,7 @@
   duodeck-components [--json] jobs                           running and recent background installs
   duodeck-components [--json] tools                          write the Steam compatibility tools again
   duodeck-components [--json] update [--auto]                newer releases; --auto installs them where enabled
-  duodeck-components [--json] config [KEY VALUE]             auto_update.KIND on|off, channel.KIND stable|nightly
+  duodeck-components [--json] config [KEY VALUE]             auto_update.KIND on|off
   duodeck-components [--json] profile list|show|set|unset|edit|reset|off|on|apply|migrate|check ...   per-game profiles
   duodeck-components launch --tool DIR -- VERB ARGS...       run by DuoDeck's compatibility tools (inside Steam's runtime)
   duodeck-components launch-linux --tool DIR -- VERB ARGS... run by DuoDeck's Linux tools: profile, then Steam's runtime chain
@@ -240,7 +240,6 @@ def selection():
 def settings():
     data = read_json(os.path.join(ROOT, "settings.json"), {}) or {}
     data.setdefault("auto_update", {})
-    data.setdefault("channel", {})
     return data
 
 
@@ -1509,24 +1508,34 @@ def overview(refresh=False):
         have = installed(kind)
         item = {"kind": kind, "name": spec["name"], "description": spec.get("description", ""),
                 "installed": have, "builds": have, "global": sel["global"].get(kind, "stock"),
-                "auto_update": bool(conf["auto_update"].get(kind)), "channel": conf["channel"].get(kind, "stable"),
-                "latest": {}}
+                "auto_update": bool(conf["auto_update"].get(kind)), "updates": []}
         try:
             entries = available(kind, refresh)
             item["builds"] = have + [e for e in entries if not e["installed"] and e.get("sha256")
                                      and e["verdict"]["result"] != "fails"]
-            for channel in ("stable", "nightly"):
-                try:
-                    e = pick_entry(kind, channel, entries)
-                    item["latest"][channel] = {"version": e["version"], "name": e["name"], "installed": e["installed"],
-                                               "size": e.get("size")}
-                except Failure:
-                    item["latest"][channel] = None
+            item["updates"] = [e["version"] for e in newer_builds(kind, entries)]
         except Failure as e:
             item["error"] = {"code": e.code, "message": e.message}
         out.append(item)
     return {"kinds": out, "steam_restart_needed": steam_restart_needed(), "free_bytes": free_bytes(ROOT),
             "jobs": jobs()}
+
+
+def newer_builds(kind, entries):
+    """The newest build of each source and channel that has an older one installed. Sources named by commit have no order."""
+    ordered = {src["id"] for src in kind_spec(kind).get("sources", []) if not src.get("nightly")}
+    have = {}
+    for c in installed(kind):
+        if c.get("source") in ordered:
+            line = (c["source"], c.get("channel") or "stable")
+            have[line] = max(have.get(line, []), version_key(c.get("upstream_version") or ""))
+    newest = {}
+    for e in entries:
+        line, key = (e["source"], e["channel"]), version_key(e["upstream_version"])
+        if line in have and key > have[line] and e.get("sha256") and e["verdict"]["result"] != "fails" \
+                and (line not in newest or key > version_key(newest[line]["upstream_version"])):
+            newest[line] = e
+    return list(newest.values())
 
 
 def updates(auto=False):
@@ -1535,24 +1544,18 @@ def updates(auto=False):
     for kind in list(catalog()["kinds"]) + ["proton"]:
         if auto and not conf["auto_update"].get(kind):
             continue
-        channel = conf["channel"].get(kind, "stable")
         try:
-            entries = available(kind)
-            newest = pick_entry(kind, channel, entries)
+            newer = newer_builds(kind, available(kind))
         except Failure:
             continue
-        have = [c for c in installed(kind) if c.get("source") == newest.get("source")]
-        latest_have = sorted(have, key=lambda c: version_key(c.get("upstream_version") or ""))[-1:] if have else []
-        if newest["installed"]:
-            continue
-        item = {"kind": kind, "version": newest["version"], "name": newest["name"], "channel": channel,
-                "installed": [c["version"] for c in latest_have]}
-        if auto and conf["auto_update"].get(kind):
-            try:
-                item["result"] = install(kind, newest["version"])
-            except Failure as e:
-                item["error"] = {"code": e.code, "message": e.message}
-        out.append(item)
+        for e in newer:
+            item = {"kind": kind, "version": e["version"], "name": e["name"]}
+            if auto:
+                try:
+                    item["result"] = install(kind, e["version"])
+                except Failure as err:
+                    item["error"] = {"code": err.code, "message": err.message}
+            out.append(item)
     return out
 
 
@@ -1560,19 +1563,13 @@ def configure(key=None, value=None):
     conf = settings()
     if key is None:
         return conf
-    m = re.match(r"(auto_update|channel)\.([a-z0-9]+)$", key)
+    m = re.match(r"auto_update\.([a-z0-9]+)$", key)
     if not m:
-        raise Failure("bad_key", "keys: auto_update.KIND, channel.KIND")
-    table, kind = m.groups()
-    kind_spec(kind)
-    if table == "auto_update":
-        if value not in ("on", "off"):
-            raise Failure("bad_value", "auto_update is on or off")
-        conf["auto_update"][kind] = value == "on"
-    else:
-        if value not in ("stable", "nightly"):
-            raise Failure("bad_value", "channel is stable or nightly")
-        conf["channel"][kind] = value
+        raise Failure("bad_key", "keys: auto_update.KIND")
+    kind_spec(m.group(1))
+    if value not in ("on", "off"):
+        raise Failure("bad_value", "auto_update is on or off")
+    conf["auto_update"][m.group(1)] = value == "on"
     with select_lock():
         write_json(os.path.join(ROOT, "settings.json"), conf)
     return conf

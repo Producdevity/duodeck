@@ -244,6 +244,16 @@ local function act(id, now)
     api.sfx("activate")
     d.comp_open[arg] = not d.comp_open[arg]
     d.scroll = clamp_scroll(d.scroll)
+  elseif kind == "compauto" then
+    for _, k in ipairs(d.comp and d.comp.kinds or {}) do
+      if k.kind == arg then
+        k.auto_update = not k.auto_update
+        api.sfx(k.auto_update and "toggle_on" or "toggle_off")
+        api.run(COMP .. "config auto_update." .. arg .. " " .. (k.auto_update and "on" or "off"), function()
+          refresh_components(api.now())
+        end, COMP_LANE)
+      end
+    end
   elseif kind == "get" or kind == "drop" then
     local comp, version = arg:match("^([%w_-]+)/([%w_.-]+)$")
     if not comp or d.busy[arg] then return end
