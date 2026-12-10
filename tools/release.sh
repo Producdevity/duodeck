@@ -60,8 +60,9 @@ for name in $names; do
   epoch=$(sed -n 's/^epoch=//p' "$recipe")
   file=$name-${epoch:+$epoch:}$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")-aarch64.pkg.tar.xz
   reuse "packages/$file" "packages/$name/build.sh" "packages/$name"
-  vk=vulkan-panfrost-${file#mesa-}
-  if [ "$name" = mesa ] && [ ! -e "$wt/out/packages/$vk" ]; then cp -c "out/packages/$vk" "$wt/out/packages/"; fi
+  case $name in mesa) second=vulkan-panfrost ;; wireplumber) second=libwireplumber ;; *) second= ;; esac
+  second=${second:+$second-${file#"$name"-}}
+  if [ -n "$second" ] && [ ! -e "$wt/out/packages/$second" ]; then cp -c "out/packages/$second" "$wt/out/packages/"; fi
 done
 
 echo "== image"

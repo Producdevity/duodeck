@@ -39,6 +39,7 @@ The programs DuoDeck builds itself (`packages/`) are built from the upstream rel
 | Mesa | MIT, BSD-3-Clause, SGI-B-2.0 | [mesa3d.org](https://www.mesa3d.org) |
 | MangoHud | MIT | [flightlessmango/MangoHud](https://github.com/flightlessmango/MangoHud) |
 | sdl2-compat (patched) | Zlib | [libsdl-org/sdl2-compat](https://github.com/libsdl-org/sdl2-compat) |
+| WirePlumber (patched) | MIT | [pipewire/wireplumber](https://gitlab.freedesktop.org/pipewire/wireplumber) |
 | FEX (patched, `duodeck-fex-emu`) | MIT; bundled libraries BSD-2-Clause, BSD-3-Clause, BSL-1.0, 0BSD (its `PKGBUILD`); DuoDeck's patches MIT | [FEX-Emu/FEX](https://github.com/FEX-Emu/FEX) |
 | Proton 11.0-3 (patched, `duodeck-proton`) | BSD-3-Clause (Proton), LGPL-2.1-or-later (Wine, vkd3d-proton), MIT (FEX), zlib (DXVK-Sarek), more per component (the licence files in the package); DuoDeck's patches follow the file they change | [ValveSoftware/Proton](https://github.com/ValveSoftware/Proton) `proton-11.0-3` with its submodules, pinned in `packages/duodeck-proton/build.sh` |
 | GTK 2 | LGPL-2.1-or-later | [gtk.org](https://www.gtk.org) |

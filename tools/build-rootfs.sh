@@ -9,16 +9,17 @@ base=duodeck-alarm:$(shasum -a 256 "$tarball" | cut -c1-12)
 docker image inspect "$base" >/dev/null 2>&1 || docker import --platform linux/arm64 "$tarball" "$base"
 packages=$(mktemp -d)
 for name in gamescope gtk2 mangohud mesa duodeck-mesa-nollvm inputplumber duodeck-java-natives azahar melonds drastic duodeck-armhf \
-    libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx sdl2-compat duodeck-fex-emu duodeck-proton; do
+    libretro-pcsx-rearmed libretro-swanstation libretro-genesis-plus-gx sdl2-compat wireplumber duodeck-fex-emu duodeck-proton; do
   epoch=$(sed -n 's/^epoch=//p' "packages/$name/PKGBUILD")
   version=${epoch:+$epoch:}$(sed -n 's/^pkgver=//p' "packages/$name/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "packages/$name/PKGBUILD")
   file=out/packages/$name-$version-aarch64.pkg.tar.xz
   [ -f "$file" ] || { echo "run packages/$name/build.sh first ($file is missing)"; exit 1; }
   cp "$file" "$packages/"
-  # mesa's recipe also builds PanVK, which ships as its own package
-  if [ "$name" = mesa ]; then
-    file=out/packages/vulkan-panfrost-$version-aarch64.pkg.tar.xz
-    [ -f "$file" ] || { echo "run packages/mesa/build.sh first ($file is missing)"; exit 1; }
+  # these recipes also build a second package: PanVK and WirePlumber's library
+  case $name in mesa) second=vulkan-panfrost ;; wireplumber) second=libwireplumber ;; *) second= ;; esac
+  if [ -n "$second" ]; then
+    file=out/packages/$second-$version-aarch64.pkg.tar.xz
+    [ -f "$file" ] || { echo "run packages/$name/build.sh first ($file is missing)"; exit 1; }
     cp "$file" "$packages/"
   fi
 done

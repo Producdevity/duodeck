@@ -1,0 +1,56 @@
+# WirePlumber with a fix for games that start without sound. Based on Arch Linux's extra/wireplumber, without the
+# documentation and the system-wide services.
+pkgbase=wireplumber
+pkgname=(wireplumber libwireplumber)
+pkgver=0.5.19
+pkgrel=1.1
+pkgdesc='Session / policy manager implementation for PipeWire'
+url='https://pipewire.pages.freedesktop.org/wireplumber/'
+arch=(aarch64)
+license=(MIT)
+makedepends=(doxygen git glib2 glib2-devel glibc gobject-introspection libgcc libpipewire lua meson pipewire python-lxml
+             systemd systemd-libs)
+checkdepends=(pipewire-audio)
+source=("git+https://gitlab.freedesktop.org/pipewire/$pkgbase.git#tag=$pkgver"
+        0001-si-audio-adapter-wait-for-the-PortConfig-request-itself.patch)
+b2sums=('3cfd6d99d563c08c13948e1c7d48bf25a7255f85ddba576fd3e15acb7d76da20bdaaf4b68dfca88b2a5d6c67d190df377ed358ac236db1168ffd61afaaa4302c'
+        '29622ef52e9b66a31a20c1f476f63ab5c84da464f8d93239a028137f95ed2078e1567d5c54085fd8bdbec7ae4e3c4831e68aa0e1e78d3f1988fae9be4d56906e')
+
+prepare() {
+  cd $pkgbase
+  patch -Np1 -i ../0001-si-audio-adapter-wait-for-the-PortConfig-request-itself.patch
+}
+
+build() {
+  arch-meson $pkgbase build -D doc=disabled -D elogind=disabled -D system-lua=true
+  meson compile -C build
+}
+
+check() {
+  meson test -C build --print-errorlogs
+}
+
+package_wireplumber() {
+  depends=("libwireplumber=$pkgver-$pkgrel" glibc libgcc libg{lib,object,io}-2.0.so libpipewire libpipewire-0.3.so
+           libsystemd.so lua pipewire systemd-libs)
+  provides=(pipewire-session-manager)
+  conflicts=(pipewire-media-session)
+  install=wireplumber.install
+
+  meson install -C build --destdir "$pkgdir"
+  mkdir -p libw
+  (cd "$pkgdir"
+   local lib=(usr/lib/libwireplumber-* usr/lib/girepository-1.0 usr/lib/pkgconfig usr/include usr/share/gir-1.0)
+   cp -a --parents "${lib[@]}" "$srcdir/libw"
+   rm -r "${lib[@]}")
+  install -Dm644 $pkgbase/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_libwireplumber() {
+  pkgdesc+=' - client library'
+  depends=(glibc libgcc libg{lib,module,object,io}-2.0.so libpipewire-0.3.so)
+  provides=("libwireplumber-${pkgver%.*}.so")
+
+  mv libw/* "$pkgdir"
+  install -Dm644 $pkgbase/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

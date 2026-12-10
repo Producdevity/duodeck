@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Producdevity <y.gherbi.dev@gmail.com>
+Date: Thu, 10 Dec 2026 02:18:35 +0100
+Subject: [PATCH] si-audio-adapter: wait for the PortConfig request itself, not
+ for Props
+
+Linking a stream to a node with another channel layout gives its node new
+ports. The adapter took the next Props change, with any port present, as
+the end of that, for nodes whose ports do not change (#527). But PipeWire
+announces that Props change before it replaces the ports. When it arrived
+first, the links were made on the previous ports and failed with "unknown
+output port", and nothing linked the stream again.
+
+Sync with the server after the request instead. The server handles no
+further request of the client until the node has applied the param, so when
+the sync is done, ports that had to change are gone and ports that did not
+are still there.
+---
+ modules/module-si-audio-adapter.c | 82 +++++++++++++++++--------------
+ 1 file changed, 46 insertions(+), 36 deletions(-)
+
+diff --git a/modules/module-si-audio-adapter.c b/modules/module-si-audio-adapter.c
+index b9f1f274..9210f15a 100644
+--- a/modules/module-si-audio-adapter.c
++++ b/modules/module-si-audio-adapter.c
+@@ -42,11 +42,11 @@ struct _WpSiAudioAdapter
+   struct spa_audio_info_raw raw_format;
+ 
+   gulong ports_changed_sigid;
+-  gulong params_changed_sigid;
+ 
+   WpSpaPod *format;
+   gchar mode[32];
+   GTask *format_task;
++  gboolean ports_config_synced;
+   WpSiAdapterPortsState ports_state;
+ };
+ 
+@@ -543,17 +543,48 @@ si_audio_adapter_configure_node (WpSiAudioAdapter *self,
+       g_steal_pointer (&ports_format), mode, on_format_set, g_object_ref (transition));
+ }
+ 
++static void
++finish_format_task (WpSiAudioAdapter *self)
++{
++  g_autoptr (GTask) t = NULL;
++
++  /* until the request is handled, the node still has its previous ports */
++  if (!self->format_task || !self->ports_config_synced ||
++      wp_node_get_n_ports (self->node) == 0)
++    return;
++
++  t = g_steal_pointer (&self->format_task);
++  si_audio_adapter_set_ports_state (self,
++      WP_SI_ADAPTER_PORTS_STATE_CONFIGURED);
++  g_task_return_boolean (t, TRUE);
++}
++
++static void
++on_ports_config_synced (WpCore * core, GAsyncResult * res, GTask * task)
++{
++  g_autoptr (GTask) t = task;
++  g_autoptr (GError) error = NULL;
++  WpSiAudioAdapter *self = g_task_get_source_object (t);
++
++  /* a newer request replaced this one, or the item was reset */
++  if (self->format_task != t)
++    return;
++
++  if (!wp_core_sync_finish (core, res, &error)) {
++    g_clear_object (&self->format_task);
++    g_task_return_error (t, g_steal_pointer (&error));
++    return;
++  }
++
++  self->ports_config_synced = TRUE;
++  finish_format_task (self);
++}
++
+ static void
+ on_port_param_info (WpPipewireObject * port, GParamSpec * param,
+     WpSiAudioAdapter *self)
+ {
+-  /* finish the task started by _set_ports_format() */
+-  if (self->format_task) {
+-    g_autoptr (GTask) t = g_steal_pointer (&self->format_task);
+-    si_audio_adapter_set_ports_state (self,
+-        WP_SI_ADAPTER_PORTS_STATE_CONFIGURED);
+-    g_task_return_boolean (t, TRUE);
+-  }
++  finish_format_task (self);
+ }
+ 
+ static void
+@@ -578,30 +609,10 @@ on_node_ports_changed (WpObject * node, WpSiAudioAdapter *self)
+             G_CALLBACK (on_port_param_info), self, 0);
+     }
+ 
+-    /* finish the task started by _set_ports_format() */
+-    if (self->format_task) {
+-      g_autoptr (GTask) t = g_steal_pointer (&self->format_task);
+-      si_audio_adapter_set_ports_state (self,
+-          WP_SI_ADAPTER_PORTS_STATE_CONFIGURED);
+-      g_task_return_boolean (t, TRUE);
+-    }
++    finish_format_task (self);
+   }
+ }
+ 
+-static void
+-on_node_params_changed (WpPipewireObject * proxy, const gchar *param_name,
+-    WpSiAudioAdapter *self)
+-{
+-  /* Only handle Props param that has been emitted when setting ports format */
+-  if (!g_str_equal (param_name, "Props") || !self->format_task)
+-    return;
+-
+-  /* If ports are already configured, finish task. This is the case for already
+-   * loaded nodes such as virtual filters */
+-  if (wp_node_get_n_ports (self->node) > 0)
+-    on_node_ports_changed (WP_OBJECT (self->node), self);
+-}
+-
+ static void
+ si_audio_adapter_enable_active (WpSessionItem *si, WpTransition *transition)
+ {
+@@ -624,8 +635,6 @@ si_audio_adapter_enable_active (WpSessionItem *si, WpTransition *transition)
+ 
+   self->ports_changed_sigid = g_signal_connect_object (self->node,
+       "ports-changed", (GCallback) on_node_ports_changed, self, 0);
+-  self->params_changed_sigid = g_signal_connect_object (self->node,
+-      "params-changed", (GCallback) on_node_params_changed, self, 0);
+ 
+   /* If device node, enum available formats and set one of them */
+   if (!self->no_format && (self->is_device || self->dont_remix ||
+@@ -649,10 +658,6 @@ si_audio_adapter_disable_active (WpSessionItem *si)
+     g_signal_handler_disconnect (self->node, self->ports_changed_sigid);
+     self->ports_changed_sigid = 0;
+   }
+-  if (self->params_changed_sigid) {
+-    g_signal_handler_disconnect (self->node, self->params_changed_sigid);
+-    self->params_changed_sigid = 0;
+-  }
+ 
+   wp_object_update_features (WP_OBJECT (self), 0,
+       WP_SESSION_ITEM_FEATURE_ACTIVE);
+@@ -701,6 +706,7 @@ si_audio_adapter_set_ports_format (WpSiAdapter * item, WpSpaPod *f,
+     const gchar *mode, GAsyncReadyCallback callback, gpointer data)
+ {
+   WpSiAudioAdapter *self = WP_SI_AUDIO_ADAPTER (item);
++  g_autoptr (WpCore) core = wp_object_get_core (WP_OBJECT (self));
+   g_autoptr (WpSpaPod) format = f;
+   g_autoptr (GTask) task = g_task_new (self, NULL, callback, data);
+ 
+@@ -750,6 +756,7 @@ si_audio_adapter_set_ports_format (WpSiAdapter * item, WpSpaPod *f,
+ 
+   /* set task, format and mode */
+   self->format_task = g_steal_pointer (&task);
++  self->ports_config_synced = FALSE;
+   g_clear_pointer (&self->format, wp_spa_pod_unref);
+   self->format = g_steal_pointer (&format);
+   strncpy (self->mode, mode ? mode : "dsp", sizeof (self->mode) - 1);
+@@ -768,7 +775,10 @@ si_audio_adapter_set_ports_format (WpSiAdapter * item, WpSpaPod *f,
+           "format",     "P", self->format,
+           NULL));
+ 
+-  /* the task finishes with new ports being emitted -> on_node_ports_changed */
++  /* PipeWire answers this only after the node has applied the param, also when
++   * the node lives in another process; ports that had to change are gone then */
++  wp_core_sync (core, NULL, (GAsyncReadyCallback) on_ports_config_synced,
++      g_object_ref (self->format_task));
+ }
+ 
+ static gboolean
