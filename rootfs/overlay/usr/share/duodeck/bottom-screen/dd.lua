@@ -11,6 +11,7 @@ local S
 local LANE = "dd"
 local ART_LANE = "art"
 local COMP_LANE = "comp"
+local UPD_LANE = "upd"
 local CLI = "duodeck-emulators --json "
 local COMP = "nice -n 19 duodeck-components --json "
 local OVERVIEW_GAP, JOBS_GAP = 30, 3
@@ -18,7 +19,7 @@ local SLOP = 10
 
 -- The artwork state is read once shortly after the app starts, so the page knows it by the time it is first shown.
 local ART_PREFETCH = 5
-local due = {overview = 0, jobs = 0, art = ART_PREFETCH, comp = 0, comp_jobs = 0}
+local due = {overview = 0, jobs = 0, art = ART_PREFETCH, comp = 0, comp_jobs = 0, upd = 0}
 local prefetched = false
 local last_jobs_seen = {}
 
@@ -74,6 +75,23 @@ local function poll_components(now)
     d.comp_jobs, d.comp_running = latest, running
     dirty()
   end, COMP_LANE)
+end
+
+local function refresh_update(now)
+  local u = S.dd.upd
+  local busy = u and (u.state == "checking" or u.state == "downloading" or u.state == "preparing")
+  due.upd = now + (busy and 1 or 5)
+  api.run("duodeck-update status", function(out)
+    local data = out and json.decode(out)
+    if data and data.state then
+      S.dd.upd = data
+      dirty()
+    end
+  end, UPD_LANE)
+end
+
+local function update_request(words)
+  api.run("duodeck-update request " .. words, function() due.upd = 0 end, UPD_LANE)
 end
 
 local function safe_id(id)
@@ -178,14 +196,14 @@ end
 
 function D.enter(now)
   S.dd.focus = nil
-  due.overview, due.jobs, due.art, due.comp, due.comp_jobs = 0, 0, 0, 0, 0
+  due.overview, due.jobs, due.art, due.comp, due.comp_jobs, due.upd = 0, 0, 0, 0, 0, 0
   dirty()
 end
 
 function D.leave()
   local d = S.dd
   keyboard.close()
-  d.t, d.vel, d.focus = nil, 0, nil
+  d.t, d.vel, d.focus, d.upd_confirm = nil, 0, nil, nil
   S.pressed = nil
 end
 
@@ -218,7 +236,25 @@ end
 local function act(id, now)
   local d = S.dd
   local kind, arg = id:match("^(%a+):?(.*)$")
-  if kind == "check" then
+  if kind == "upd" then
+    local u = d.upd
+    if not u then return end
+    if arg == "channel" then
+      local to = u.channel == "prerelease" and "stable" or "prerelease"
+      u.channel, u.state = to, "checking"
+      api.sfx(to == "prerelease" and "toggle_on" or "toggle_off")
+      update_request("channel " .. to)
+    elseif arg == "restart" and not d.upd_confirm then
+      api.sfx("activate")
+      d.upd_confirm = now + 4
+    elseif arg == "restart" or arg == "check" or arg == "download" or arg == "cancel" then
+      api.sfx("activate")
+      d.upd_confirm = nil
+      if arg == "check" then u.state = "checking" end
+      if arg == "download" then u.state, u.done, u.total = "downloading", 0, 0 end
+      update_request(arg)
+    end
+  elseif kind == "check" then
     api.sfx("activate")
     refresh_overview(now, true)
     refresh_components(now, true)
@@ -348,6 +384,11 @@ function D.tick(now)
     if now >= due.comp and not api.busy(COMP_LANE) then refresh_components(now) end
     if now >= due.comp_jobs and (d.comp_running or due.comp_jobs == 0) and not api.busy(COMP_LANE) then poll_components(now) end
     if now >= due.art and not api.busy(ART_LANE) and not keyboard.open then refresh_art(now) end
+    if now >= due.upd and not api.busy(UPD_LANE) then refresh_update(now) end
+    if d.upd_confirm and now > d.upd_confirm then
+      d.upd_confirm = nil
+      dirty()
+    end
     if keyboard.tick(now) then dirty() end
     if d.jobs_running then
       for _, j in pairs(d.jobs) do

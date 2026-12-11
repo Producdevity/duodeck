@@ -5,7 +5,8 @@ local M = {}
 M.names = {
   "home", "home-downloads", "home-playing", "home-playing-download", "home-playing-noart", "home-charging", "perf", "perf-stall", "perf-loading",
   "perf-slow", "perf-charger", "perf-overlay", "perf-nodata", "perf-idle", "controls", "controls-separate", "controls-muted", "controls-calibrate",
-  "controls-calibrated", "controls-calibrate-failed", "controls-sticks", "controls-sticks-uncalibrated", "trackpads", "trackpads-error", "duodeck", "duodeck-emulators", "duodeck-job",
+  "controls-calibrated", "controls-calibrate-failed", "controls-sticks", "controls-sticks-uncalibrated", "trackpads", "trackpads-error", "duodeck", "duodeck-update-down", "duodeck-update-staged",
+  "duodeck-update-rolledback", "duodeck-update-uptodate", "duodeck-emulators", "duodeck-job",
   "duodeck-end", "duodeck-components", "duodeck-focus", "duodeck-loading", "duodeck-error", "duodeck-artwork", "duodeck-art-unknown", "duodeck-keyboard", "duodeck-keyboard-secret",
 }
 
@@ -94,16 +95,26 @@ local function dd_state(S, name)
     scroll = 0, vel = 0, jobs = {}, busy = {},
     emu = {list = emulators(), free_bytes = 6.5 * 2 ^ 30},
     comp = {kinds = components(), restart = name == "duodeck-components"}, comp_open = {}, comp_jobs = {},
+    upd = {state = "available", current = "0.2.0", channel = "stable",
+           latest = {version = "0.3.0", prerelease = false, size = 1.31 * 2 ^ 30}},
   }
-  if name == "duodeck-emulators" then d.scroll = 300 end
+  local u = d.upd
+  if name == "duodeck-update-down" then u.state, u.done, u.total = "downloading", 0.62 * 2 ^ 30, 1.31 * 2 ^ 30 end
+  if name == "duodeck-update-staged" then u.state = "staged" end
+  if name == "duodeck-update-rolledback" then u.state, u.result, u.latest = "uptodate", "rolledback 0.3.0", nil end
+  if name == "duodeck-update-uptodate" then
+    u.state, u.channel, u.current, u.result = "uptodate", "prerelease", "0.3.0-beta.2", "installed 0.3.0-beta.2"
+    u.latest = {version = "0.3.0-beta.2", prerelease = true}
+  end
+  if name == "duodeck-emulators" then d.scroll = 540 end
   if name == "duodeck-end" then d.scroll = 1e6 end
   if name == "duodeck-components" then
     d.comp_open = {dxvk = true, fex = true}
     d.comp_jobs["dxvk/sarek-1.14.1"] = {state = "running", phase = "download", done = 41, total = 100}
-    d.scroll = 1000
+    d.scroll = 1240
   end
   if name == "duodeck-job" then
-    d.scroll = 640
+    d.scroll = 880
     d.jobs.azahar = {state = "running", phase = "build", done = 41, total = 100, started = 0, elapsed = 13 * 60}
     d.jobs.gbads = {state = "failed", error = {message = "GBA DS 1.7 has no published sha256; refusing it"}}
   end
@@ -125,7 +136,7 @@ local function dd_state(S, name)
     keyboard.state.text = secret and "hunter22" or "retro_fan"
     if secret then keyboard.state.symbols = true end
   end
-  if name == "duodeck-focus" then d.focus = "update:ppsspp"; d.scroll = 400 end
+  if name == "duodeck-focus" then d.focus = "update:ppsspp"; d.scroll = 640 end
   if name == "duodeck-loading" then d.emu = nil end
   if name == "duodeck-error" then d.emu, d.emu_error = nil, "The emulator manager did not answer." end
   S.dd = d

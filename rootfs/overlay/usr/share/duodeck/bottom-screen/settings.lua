@@ -101,6 +101,71 @@ local function emulators(S, L, y)
   return y
 end
 
+local function update_busy(u)
+  return u.state == "checking" or u.state == "downloading" or u.state == "preparing"
+end
+
+local function update_line(u)
+  local st, v = u.state, u.latest and u.latest.version or "?"
+  local ok = st == "idle" or st == "uptodate" or st == "available"
+  if ok and u.result then
+    local what, ver = u.result:match("^(%a+) (.+)$")
+    if what == "rolledback" then return ver .. " did not start, so " .. (u.current or "the version before it") .. " was put back", c.red end
+    if what == "installed" and ver == u.current then return "Updated to " .. ver, c.green end
+  end
+  if st == "checking" then return "Looking for a new version...", c.dim end
+  if st == "uptodate" then return "Up to date", c.sub end
+  if st == "available" then
+    local size = u.latest.size and u.latest.size > 0 and (", " .. ui.bytes(u.latest.size)) or ""
+    return v .. (u.latest.prerelease and " (pre-release)" or "") .. " is available" .. size, c.green
+  end
+  if st == "downloading" then
+    local pct = u.total and u.total > 0 and math.floor(100 * (u.done or 0) / u.total) or nil
+    return "Downloading " .. v .. (pct and ("  " .. pct .. " %") or "..."), c.text
+  end
+  if st == "preparing" then return "Preparing " .. v .. "...", c.text end
+  if st == "staged" then return v .. " is ready and installs when DuoDeck restarts", c.green end
+  if st == "error" or st == "unsupported" then return u.error or "Could not check for updates", st == "error" and c.red or c.dim end
+  if st == "idle" then return "Not checked yet", c.dim end
+  return "Reading...", c.dim
+end
+
+local function duodeck(S, L, y)
+  local d = S.dd
+  local u = d.upd or {state = "unknown"}
+  local busy, known = update_busy(u), d.upd ~= nil and u.state ~= "unsupported"
+  L.rows[#L.rows + 1] = {kind = "label", text = "DUODECK", x = MARGIN, y = y}
+  local chk = {id = "upd:check", label = u.state == "checking" and "Checking..." or "Check for updates", x = 624 - 188, y = y - 12, w = 188, h = 40,
+               enabled = known and not busy and u.state ~= "staged"}
+  L.rows[#L.rows + 1] = {kind = "button", b = chk}
+  L.targets[#L.targets + 1] = chk
+  y = y + 36
+  local card = {kind = "update", u = u, x = MARGIN, y = y, w = W, h = 136}
+  L.rows[#L.rows + 1] = card
+  local function button(id, label, x, on, primary)
+    local b = {id = id, label = label, x = x, y = y + 76, w = 284, h = 44, enabled = on, primary = primary}
+    L.targets[#L.targets + 1] = b
+    return b
+  end
+  local left, right = MARGIN + 16, MARGIN + 16 + 292
+  if busy and u.state ~= "checking" then
+    card.a = button("upd:cancel", "Cancel", right, true)
+  elseif u.state == "staged" then
+    card.a = button("upd:restart", d.upd_confirm and "Press again to restart" or "Restart and install", left, true, true)
+    card.b = button("upd:cancel", "Cancel", right, true)
+  else
+    local newer = (u.state == "available" or u.state == "error") and u.latest and u.latest.version ~= u.current
+    card.a = button("upd:download", newer and ("Update to " .. u.latest.version) or "Update", left, newer == true, newer == true)
+  end
+  card.toggle = {id = "upd:channel", x = MARGIN + W - 16 - 56, y = y + 12, w = 56, h = 32, enabled = known and not busy and u.state ~= "staged",
+                 hit = {x = MARGIN + W - 220, y = y, w = 220, h = 56}}
+  L.targets[#L.targets + 1] = card.toggle
+  y = y + card.h + 8
+  L.rows[#L.rows + 1] = {kind = "note", x = MARGIN, y = y, w = W,
+                         text = "Pre-releases are test versions published before a full release. An update replaces only the system; games, saves and Steam stay. If a new version fails to start three times, the one before it comes back."}
+  return y + 84
+end
+
 M.art_fields = {
   {key = "SteamGridDBKey", name = "SteamGridDB API key", secret = true, has = "steamgriddbkey", hint = "Paste or type the key"},
   {key = "ScreenScraperUser", name = "ScreenScraper user", has = "screenscraperuser", hint = "Your ScreenScraper login"},
@@ -203,7 +268,7 @@ local function components(S, L, y)
   return y + 16
 end
 
-M.sections = {emulators, components, artwork}
+M.sections = {duodeck, emulators, components, artwork}
 
 function M.layout(S)
   local L = {rows = {}, targets = {}}
@@ -358,7 +423,24 @@ local function draw_emulator(S, r, y0)
   ui.toggle(t.x, y + 12, on, false)
 end
 
-local draw_comp_row = {comp_kind = draw_comp_kind, comp_auto = draw_comp_auto, comp = draw_comp}
+local function draw_update(S, r, y0)
+  local u, y = r.u, r.y - y0
+  ui.card(r.x, y, r.w, r.h)
+  ui.text("DuoDeck " .. (u.current or ""), r.x + 16, y + 10, 20, c.text, nil, nil, true)
+  local line, col = update_line(u)
+  ui.text(ui.fit(ui.font(14), line, r.w - 32), r.x + 16, y + 44, 14, col)
+  if u.state == "downloading" then
+    ui.bar(r.x + 16, y + 64, r.w - 32, 6, u.total and u.total > 0 and (u.done or 0) / u.total or 0, c.accent)
+  end
+  for _, b in ipairs({r.a, r.b}) do
+    ui.button(shift(b, y0), b.label, S.pressed == b.id, 16, b.primary and "accent" or (not b.enabled and "off"))
+  end
+  local t = r.toggle
+  ui.text("Pre-releases", t.x - 112, y + 19, 14, c.dim, "right", 104)
+  ui.toggle(t.x, y + 12, u.channel == "prerelease", not t.enabled)
+end
+
+local draw_comp_row = {comp_kind = draw_comp_kind, comp_auto = draw_comp_auto, comp = draw_comp, update = draw_update}
 
 function M.draw(S)
   local d = S.dd

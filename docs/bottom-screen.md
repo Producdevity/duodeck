@@ -20,7 +20,7 @@ Five tabs along the bottom edge, switched by touch. Nothing here changes Steam's
 | Performance | Frame rate, frame time, 1 % low and a frame-time graph; CPU per core, clock, temperature; GPU load, clock, temperature; memory; the [power profile](#power-profile) buttons; the performance overlay switch |
 | Controls | Brightness, volume and mute, screenshot (saved to `~/Pictures`), stick calibration ([Controls](#controls)) |
 | Trackpads | The bottom screen as the Deck's two trackpads ([Trackpads](#trackpads)) |
-| DuoDeck | Emulator updates and artwork settings ([DuoDeck page](#duodeck-page)) |
+| DuoDeck | System and emulator updates, artwork settings ([DuoDeck page](#duodeck-page)) |
 
 A game counts as playing while gamescope's `GAMESCOPE_FOCUSED_APP` names it, and also while Steam's menus or Quick
 Access have focus over it. The app follows both root properties with `xprop -spy`.
@@ -96,6 +96,11 @@ Home lists up to three downloads, newest progress first (during a game, only the
 One scrolling page with sections. A finger that moves more than 10 px scrolls and does not press. With a keyboard,
 up and down move the focus ring and scroll, left and right move within a row, A or Enter presses. The code is in
 `settings.lua` (layout) and `dd.lua` (touches, keys, commands).
+
+### System updates
+
+The DuoDeck card at the top: version, `duodeck-update status` (read every 5 s, every second while busy), the update
+buttons and the Pre-releases switch. Buttons write `duodeck-update request VERB` ([updates.md](updates.md)).
 
 ### Power profile
 
