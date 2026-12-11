@@ -1,0 +1,286 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The update installer (docs/updates.md), the initramfs of the extlinux "update" entry. duodeck-update makes that entry
+# the default while an update is staged, being installed or on trial; with nothing to do this starts the system.
+# Its work lives in /home/.duodeck-update:
+#   state              install | trial N | rollback
+#   progress           JOB writing | JOB written, while a root partition is being replaced (JOB: target or previous)
+#   target, previous   VERSION IMAGE SHA256 OFFSET BYTES BOOTDIR of the new and the running release
+#   saved/             what the old root carries over (keep), taken once before the first write
+#   result, bad        the outcome for duodeck-update, and the versions that were rolled back
+/bin/busybox mkdir -p /bin /dev /proc /sys /b /h /old /new /tmp
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+W=/h/.duodeck-update
+TRIES=3
+
+say() { echo "duodeck-update: $*" >/dev/kmsg; }
+
+halt() {
+  say "$*"
+  sleep 600
+  poweroff -f
+}
+
+# The card's partitions are named boot, root and duodeck-home (tools/build-image.sh); a card from before the home
+# partition has only the first two.
+find_parts() {
+  found=
+  for r in /sys/class/block/*; do
+    grep -qx PARTNAME=root "$r/uevent" 2>/dev/null || continue
+    BOOT= ROOT= HOME=
+    for p in "$(readlink -f "$r/..")"/*/partition; do
+      p=${p%/partition}
+      case $(sed -n 's/^PARTNAME=//p' "$p/uevent") in
+        boot) BOOT=/dev/${p##*/} ;;
+        root) ROOT=/dev/${p##*/} ;;
+        duodeck-home) HOME=/dev/${p##*/} ;;
+      esac
+    done
+    [ -n "$BOOT" ] && [ -n "$HOME" ] && return 0
+    [ -n "$BOOT" ] && [ -z "$found" ] && found="$BOOT $ROOT"
+  done
+  [ -n "$found" ] || return 1
+  set -- $found
+  BOOT=$1 ROOT=$2 HOME=
+}
+
+start_system() {
+  cd /
+  umount /old /new /h /b 2>/dev/null
+  mount -t ext4 -o rw "$ROOT" /new || halt "cannot mount $ROOT"
+  mount --move /dev /new/dev
+  umount /proc /sys
+  exec env -i HOME=/ TERM=linux /bin/switch_root /new /sbin/init
+}
+
+set_default() {
+  awk -v def="$1" -f /extlinux.awk /b/extlinux/extlinux.conf >/b/extlinux/extlinux.conf.new &&
+    mv -f /b/extlinux/extlinux.conf.new /b/extlinux/extlinux.conf && sync
+}
+
+power_ok() {
+  for s in /sys/class/power_supply/*; do
+    case $(cat "$s/type" 2>/dev/null) in
+      Mains | USB) [ "$(cat "$s/online" 2>/dev/null)" = 1 ] && return 0 ;;
+    esac
+  done
+  for s in /sys/class/power_supply/*; do
+    [ "$(cat "$s/type" 2>/dev/null)" = Battery ] || continue
+    [ "$(cat "$s/capacity" 2>/dev/null || echo 0)" -ge 30 ]
+    return
+  done
+  return 0
+}
+
+wait_power() {
+  power_ok && return 0
+  say "The battery is below 30 %. Connect the charger to go on."
+  i=0
+  while ! power_ok; do
+    i=$((i + 1))
+    [ $i -le 600 ] || { sync; poweroff -f; }
+    sleep 1
+  done
+}
+
+save_state() {
+  mount -t ext4 -o ro "$ROOT" /old || return 1
+  rm -rf "$W/saved" && mkdir -p "$W/saved/accounts" || return 1
+  for f in passwd group shadow gshadow; do
+    [ -f "/old/etc/$f" ] && cp -p "/old/etc/$f" "$W/saved/accounts/$f"
+  done
+  cd /old || return 1
+  grep -v '^#' /keep | while read -r pattern; do
+    for m in $pattern; do
+      if [ -e "$m" ] || [ -L "$m" ]; then find "$m" -type f -o -type l -o -type d; fi
+    done
+  done | while read -r f; do
+    if [ -d "$f" ] && [ ! -L "$f" ]; then
+      printf 'dir\t%s\n' "$f"
+    elif [ -L "$f" ]; then
+      printf 'link:%s\t%s\n' "$(readlink "$f")" "$f"
+    else
+      printf '%s\t%s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"
+    fi
+  done >/tmp/found
+  pristine=usr/share/duodeck/update/pristine
+  if [ -f "$pristine" ]; then
+    awk -F'\t' 'NR == FNR { p[$2] = $1; next } p[$2] != $1 { print $2 }' "$pristine" /tmp/found | sort >/tmp/carry
+  else
+    cut -f2 /tmp/found | sort >/tmp/carry
+  fi
+  ok=0
+  cpio -o -H newc </tmp/carry >"$W/saved/state.cpio" 2>/dev/null || ok=1
+  cd /
+  umount /old
+  [ $ok = 0 ] && touch "$W/saved/complete" && sync
+}
+
+# Accounts the release added keep its entries; ones only the old root had are added, and the old password hashes and
+# group members stay.
+merge_accounts() {
+  a=$W/saved/accounts
+  for f in passwd group; do
+    [ -f "$a/$f" ] || continue
+    awk -F: -v OFS=: -v merge=$([ $f = group ] && echo 1) '
+      NR == FNR { old[$1] = $0; seen[$1] = 0; order[++n] = $1; next }
+      {
+        if (merge && ($1 in old)) {
+          split(old[$1], o, ":"); m = $4
+          k = split(o[4], mem, ",")
+          for (i = 1; i <= k; i++) if (mem[i] != "" && !index("," m ",", "," mem[i] ",")) m = (m == "" ? mem[i] : m "," mem[i])
+          $4 = m
+        }
+        if ($1 in seen) seen[$1] = 1
+        print
+      }
+      END { for (i = 1; i <= n; i++) if (!seen[order[i]]) print old[order[i]] }' "$a/$f" "/new/etc/$f" >/tmp/merged &&
+      cat /tmp/merged >"/new/etc/$f" || return 1
+  done
+  for f in shadow gshadow; do
+    [ -f "$a/$f" ] || continue
+    awk -F: '
+      NR == FNR { old[$1] = $0; order[++n] = $1; next }
+      { if ($1 in old) { print old[$1]; done[$1] = 1 } else print }
+      END { for (i = 1; i <= n; i++) if (!done[order[i]]) print old[order[i]] }' "$a/$f" "/new/etc/$f" >/tmp/merged &&
+      cat /tmp/merged >"/new/etc/$f" || return 1
+  done
+}
+
+write_root() {
+  say "Installing DuoDeck $VERSION. This takes a few minutes; keep the device on."
+  M=1048576
+  [ $((OFFSET % M)) = 0 ] && [ $((BYTES % M)) = 0 ] || { say "the root partition of $VERSION is not MiB-aligned"; return 1; }
+  # Two dd: busybox dd skipping on a pipe reads it in small pieces, about ten times slower
+  unxz -c "$W/$IMAGE" | {
+    dd of=/dev/null bs=$M count=$((OFFSET / M)) iflag=fullblock 2>/dev/null &&
+      exec dd of="$ROOT" bs=$M count=$((BYTES / M)) iflag=fullblock 2>/tmp/dd
+  } &
+  pid=$!
+  fd=
+  last=-1
+  while kill -0 $pid 2>/dev/null; do
+    if [ -z "$fd" ]; then
+      for f in /proc/$pid/fd/*; do [ "$(readlink "$f")" = "$ROOT" ] && fd=${f##*/}; done
+    fi
+    if [ -n "$fd" ]; then
+      pos=$(sed -n 's/^pos:[[:space:]]*//p' /proc/$pid/fdinfo/$fd 2>/dev/null)
+      pct=$((${pos:-0} * 100 / BYTES))
+      printf '\r  %d %%  ' $pct >/dev/console
+      if [ $((pct / 10)) != $last ]; then
+        last=$((pct / 10))
+        say "written $pct %"
+      fi
+    fi
+    sleep 1
+  done
+  wait $pid || return 1
+  echo >/dev/console
+  grep -qx "$((BYTES / M))+0 records out" /tmp/dd || { say "the image ended early"; return 1; }
+  sync
+}
+
+install_boot() {
+  src=$W/$BOOTDIR
+  cd "$src" || return 1
+  find . -type f ! -path ./KERNEL ! -path ./extlinux/extlinux.conf ! -path './known-good/*' >/tmp/bootfiles
+  while read -r f; do
+    mkdir -p "/b/${f%/*}" && cp "$f" "/b/$f.new" || return 1
+  done </tmp/bootfiles
+  cp KERNEL /b/KERNEL.new || return 1
+  awk -v def="$1" -f /extlinux.awk extlinux/extlinux.conf >/b/extlinux/extlinux.conf.new || return 1
+  sync
+  while read -r f; do mv -f "/b/$f.new" "/b/$f" || return 1; done </tmp/bootfiles
+  mv -f /b/KERNEL.new /b/KERNEL && mv -f /b/extlinux/extlinux.conf.new /b/extlinux/extlinux.conf || return 1
+  cd /
+  sync
+}
+
+# install target|previous LABEL: replaces the root and boot files with that release and restores the saved state.
+install() {
+  VERSION= IMAGE= SHA256= OFFSET= BYTES= BOOTDIR=
+  . "$W/$1" || return 1
+  [ -f "$W/$IMAGE" ] && [ -d "$W/$BOOTDIR" ] || { say "files for $VERSION are missing"; return 1; }
+  case $(cat "$W/progress" 2>/dev/null) in
+  "$1 "*) ;;
+  *)
+    say "Checking the DuoDeck $VERSION image"
+    [ "$(sha256sum "$W/$IMAGE" | cut -d' ' -f1)" = "$SHA256" ] || { say "the image of $VERSION is damaged"; return 1; }
+    if [ "$1" = target ]; then save_state || { say "could not save the settings to carry over"; return 1; }; fi
+    ;;
+  esac
+  echo "$1 writing" >"$W/progress" && sync
+  write_root || return 1
+  echo "$1 written" >"$W/progress" && sync
+  mount -t ext4 "$ROOT" /new || return 1
+  (cd /new && cpio -idmu <"$W/saved/state.cpio" 2>/dev/null) || { umount /new; return 1; }
+  merge_accounts || { umount /new; return 1; }
+  umount /new || return 1
+  install_boot "$2"
+}
+
+rollback() {
+  . "$W/target"
+  bad=$VERSION
+  echo rollback >"$W/state" && sync
+  say "DuoDeck $bad $1. Going back to the version before it."
+  wait_power
+  if install previous DuoDeck; then
+    echo "$bad" >>"$W/bad"
+    echo "rolledback $bad" >"$W/result"
+    rm -f "$W/state" "$W/progress"
+    sync
+    reboot -f
+  fi
+  halt "Could not put the old version back. Flash the card again (docs/install.md)."
+}
+
+i=0
+until find_parts; do
+  i=$((i + 1))
+  [ $i -le 40 ] || halt "no DuoDeck card found"
+  sleep 0.5
+done
+mount -t vfat "$BOOT" /b || halt "cannot mount $BOOT"
+state=
+if [ -n "$HOME" ] && mount -t ext4 "$HOME" /h; then state=$(cat "$W/state" 2>/dev/null); fi
+
+case $state in
+install)
+  if [ ! -s "$W/progress" ] && ! power_ok; then
+    say "The battery is below 30 %. DuoDeck installs the update once the charger is connected and it restarts."
+    sleep 5
+    start_system
+  fi
+  wait_power
+  if install target update; then
+    echo "trial 0" >"$W/state"
+    rm -f "$W/progress"
+    sync
+    reboot -f
+  elif [ ! -s "$W/progress" ]; then
+    echo "failed $VERSION" >"$W/result"
+    rm -f "$W/state"
+    set_default DuoDeck
+    start_system
+  fi
+  rollback "could not be installed"
+  ;;
+trial\ *)
+  n=$((${state#trial } + 1))
+  [ $n -le $TRIES ] || rollback "did not start $TRIES times"
+  echo "trial $n" >"$W/state" && sync
+  start_system
+  ;;
+rollback)
+  rollback "could not be installed"
+  ;;
+*)
+  set_default DuoDeck
+  start_system
+  ;;
+esac

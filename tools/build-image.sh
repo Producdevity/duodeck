@@ -32,7 +32,7 @@ ROOT_TYPE=b921b045-1df0-41c3-af44-4c6f280d3fae
 ROOT_GIB=12
 kernel=out/$DEVICE_NAME/kernel
 work=/tmp/img
-mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees $work/boot/known-good
+mkdir -p $work/root $work/boot/extlinux $work/boot/device_trees $work/boot/known-good $work/boot/update
 
 echo "== root filesystem"
 tar -C $work/root -xpf out/rootfs.tar --numeric-owner
@@ -65,6 +65,10 @@ if [ -n "$SSH_PUBKEY" ]; then
   printf '%s\n' "$SSH_PUBKEY" > $work/root/root/.ssh/authorized_keys
   chmod 600 $work/root/root/.ssh/authorized_keys
 fi
+tools/update-parts.sh pristine $work/root
+# The update installer's busybox, for the release's source archive
+dpkg-query -W -f '${Package}\t${Version}\t${source:Package}\t${source:Version}\n' busybox-static |
+  tee $work/root/usr/share/duodeck/update/busybox.debian.tsv > "out/$DEVICE_NAME/busybox.debian.tsv"
 
 echo "== boot partition"
 cp "$kernel/Image" $work/boot/KERNEL
@@ -85,6 +89,7 @@ LABEL known-good
   FDT /known-good/$(basename "$DTB")
   APPEND $args
 CONF
+tools/update-parts.sh initrd $work/root $work/boot/update/initrd
 printf '# Copy to wifi.txt and fill in; it is imported and deleted on the next start.\nssid=\npsk=\n' \
   > $work/boot/wifi.txt.example
 # keep macOS from adding its index and event logs when it mounts the card

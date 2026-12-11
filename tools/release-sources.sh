@@ -1,12 +1,13 @@
 #!/bin/bash
 # Builds the source release asset that ships next to an image: <outdir>/duodeck-<version>-sources.tar, split into
 # .partNN files over SPLIT_MIB (default 1900), and its index SOURCES.md, inside the tar and next to it.
-#   tools/release-sources.sh [--db rootfs.tar] [--fex-packages list] [--debian-versions tsv] [--estimate]
+#   tools/release-sources.sh [--db rootfs.tar] [--fex-packages list] [--debian-versions tsv] [--busybox-versions tsv] [--estimate]
 #                            <version> <commit> <packages-file> <outdir>
 # <packages-file> is `pacman -Q` run in the image; an optional third column is the pkgbase. Without it, --db reads the
 # pkgbase from the pacman database in the image's rootfs tar. --fex-packages defaults to
 # out/fex-rootfs/fex-mesa.packages.txt. --debian-versions is the image's
-# /usr/share/duodeck/duodeck-screenshot.debian.tsv; without it, Debian's current glibc is bundled.
+# /usr/share/duodeck/duodeck-screenshot.debian.tsv; without it, Debian's current glibc is bundled. --busybox-versions is
+# the image's /usr/share/duodeck/update/busybox.debian.tsv, the same for the update installer's busybox.
 # Version-control sources are bundled as the tree at the pinned commit, without history. Packages whose PKGBUILD runs
 # `cargo fetch` also get the crates, from `cargo vendor --locked`. --estimate resolves every PKGBUILD, fetches and sizes
 # those trees, and sizes the other upstream files with HEAD requests. Downloads are cached in cache/sources/.
@@ -541,12 +542,13 @@ fetch() {
 }
 link() { mkdir -p "$(dirname "$2")" && ln -f "$1" "$2"; }
 
-estimate=0 db="" fexlist="" debvers=""
+estimate=0 db="" fexlist="" debvers="" bbvers=""
 while [ $# -gt 0 ]; do
   case $1 in
     --db) db=$(abspath "$2"); shift 2 ;;
     --fex-packages) fexlist=$(abspath "$2"); shift 2 ;;
     --debian-versions) debvers=$(abspath "$2"); shift 2 ;;
+    --busybox-versions) bbvers=$(abspath "$2"); shift 2 ;;
     --estimate) estimate=1; shift ;;
     -*) usage ;;
     *) break ;;
@@ -653,6 +655,33 @@ if [ "$estimate" = 0 ]; then
   for f in "$cache/debian/$dsrc-$dver"/*; do link "$f" "$stage/debian/$(basename "$f")"; done
 fi
 
+step "Debian's busybox, in the update installer"
+mkdir -p "$cache/busybox"
+bbpinned=0
+if [ -n "$bbvers" ]; then cp "$bbvers" "$cache/busybox/versions.tsv" && bbpinned=1; fi
+docker run --rm --platform linux/arm64 --memory 2g -e ESTIMATE="$estimate" -e PINNED="$bbpinned" -v "$cache/busybox:/out" \
+  debian:trixie-slim bash -euo pipefail -c '
+  sed -i "s/^Types: deb\$/Types: deb deb-src/" /etc/apt/sources.list.d/debian.sources
+  apt-get update -qq
+  if [ "$PINNED" = 0 ]; then
+    v=$(apt-cache policy busybox-static | sed -n "s/^ *Candidate: //p")
+    s=$(apt-cache show "busybox-static=$v" | sed -n "s/^Source: \([^ ]*\).*/\1/p" | head -n1)
+    printf "busybox-static\t%s\t%s\t%s\n" "$v" "${s:-busybox}" "$v" >/out/versions.tsv
+  fi
+  read -r _ _ src ver </out/versions.tsv
+  apt-cache showsrc "$src" | grep -x "Version: $ver" >/dev/null ||
+    { echo "Debian no longer has $src $ver; build the image again so it carries the current one" >&2; exit 1; }
+  if [ "$ESTIMATE" = 1 ]; then
+    apt-get source -qq --print-uris "$src=$ver" >/out/uris
+  else
+    mkdir -p "/out/$src" && cd "/out/$src" && rm -f ./* && apt-get source -qq --download-only "$src=$ver" >/dev/null
+  fi'
+read -r bpkg bbin bsrc bver <"$cache/busybox/versions.tsv"
+if [ "$estimate" = 0 ]; then
+  ls "$cache/busybox/$bsrc/"*.dsc >/dev/null
+  for f in "$cache/busybox/$bsrc"/*; do link "$f" "$stage/debian/$(basename "$f")"; done
+fi
+
 step "Arch Linux ARM and FEX x86 packages ($([ "$estimate" = 1 ] && echo estimate || echo source packages))"
 cp "$pkgfile" "$state/packages"
 grep -v '^#' "$fexlist" >"$state/fex.list" || true
@@ -693,6 +722,7 @@ if [ "$estimate" = 1 ]; then
     "$state/results.tsv"
   awk -F'\t' '$1 == "missing" || $1 == "failed" { printf "%s: [%s] %s %s (%s): %s\n", $1, $2, $3, $4, $5, $7 }' "$state/results.tsv"
   echo "debian: $dsrc $dver, $(awk '{ s += $3 } END { printf "%.1f MiB", s / 1048576 }' "$cache/debian/uris")"
+  echo "debian: $bsrc $bver, $(awk '{ s += $3 } END { printf "%.1f MiB", s / 1048576 }' "$cache/busybox/uris")"
   vcs_records | awk -F'\t' '$7 == 1 { printf "unpinned: [%s] %s: %s (%s)\n", $1, $2, $3, $6 }'
   cargo_records | awk -F'\t' '{ printf "cargo vendor: [%s] %s %s: %d crates\n", $1, $2, $3, $5 }'
   echo "details: $state/results.tsv, $state/vcs, $state/cargo"
@@ -840,6 +870,12 @@ Also linked into the binary, not included: \`crtbeginT.o\`, \`crtend.o\`, \`libg
 $(deb_row '^libgcc-'), under GPL-3.0-or-later with the GCC Runtime Library Exception, which allows that without
 source. Its kernel headers (\`drm/\`, \`linux/dma-buf.h\`) come from $(deb_row '^linux-libc-dev$'); they hold no
 linked code.
+
+$(for f in "$cache/busybox/$bsrc"/*; do printf -- '- `%s`\n' "$(basename "$f")"; done)
+
+Debian's \`$bsrc\` source package $bver, fetched the same way: the source of \`/bin/busybox\` in \`/boot/update/initrd\`,
+the system update installer, from $bpkg $bbin. $([ "$bbpinned" = 1 ] && echo "This is the version the image was built with, from its
+\`/usr/share/duodeck/update/busybox.debian.tsv\`." || echo "Not checked against the image: the image builder installs whatever trixie has at build time.")
 EOF
   if [ "$nmissing" != 0 ]; then
     cat <<EOF

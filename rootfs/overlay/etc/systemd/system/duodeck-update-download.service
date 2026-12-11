@@ -1,0 +1,10 @@
+[Unit]
+Description=Download and stage a DuoDeck update
+After=network-online.target
+RequiresMountsFor=/home /boot
+
+[Service]
+Type=exec
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/duodeck-update download

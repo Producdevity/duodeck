@@ -123,7 +123,7 @@ into Steam.
   sends the port's own menu key instead ([the port menu chord](portmaster.md#the-port-menu-chord)).
 - **Bottom screen.** Five tabs: Home (status, current game, downloads), Performance (CPU, GPU, frame rate, power
   profile), Controls (brightness, volume, screenshot, stick calibration), Trackpads (the Deck's two trackpads) and
-  DuoDeck (emulator updates, artwork). See [bottom-screen.md](bottom-screen.md).
+  DuoDeck (system and emulator updates, artwork). See [bottom-screen.md](bottom-screen.md).
 - **Wi-Fi later.** Steam's Settings > Internet.
 - **Switching off.** **Steam** button, then Power > Shut Down.
 - **Games.** Steam runs Windows games through Proton and x86 Linux games through Valve's FEX. Light 2D and older 3D
@@ -131,8 +131,9 @@ into Steam.
 
 ## Updating
 
-There is no update button yet. A new version means writing the new image to the card as above, which **erases everything
-on it**, including Steam, your games and local saves (Steam Cloud saves stay online).
+Releases after v0.1.3 update themselves from the DuoDeck page of the bottom screen, keeping games, saves and settings
+([updates.md](updates.md)). A card written from v0.1.3 or earlier needs the new image written once as above, which
+**erases everything on it**, including Steam, your games and local saves (Steam Cloud saves stay online).
 
 ## Help and logs
 

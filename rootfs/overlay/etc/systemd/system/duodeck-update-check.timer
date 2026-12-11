@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a new DuoDeck release every few hours
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

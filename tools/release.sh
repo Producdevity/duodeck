@@ -82,7 +82,7 @@ if [ "$sources" = 1 ]; then
   cid=$(docker create --platform linux/arm64 duodeck-rootfs /bin/true)
   docker cp "$cid:/usr/share/duodeck/duodeck-screenshot.debian.tsv" "$wt/out/" && docker rm "$cid" >/dev/null
   tools/release-sources.sh --fex-packages "$wt/out/fex-rootfs/fex-mesa.packages.txt" \
-    --debian-versions "$wt/out/duodeck-screenshot.debian.tsv" "$version" "$commit" "$rel/$name.packages.txt" "$rel"
+    --debian-versions "$wt/out/duodeck-screenshot.debian.tsv" --busybox-versions "$wt/out/$DEVICE_NAME/busybox.debian.tsv" "$version" "$commit" "$rel/$name.packages.txt" "$rel"
 fi
 (cd "$rel" && find . -maxdepth 1 -type f ! -name COMMIT ! -name 'SHA256SUMS*' ! -name '.*' | sed 's|^\./||' | sort >.files &&
   xargs shasum -a 256 <.files >SHA256SUMS && rm .files && cat SHA256SUMS)

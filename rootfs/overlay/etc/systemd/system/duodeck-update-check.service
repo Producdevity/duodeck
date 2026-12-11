@@ -1,0 +1,8 @@
+[Unit]
+Description=Look for a new DuoDeck release
+After=network-online.target
+RequiresMountsFor=/home /boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/duodeck-update check

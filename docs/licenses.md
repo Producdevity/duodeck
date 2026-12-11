@@ -18,7 +18,8 @@ archive, and its `SOURCES.md` says where each part came from. It contains:
 - `arch/`: the source packages (PKGBUILD, patches and upstream sources) of every Arch Linux ARM package in the image,
   with the Rust crates of the packages that download them while building, so each one builds offline;
 - `fex-x86/`: the same for the x86_64 Arch Linux packages in the root that Steam's FEX tool uses;
-- `debian/`: the Debian source of the C library that `duodeck-screenshot` is linked with.
+- `debian/`: the Debian source of the C library that `duodeck-screenshot` is linked with, and of the busybox in the
+  system update installer.
 
 The programs DuoDeck builds itself (`packages/`) are built from the upstream releases or commits pinned in each
 `PKGBUILD`, with the patches next to it.

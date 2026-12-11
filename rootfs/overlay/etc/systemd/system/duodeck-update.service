@@ -1,0 +1,7 @@
+[Unit]
+Description=Take a system update request
+RequiresMountsFor=/home /boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/duodeck-update serve

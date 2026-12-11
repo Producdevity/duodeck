@@ -1,0 +1,8 @@
+[Unit]
+Description=System update requests from the bottom screen and Steam
+
+[Path]
+PathExists=/run/duodeck-update/request
+
+[Install]
+WantedBy=multi-user.target

@@ -58,4 +58,6 @@ FEX and Mesa builds live in one separate GitHub pre-release tagged `components`
 ([components.md](components.md#where-builds-come-from)). Try a new build on an RG DS with `install --file`, then upload its
 tarball from `out/components/` there. Keep the older ones: devices list every file in it, without a new image.
 
-`/etc/duodeck-release` on the card holds the version; development builds say `dev`. DuoDeck has no OS updater yet.
+`/etc/duodeck-release` on the card holds the version; development builds say `dev`. Devices update from the release's
+`.img.xz` and `SHA256SUMS` ([updates.md](updates.md)), so keep those asset names, and mark test releases as
+pre-releases: devices only offer them with Pre-releases switched on.

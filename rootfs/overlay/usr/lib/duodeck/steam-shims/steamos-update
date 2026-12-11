@@ -1,6 +1,5 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Taken from SteamOSXX overlay/usr/local/bin/steamos-update (commit 9c3c05b) by xXJSONDeruloXx.
-# Interface from ChimeraOS gamescope-session-steam (MIT). Exit 7 tells the client there is no OS update.
-for a in "$@"; do [ "$a" = --supports-duplicate-detection ] && exit 0; done
-exit 7
+# Interface from ChimeraOS gamescope-session-steam (MIT); the work is in duodeck-update.
+exec /usr/local/bin/duodeck-update steamos "$@"

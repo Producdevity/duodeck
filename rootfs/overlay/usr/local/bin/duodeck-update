@@ -1,0 +1,629 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""DuoDeck system updates: a newer release is downloaded in the background and installed at the next start by the
+update installer (/usr/lib/duodeck/update/init). Games, saves and Steam on the home partition are not touched.
+docs/updates.md.
+
+  duodeck-update status                  state, versions and progress as JSON (any user)
+  duodeck-update request VERB [ARG]      ask the root service (any user): check, download, cancel, restart,
+                                         channel stable|prerelease
+  duodeck-update serve                   take that request (duodeck-update.path)
+  duodeck-update check                   look for a newer release on the channel
+  duodeck-update download                download and stage it (duodeck-update-download.service)
+  duodeck-update cancel                  stop a download, or take back an update that has not started installing
+  duodeck-update boot                    at start: keep a new version once the session has run a minute, tidy up
+  duodeck-update steamos [ARGS]          Steam's steamos-update calls: check, or apply
+
+DUODECK_UPDATE_FEED replaces the release list (a URL in GitHub's releases API format).
+"""
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+FEED = os.environ.get("DUODECK_UPDATE_FEED", "https://api.github.com/repos/Producdevity/duodeck/releases?per_page=50")
+RUN = "/run/duodeck-update"
+STATUS = RUN + "/status.json"
+REQUEST = RUN + "/request"
+LOCK = RUN + "/lock"
+CHANNEL = "/var/lib/duodeck/update/channel"
+WORK = "/home/.duodeck-update"
+BOOT = "/boot"
+EXTLINUX = BOOT + "/extlinux/extlinux.conf"
+AWK = "/usr/lib/duodeck/update/extlinux.awk"
+DOWNLOAD_UNIT = "duodeck-update-download.service"
+USER_AGENT = "duodeck-update"
+SESSION = ("steamwebhelper", "labwc")
+GOOD_AFTER = 60
+GOOD_WAIT = 15 * 60
+SPARE = 600 << 20
+
+
+class Fail(Exception):
+    pass
+
+
+def read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def write(path, text, mode=0o644):
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if mode is not None:
+        os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def vkey(v):
+    m = re.fullmatch(r"(\d+(?:\.\d+)*)(?:[-~+]?([0-9A-Za-z.]+))?", v or "")
+    if not m:
+        return None
+    pre = tuple((0, int(x), "") if x.isdigit() else (1, 0, x) for x in (m.group(2) or "").split(".") if x)
+    return tuple(int(x) for x in m.group(1).split(".")), 0 if pre else 1, pre
+
+
+def current():
+    return read("/etc/duodeck-release")
+
+
+def device():
+    for line in read("/etc/duodeck/device").splitlines():
+        if line.startswith("DEVICE="):
+            return line.split("=", 1)[1]
+    raise Fail("/etc/duodeck/device names no device")
+
+
+def channel():
+    return "prerelease" if read(CHANNEL) == "prerelease" else "stable"
+
+
+def load_status():
+    try:
+        with open(STATUS) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def set_status(**kw):
+    s = load_status()
+    s.update(kw)
+    s = {k: v for k, v in s.items() if v is not None}
+    os.makedirs(RUN, exist_ok=True)
+    write(STATUS, json.dumps(s, sort_keys=True))
+
+
+def sh(*argv):
+    return subprocess.run(argv, capture_output=True, text=True).stdout.strip()
+
+
+def partlabel(mountpoint):
+    dev = sh("findmnt", "-no", "SOURCE", mountpoint)
+    uevent = read("/sys/class/block/%s/uevent" % os.path.basename(dev)) if dev else ""
+    return dev, next((l[9:] for l in uevent.splitlines() if l.startswith("PARTNAME=")), None)
+
+
+def unsupported():
+    if not vkey(current()):
+        return "This is a development build. Updates need a DuoDeck release image."
+    if partlabel("/home")[1] != "duodeck-home" or partlabel("/")[1] != "root":
+        return "This card was set up without the home partition updates need. Flash a release image once."
+    if sh("findmnt", "-no", "FSTYPE", BOOT) != "vfat" or not os.path.isfile(EXTLINUX):
+        return "The boot partition is not mounted."
+    return None
+
+
+def http(url, headers=None, timeout=30):
+    h = {"User-Agent": USER_AGENT}
+    h.update(headers or {})
+    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout)
+
+
+def releases():
+    try:
+        with http(FEED, {"Accept": "application/vnd.github+json"}) as r:
+            data = json.load(r)
+    except (OSError, ValueError) as e:
+        raise Fail("Could not reach the release list: %s" % getattr(e, "reason", e))
+    if not isinstance(data, list):
+        raise Fail("The release list is not in the expected format")
+    out = []
+    for rel in data:
+        tag = rel.get("tag_name") or ""
+        v = tag[1:] if tag.startswith("v") else tag
+        if rel.get("draft") or not vkey(v):
+            continue
+        assets = {a.get("name"): a for a in rel.get("assets") or []}
+        name = "duodeck-%s-%s.img.xz" % (v, device())
+        if name not in assets or "SHA256SUMS" not in assets:
+            continue
+        out.append({"version": v, "prerelease": bool(rel.get("prerelease")), "name": name,
+                    "url": assets[name]["browser_download_url"], "size": int(assets[name].get("size") or 0),
+                    "sums": assets["SHA256SUMS"]["browser_download_url"], "page": rel.get("html_url")})
+    return out
+
+
+def newest(rels):
+    ch = channel()
+    ok = [e for e in rels if ch == "prerelease" or not e["prerelease"]]
+    return max(ok, key=lambda e: vkey(e["version"])) if ok else None
+
+
+def bad():
+    return read(WORK + "/bad").split()
+
+
+def offer(rels):
+    best = newest(rels)
+    if best and vkey(best["version"]) > vkey(current()) and best["version"] not in bad():
+        return best
+    return None
+
+
+def public(e):
+    return e and {k: e[k] for k in ("version", "prerelease", "size", "page")}
+
+
+class Lock:
+    def __enter__(self):
+        os.makedirs(RUN, exist_ok=True)
+        self.f = open(LOCK, "w")
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.f.close()
+            return None
+        return self
+
+    def __exit__(self, *a):
+        if self.f and not self.f.closed:
+            self.f.close()
+
+
+def check():
+    with Lock() as lock:
+        if not lock:
+            return
+        why = unsupported()
+        if why:
+            return set_status(state="unsupported", error=why)
+        if read(WORK + "/state") == "install":
+            return set_status(state="staged")
+        set_status(state="checking", error=None)
+        try:
+            rels = releases()
+        except Fail as e:
+            return set_status(state="error", error=str(e))
+        best = offer(rels)
+        set_status(state="available" if best else "uptodate", latest=public(best or newest(rels)), checked=int(time.time()))
+
+
+def sums(url):
+    with http(url) as r:
+        text = r.read(1 << 20).decode()
+    out = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+            out[parts[1].lstrip("*")] = parts[0]
+    return out
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(4 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class Progress:
+    def __init__(self, total):
+        self.done, self.total, self.at = 0, total, 0
+
+    def add(self, n):
+        self.done += n
+        now = time.monotonic()
+        if now - self.at >= 1:
+            self.at = now
+            set_status(done=self.done, total=self.total)
+
+
+def fetch(e, digest, progress):
+    path = "%s/images/%s" % (WORK, e["name"])
+    if os.path.exists(path):
+        if sha256(path) == digest:
+            return path
+        os.remove(path)
+    part = path + ".part"
+    for attempt in range(6):
+        have = os.path.getsize(part) if os.path.exists(part) else 0
+        try:
+            with http(e["url"], {"Range": "bytes=%d-" % have} if have else None, timeout=60) as r:
+                if have and r.status != 206:
+                    progress.add(-have)
+                    have = 0
+                with open(part, "ab" if have else "wb") as f:
+                    while chunk := r.read(1 << 20):
+                        f.write(chunk)
+                        progress.add(len(chunk))
+            break
+        except urllib.error.HTTPError as err:
+            if err.code == 416 and have:
+                break
+            if attempt == 5:
+                raise Fail("Download failed: HTTP %d" % err.code)
+        except OSError as err:
+            if attempt == 5:
+                raise Fail("Download failed: %s" % getattr(err, "reason", err))
+        time.sleep(5)
+    if sha256(part) != digest:
+        os.remove(part)
+        raise Fail("The download of %s was damaged; try again" % e["version"])
+    os.replace(part, path)
+    return path
+
+
+def xz_stream(path):
+    return subprocess.Popen(["xz", "-dc", "--", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def copy_range(src, skip, count, dst=None):
+    data = bytearray()
+    while skip:
+        chunk = src.read(min(skip, 4 << 20))
+        if not chunk:
+            raise Fail("The image ended early")
+        skip -= len(chunk)
+    while count:
+        chunk = src.read(min(count, 4 << 20))
+        if not chunk:
+            raise Fail("The image ended early")
+        count -= len(chunk)
+        if dst:
+            dst.write(chunk)
+        else:
+            data += chunk
+    return bytes(data)
+
+
+def stop(p):
+    p.kill()
+    p.wait()
+
+
+# Partitions by name, as (offset, bytes), from the image's GPT.
+def partitions(path):
+    p = xz_stream(path)
+    try:
+        head = copy_range(p.stdout, 0, 1 << 20)
+    finally:
+        stop(p)
+    if head[512:520] != b"EFI PART":
+        raise Fail("The image has no GPT")
+    lba, count, size = struct.unpack_from("<QII", head, 512 + 72)
+    out = {}
+    for i in range(count):
+        off = lba * 512 + i * size
+        if off + size > len(head):
+            break
+        ent = head[off:off + size]
+        if ent[:16] == bytes(16):
+            continue
+        first, last = struct.unpack_from("<QQ", ent, 32)
+        out[ent[56:128].decode("utf-16-le").rstrip("\0")] = (first * 512, (last - first + 1) * 512)
+    if "boot" not in out or "root" not in out:
+        raise Fail("The image has no boot and root partitions")
+    return out
+
+
+def unpack_boot(path, part, dest):
+    img = WORK + "/boot.vfat"
+    p = xz_stream(path)
+    try:
+        with open(img, "wb") as f:
+            copy_range(p.stdout, part[0], part[1], f)
+    finally:
+        stop(p)
+    mnt = tempfile.mkdtemp(dir=WORK)
+    try:
+        subprocess.run(["mount", "-o", "loop,ro", "-t", "vfat", img, mnt], check=True)
+        try:
+            shutil.rmtree(dest, ignore_errors=True)
+            shutil.copytree(mnt, dest)
+        finally:
+            subprocess.run(["umount", mnt], check=True)
+    finally:
+        os.rmdir(mnt)
+        os.remove(img)
+    for f in ("KERNEL", "extlinux/extlinux.conf"):
+        if not os.path.isfile(os.path.join(dest, f)):
+            raise Fail("The image's boot partition has no %s" % f)
+
+
+def root_size():
+    dev = sh("findmnt", "-no", "SOURCE", "/")
+    return int(read("/sys/class/block/%s/size" % os.path.basename(dev), "0")) * 512
+
+
+def set_default(label):
+    out = subprocess.run(["awk", "-v", "def=" + label, "-f", AWK, EXTLINUX], capture_output=True, text=True)
+    if out.returncode:
+        raise Fail("extlinux.conf has no DuoDeck entry")
+    write(EXTLINUX, out.stdout, None)
+
+
+def tidy(keep):
+    for d in os.listdir(WORK):
+        if d.startswith("boot-") and d not in keep:
+            shutil.rmtree(os.path.join(WORK, d), ignore_errors=True)
+    for f in os.listdir(WORK + "/images"):
+        if f not in keep and not f.endswith(".part"):
+            os.remove(os.path.join(WORK, "images", f))
+
+
+def download():
+    with Lock() as lock:
+        if not lock:
+            return
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        try:
+            stage()
+        except (Fail, OSError, subprocess.CalledProcessError) as e:
+            set_status(state="error", error=str(e) if isinstance(e, Fail) else "Update failed: %s" % e)
+            sys.exit(1)
+
+
+def stage():
+    why = unsupported()
+    if why:
+        return set_status(state="unsupported", error=why)
+    set_status(state="downloading", done=0, total=0, error=None)
+    rels = releases()
+    new = offer(rels)
+    if not new:
+        return set_status(state="uptodate", latest=public(newest(rels)))
+    old = next((e for e in rels if e["version"] == current()), None)
+    if not old:
+        raise Fail("DuoDeck %s is not on the release list, so there would be no way back. Flash the new release instead." % current())
+    os.makedirs(WORK + "/images", mode=0o700, exist_ok=True)
+    os.chmod(WORK, 0o700)
+    digests = {}
+    for e in (new, old):
+        digests[e["version"]] = sums(e["sums"]).get(e["name"])
+        if not digests[e["version"]]:
+            raise Fail("SHA256SUMS of %s does not list its image" % e["version"])
+    todo = [e for e in (new, old) if not os.path.exists("%s/images/%s" % (WORK, e["name"]))]
+    have = sum(os.path.getsize("%s/images/%s.part" % (WORK, e["name"])) for e in todo
+               if os.path.exists("%s/images/%s.part" % (WORK, e["name"])))
+    need = sum(e["size"] for e in todo) - have + SPARE
+    if shutil.disk_usage(WORK).free < need:
+        raise Fail("The update needs %.1f GB free on the card" % (need / 1e9))
+    progress = Progress(sum(e["size"] for e in todo))
+    progress.add(have)
+    set_status(state="downloading", latest=public(new))
+    paths = {e["version"]: fetch(e, digests[e["version"]], progress) for e in (new, old)}
+    set_status(state="preparing", done=None, total=None)
+    files = {}
+    for e in (new, old):
+        v = e["version"]
+        parts = partitions(paths[v])
+        if parts["root"][0] % (1 << 20) or parts["root"][1] % (1 << 20):
+            raise Fail("The root partition of DuoDeck %s is not MiB-aligned" % v)
+        if parts["root"][1] > root_size():
+            raise Fail("DuoDeck %s needs a larger root partition than this card has. Flash it instead." % v)
+        unpack_boot(paths[v], parts["boot"], "%s/boot-%s" % (WORK, v))
+        files[v] = "VERSION=%s\nIMAGE=images/%s\nSHA256=%s\nOFFSET=%d\nBYTES=%d\nBOOTDIR=boot-%s\n" % (
+            v, e["name"], digests[v], parts["root"][0], parts["root"][1], v)
+    initrd = "%s/boot-%s/update/initrd" % (WORK, new["version"])
+    if not os.path.isfile(initrd):
+        raise Fail("DuoDeck %s has no update installer" % new["version"])
+    tidy({e["name"] for e in (new, old)} | {"boot-" + e["version"] for e in (new, old)})
+    for f in ("saved", "result", "progress"):
+        p = os.path.join(WORK, f)
+        shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.path.exists(p) and os.remove(p)
+    write(WORK + "/target", files[new["version"]], 0o600)
+    write(WORK + "/previous", files[old["version"]], 0o600)
+    os.makedirs(BOOT + "/update", exist_ok=True)
+    shutil.copyfile(initrd, BOOT + "/update/initrd.new")
+    os.replace(BOOT + "/update/initrd.new", BOOT + "/update/initrd")
+    write(WORK + "/state", "install\n", 0o600)
+    set_default("update")
+    os.sync()
+    set_status(state="staged", latest=public(new), result=None)
+
+
+def unstage():
+    if read(WORK + "/state") == "install" and not read(WORK + "/progress"):
+        set_default("DuoDeck")
+        os.remove(WORK + "/state")
+        os.sync()
+        return True
+    return False
+
+
+def cancel():
+    subprocess.run(["systemctl", "stop", DOWNLOAD_UNIT])
+    unstaged = unstage()
+    s = load_status()
+    if unstaged or s.get("state") in ("downloading", "preparing"):
+        set_status(state="available", done=None, total=None)
+
+
+def session_up():
+    return any(subprocess.run(["pgrep", "-x", name], capture_output=True).returncode == 0 for name in SESSION)
+
+
+def refresh_known_good():
+    entries, label = {}, None
+    for line in read(EXTLINUX).splitlines():
+        w = line.split()
+        if len(w) >= 2 and w[0] == "LABEL":
+            label = w[1]
+        elif len(w) >= 2 and w[0] in ("LINUX", "KERNEL", "FDT"):
+            entries.setdefault(label, {})["FDT" if w[0] == "FDT" else "LINUX"] = w[1]
+    cur, good = entries.get("DuoDeck", {}), entries.get("known-good", {})
+    for k in ("LINUX", "FDT"):
+        if k in cur and k in good and cur[k] != good[k]:
+            dst = BOOT + good[k]
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(BOOT + cur[k], dst + ".new")
+            os.replace(dst + ".new", dst)
+
+
+# The result of the last update is shown until the next restart.
+def boot():
+    state = read(WORK + "/state")
+    why = unsupported()
+    if why:
+        return set_status(state="unsupported", error=why)
+    if state == "install":
+        return set_status(state="staged")
+    if state.startswith("trial"):
+        target = dict(line.split("=", 1) for line in read(WORK + "/target").splitlines() if "=" in line)
+        up, start = 0, time.monotonic()
+        while up < GOOD_AFTER:
+            if time.monotonic() - start > GOOD_WAIT:
+                sys.exit("the session did not start; the next start counts as a failed try")
+            up = up + 5 if session_up() else 0
+            time.sleep(5)
+        set_default("DuoDeck")
+        refresh_known_good()
+        write(WORK + "/result", "installed %s\n" % target.get("VERSION", current()), 0o600)
+        os.remove(WORK + "/state")
+        os.sync()
+    elif state:
+        return
+    result = read(WORK + "/result")
+    if os.path.isdir(WORK + "/images"):
+        for f in ("target", "previous", "progress", "result"):
+            if os.path.exists(os.path.join(WORK, f)):
+                os.remove(os.path.join(WORK, f))
+        shutil.rmtree(WORK + "/saved", ignore_errors=True)
+        tidy({"duodeck-%s-%s.img.xz" % (current(), device())})
+    set_status(state="idle", result=result or None)
+
+
+def serve():
+    try:
+        with open(REQUEST) as f:
+            words = f.read(64).split()
+    except OSError:
+        return
+    finally:
+        try:
+            os.remove(REQUEST)
+        except OSError:
+            pass
+    verb, arg = (words + ["", ""])[:2]
+    if verb == "check":
+        check()
+    elif verb == "download":
+        set_status(state="downloading", done=0, total=0, error=None)
+        subprocess.run(["systemctl", "start", "--no-block", DOWNLOAD_UNIT])
+    elif verb == "cancel":
+        cancel()
+    elif verb == "restart":
+        if read(WORK + "/state") == "install":
+            subprocess.run(["systemctl", "reboot"])
+    elif verb == "channel" and arg in ("stable", "prerelease"):
+        os.makedirs(os.path.dirname(CHANNEL), exist_ok=True)
+        write(CHANNEL, arg + "\n")
+        set_status(channel=arg)
+        check()
+
+
+def status():
+    s = load_status()
+    s.update(current=current(), channel=channel())
+    s.setdefault("state", "unknown")
+    return s
+
+
+def request(words):
+    if not words or words[0] not in ("check", "download", "cancel", "restart", "channel") or \
+            (words[0] == "channel" and words[1:] not in (["stable"], ["prerelease"])):
+        raise Fail("unknown request: %s" % " ".join(words))
+    write(REQUEST, " ".join(words) + "\n", 0o664)
+
+
+def wait_status(pred, timeout):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        s = status()
+        if pred(s):
+            return s
+        time.sleep(2)
+    return status()
+
+
+# Steam's interface (ChimeraOS gamescope-session-steam): exit 0 for an update available or applied, 7 for none.
+def steamos(args):
+    if "--supports-duplicate-detection" in args:
+        return 0
+    if "check" in args:
+        before = status().get("checked", 0)
+        request(["check"])
+        s = wait_status(lambda s: s.get("checked", 0) != before or s["state"] in ("unsupported", "error", "staged"), 120)
+        return 0 if s["state"] in ("available", "staged") else 7
+    if status()["state"] != "staged":
+        request(["download"])
+        time.sleep(3)
+        s = wait_status(lambda s: s["state"] not in ("downloading", "preparing", "checking"), 4 * 3600)
+        return 0 if s["state"] == "staged" else 7 if s["state"] == "uptodate" else 1
+    return 0
+
+
+def main(argv):
+    if not argv:
+        print(__doc__.strip())
+        return 2
+    verb, rest = argv[0], argv[1:]
+    try:
+        if verb == "status":
+            print(json.dumps(status(), sort_keys=True))
+        elif verb == "request":
+            request(rest)
+        elif verb == "steamos":
+            return steamos(rest)
+        elif os.geteuid() != 0:
+            raise Fail("%s needs root" % verb)
+        elif verb == "serve":
+            serve()
+        elif verb == "check":
+            check()
+        elif verb == "download":
+            download()
+        elif verb == "cancel":
+            cancel()
+        elif verb == "boot":
+            boot()
+        else:
+            print(__doc__.strip())
+            return 2
+    except Fail as e:
+        print("duodeck-update: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

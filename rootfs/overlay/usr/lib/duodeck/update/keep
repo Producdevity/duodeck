@@ -1,0 +1,25 @@
+# What an update carries from the old root to the new one (docs/updates.md). Paths are relative to /; globs work.
+# A file the image itself ships is carried only when it was changed on the device (pristine, written by
+# tools/build-image.sh). Accounts are merged separately.
+etc/machine-id
+etc/hostname
+etc/localtime
+etc/adjtime
+etc/locale.conf
+etc/ssh/ssh_host_*
+etc/NetworkManager/system-connections
+etc/inputplumber/calibration
+etc/duodeck/session.conf
+var/lib/NetworkManager
+var/lib/iwd
+var/lib/bluetooth
+var/lib/systemd/random-seed
+var/lib/systemd/credential.secret
+var/lib/systemd/backlight
+var/lib/systemd/rfkill
+var/lib/systemd/timers
+var/lib/systemd/linger
+var/lib/duodeck
+var/lib/alsa
+var/lib/upower
+root

@@ -92,6 +92,7 @@ RUN systemctl enable sshd iwd NetworkManager systemd-networkd systemd-resolved s
       duodeck-wifi.service duodeck-bootlog.timer inputplumber.service inputplumber-suspend.service 'usr-share-guestos-fex\x2dmesa.mount' \
       duodeck-components-tools.service duodeck-components-update.timer duodeck-emulators-update.timer \
       duodeck-ssh-keys.service duodeck-pacman-init.service duodeck-gpu-clock.path duodeck-power.service duodeck-power.path duodeck-vpower.service duodeck-zram-recompress.service duodeck-wifi-retry.timer \
+      duodeck-update.path duodeck-update-check.timer duodeck-update-boot.service \
  && systemctl disable systemd-networkd-wait-online.service NetworkManager-wait-online.service \
  && systemctl mask systemd-firstboot.service hibernate.target hybrid-sleep.target suspend-then-hibernate.target \
  && rm -rf /etc/ssh/ssh_host_* /etc/pacman.d/gnupg

@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep a newly installed DuoDeck once its session has run a minute, and tidy up after updates
+RequiresMountsFor=/home /boot
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/duodeck-update boot
+
+[Install]
+WantedBy=multi-user.target

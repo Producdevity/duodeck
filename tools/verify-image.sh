@@ -41,7 +41,7 @@ r=$work/root
 echo "== boot partition"
 mdir -/ -b -i $work/boot.img :: | sed 's#^::/##' | sort > $work/boot.list
 check "label DUODECK" sh -c "mlabel -s -i $work/boot.img :: | grep -q DUODECK"
-for f in KERNEL extlinux/extlinux.conf known-good/KERNEL wifi.txt.example; do
+for f in KERNEL extlinux/extlinux.conf known-good/KERNEL update/initrd wifi.txt.example; do
   grep -qx "$f" $work/boot.list && ok "boot: $f" || fail "boot: $f missing"
 done
 for f in wifi.txt authorized_keys bootlog.txt; do
@@ -84,9 +84,11 @@ for u in sshd.service iwd.service NetworkManager.service systemd-resolved.servic
          bluetooth.service steam-session.service duodeck-wifi.service duodeck-ssh-keys.service \
          duodeck-pacman-init.service inputplumber.service inputplumber-suspend.service duodeck-components-tools.service \
          duodeck-zram-recompress.service duodeck-gpu-clock.path duodeck-power.service duodeck-power.path duodeck-bootlog.timer \
-         duodeck-components-update.timer duodeck-emulators-update.timer; do
+         duodeck-components-update.timer duodeck-emulators-update.timer duodeck-update.path duodeck-update-check.timer \
+         duodeck-update-boot.service; do
   compgen -G "$r/etc/systemd/system/*.wants/$u" >/dev/null && ok "enabled: $u" || fail "not enabled: $u"
 done
+check "update: list of shipped files" test -s $r/usr/share/duodeck/update/pristine
 check "suspend uses s2idle" grep -qx 'MemorySleepMode=s2idle' $r/etc/systemd/sleep.conf.d/50-duodeck.conf
 check "systemd's own suspend unit" test ! -e $r/etc/systemd/system/systemd-suspend.service
 check "sleep hook" test -x $r/usr/lib/systemd/system-sleep/duodeck
